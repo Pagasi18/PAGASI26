@@ -2110,6 +2110,10 @@ function _rtRedibujar(){
   // AI y PAGASI 18 + 26 (21-nov-2026) no muestran los datos que llegan en tiempo real (los calcula el
   // servidor): redibujarlas solo borraría lo que se está escribiendo y los gráficos con su globito
   if(S.page==='ai' || S.page==='grupo') return;
+  // Lista negra → «Leer documentos» (28-nov-2026): la persona está corrigiendo casillas contra el papel. Redibujar la
+  // página le cortaba la casilla a medio escribir y dejaba sin rehacer la revisión en la lista negra. La Lista negra
+  // se refresca sola con sus propios avisos (lnPintar), así que aquí no hace falta.
+  if(S.page==='listanegra' && typeof _ln!=='undefined' && _ln && _ln.tab==='docs') return;
   var focus = _captureFocus();
   window._pgKeep = true;           // nav() lo consume: conserva la paginacion
   window._rtRenderizando = true;   // nav() no muestra el esqueleto
@@ -4692,6 +4696,7 @@ function doLogout() {
   try { if(typeof logActividad === 'function') logActividad('logout','auth',(S.currentUser&&S.currentUser.uid)||'',null); } catch(e){}
   // La conversación con la AI no se queda en la pestaña para el que entre después
   try { if(typeof aiOlvidar === 'function') aiOlvidar(); } catch(e){}
+  try { if(typeof lndOlvidar === 'function') lndOlvidar(); } catch(e){}      // lo leído de los documentos de un cliente
   // Cerrar perfil overlay si está abierto
   var overlay = document.getElementById('profile-overlay');
   if (overlay) overlay.style.display = 'none';
