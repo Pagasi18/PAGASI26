@@ -107,7 +107,7 @@ avisos.length = 0; pon('m_placa', ''); let rv = S.saveFn();
 ok('...y con la placa vacía sigue (lo que frena ya es otra cosa, no la placa)', !/placa/i.test(avisos.join(' ')));
 ok('la solicitud usa la misma casilla con su lista y revisa la placa al seguir (el porqué queda en rojo debajo de la casilla)', /placaCampoHtml\('wz_placa', \(WZ && WZ\.wz_placa\) \|\| ''\)/.test(creditos) && !/_wzFg\('Placa/.test(creditos)
   && /var _ePlaca = placaRevisarCampo\('wz_placa'\); if\(_ePlaca\)\{ toast\(_ePlaca,'error'\);[^\n]*return false; \} \}\s*\n\s*WZ\.vin = g\('wz_vin'\); WZ\.color = g\('wz_color'\); WZ\.placa = g\('wz_placa'\);/.test(creditos));
-ok('...al escoger una moto del inventario, o al quitarla, la lista sigue a la placa', /_setInp\('wz_placa',\s+moto\.placa\);\s*\n\s*if\(typeof placaSync==='function'\) placaSync\('wz_placa', true\);/.test(creditos)
+ok('...al escoger una moto del inventario, o al quitarla, la lista sigue a la placa', /_setInp\('wz_placa', _placaTrae\);\s*\n\s*if\(typeof placaSync==='function'\) placaSync\('wz_placa', true\);/.test(creditos)
   && /if\(el\) el\.value = '';\s*\n\s*\}\);\s*\n\s*if\(typeof placaSync==='function'\) placaSync\('wz_placa', true\);/.test(creditos));
 // Revisión independiente: el asistente guarda en el borrador del crédito (que va a la base) toda lista cuyo id empiece por wz_
 ok('la lista de la placa NO se guarda en la base: su id no empieza por wz_ y el asistente no la recoge', !/wz_placa_zona/.test(creditos) && !/wz_placa_zona/.test(motos) && /id="zona_' \+ id \+ '"/.test(motos) && /select\[id\^="wz_"\]/.test(creditos) && !/^wz_/.test('zona_wz_placa'));
@@ -262,7 +262,7 @@ ok('...y al abrir de nuevo se vuelve a tomar del listado como esté', dentro('_c
 // el buscador escondiendo esa fila, las dos flechas quedaban apagadas
 ctx.cerrarContratoOverlay(); filas = [fila('CRED-7')]; ctx.verContratoById('CRED-9');
 ok('un contrato que no está en el listado de la pantalla se puede abrir igual con sus flechas (orden de todos los contratos)', dentro('_ctrNav.ids.join()') === 'CRED-9,CRED-7,CRED-6' && dentro('_ctrNav.actual') === 'CRED-9' && /id="ctr-nav-sig" onclick="ctrNavIr\(1\)" disabled/.test(ov.innerHTML) && !/id="ctr-nav-ant" onclick="ctrNavIr\(-1\)" disabled/.test(ov.innerHTML));
-ok('el número del contrato va ESCAPADO en la fila (no recortado): las flechas lo encuentran aunque tenga un espacio o una barra', /data-id="'\+_ctrAlEsc\(c\.id\)\+'"/.test(src('modules/contratos.js')) && /data-id="CRED 12\/A&quot;x"/.test((S.creds = [{ id: 'CRED 12/A"x', cli: 'X', modelo: 'M', fecha: '2026-11-30', total: 1, estado: 'activo' }], String(ctx.PG.contratos()))));
+ok('el número del contrato va ESCAPADO en la fila (no recortado): las flechas lo encuentran aunque tenga un espacio o una barra', /var E = _ctrAlEsc;/.test(src('modules/contratos.js')) && /var idE = E\(c\.id\);\s*\n\s*return '<tr data-s="'\+E\(s\)\+'" data-id="'\+idE\+'"/.test(src('modules/contratos.js')) && /data-id="CRED 12\/A&quot;x"/.test((S.creds = [{ id: 'CRED 12/A"x', cli: 'X', modelo: 'M', fecha: '2026-11-30', total: 1, estado: 'activo' }], String(ctx.PG.contratos()))));
 ctx.cerrarContratoOverlay();
 
 console.log('\n' + pass + ' OK · ' + fail + ' fallas');

@@ -219,12 +219,17 @@ function _avisarSerialesContrato(credId){
     var m = (S.motos||[]).find(function(x){ return String(x.id)===String(c.motoId); }) || {};
     var avisos = [];
     [['serial de chasis', _datoReal(c.serialChasis) || _datoReal(c.vin), _datoReal(m.serialChasis) || _datoReal(m.vin)],
-     ['serial de motor', _datoReal(c.serialMotor), _datoReal(m.serialMotor)],
-     ['placa', _datoReal(c.placa), _datoReal(m.placa)]].forEach(function(x){
+     ['serial de motor', _datoReal(c.serialMotor), _datoReal(m.serialMotor)]].forEach(function(x){
       var enCred = x[1], enMoto = x[2];
       if(!enCred && enMoto) avisos.push('el '+x[0]+' salió de la ficha de la moto');
       else if(enCred && enMoto && enCred.toUpperCase()!==enMoto.toUpperCase()) avisos.push('el '+x[0]+' del crédito ('+enCred+') no coincide con el de la moto ('+enMoto+')');
     });
+    // La placa (30-nov-2026): se compara como en el resto del sistema (sin espacios ni guiones) y, si de verdad
+    // son dos distintas, se dice dónde se arregla: en «Editar solicitud» salen las dos para escoger.
+    var plCred = _datoReal(c.placa), plMoto = _datoReal(m.placa);
+    if(!plCred && plMoto) avisos.push('la placa salió de la ficha de la moto');
+    else if(plCred && plMoto && (typeof placaClave==='function' ? placaClave(plCred)!==placaClave(plMoto) : plCred.toUpperCase()!==plMoto.toUpperCase()))
+      avisos.push('la placa del crédito ('+plCred+') no coincide con la de la moto ('+plMoto+'): escoge la correcta en «Editar solicitud» o en la ficha de la moto');
     if(avisos.length && typeof toast==='function') toast('Revisa el contrato: '+avisos.join(' · '),'info');
   }catch(e){}
 }
@@ -1378,6 +1383,9 @@ function _ctrNavBotonesHtml(){
 }
 
 // Overlay a pantalla completa que muestra el contrato ya renderizado.
+// El número del contrato va escapado en el título y viaja en data-id para el botón de descargar: ningún dato
+// de la base va escrito dentro de un onclick (30-nov-2026).
+function _ctrOvEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]; }); }
 function _mostrarContratoOverlay(credId, html){
   var ov = document.getElementById('contrato-overlay');
   if(!ov){
@@ -1399,9 +1407,9 @@ function _mostrarContratoOverlay(credId, html){
   ov.innerHTML =
     '<div style="max-width:920px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.35)">'
     + '<div style="position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:#0B1F3A;color:#fff">'
-    +   '<div style="font-weight:800;font-size:14px">Contrato · ' + String(credId).replace(/[<>]/g,'') + '</div>'
+    +   '<div style="font-weight:800;font-size:14px">Contrato · ' + _ctrOvEsc(credId) + '</div>'
     +   '<div style="display:flex;gap:8px">'
-    +     '<button onclick="descargarContratoPDFById(\'' + credId + '\')" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>'
+    +     '<button data-id="' + _ctrOvEsc(credId) + '" onclick="descargarContratoPDFById(this.dataset.id)" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>'
     +     '<button onclick="cerrarContratoOverlay()" style="background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;padding:8px 13px;font-weight:700;font-size:12px;cursor:pointer">✕ Cerrar</button>'
     +   '</div>'
     + '</div>'
