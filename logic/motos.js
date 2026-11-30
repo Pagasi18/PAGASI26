@@ -1,3 +1,92 @@
+// ══════════════════════════════════════════════════════════════════
+// FORMATO DE LA PLACA (30-nov-2026)
+// ══════════════════════════════════════════════════════════════════
+// Lo pidió el Sr. Luis Márquez (Verificación Documental): junto a la casilla de la placa va una lista con
+// «Territorio Nacional» (por defecto) e «Isla de Margarita», y la placa tiene que cumplir el formato de la
+// que esté escogida:
+//   Territorio Nacional: 2 letras, 1 número, 1 letra, 2 números y 1 letra  (AB1C23D)
+//   Isla de Margarita:   2 letras, 4 números y la letra O                   (AB1234O)
+// Decisiones de Adam: la placa puede quedar vacía (la moto todavía no la tiene) y las placas ya cargadas con
+// otro formato no se tocan: el formato se exige solo al escribir una placa nueva o cambiarla.
+// La lista no se guarda: se sabe cuál es por la forma de la placa. Sirve en la ficha de la moto (m_placa) y
+// en la solicitud (wz_placa). Su id es 'zona_' + el de la casilla (NO empieza por wz_: el asistente guarda en el
+// borrador del crédito toda lista cuyo id empiece así, y esta no debe ir a la base).
+var PLACA_ZONAS = [
+  { id: 'nacional', nombre: 'Territorio Nacional', patron: /^[A-Z]{2}\d[A-Z]\d{2}[A-Z]$/, ejemplo: 'AB1C23D', dice: '2 letras, 1 número, 1 letra, 2 números y 1 letra' },
+  { id: 'margarita', nombre: 'Isla de Margarita', patron: /^[A-Z]{2}\d{4}O$/, ejemplo: 'AB1234O', dice: '2 letras, 4 números y la letra O' }
+];
+function placaZona(id){ for(var i = 0; i < PLACA_ZONAS.length; i++){ if(PLACA_ZONAS[i].id === id) return PLACA_ZONAS[i]; } return PLACA_ZONAS[0]; }
+// Como se compara y se guarda: en mayúsculas y sin espacios, guiones ni puntos
+function placaLimpia(v){ return String(v == null ? '' : v).toUpperCase().replace(/[\s.\-]/g, ''); }
+function placaValida(v, zona){ return placaZona(zona).patron.test(placaLimpia(v)); }
+// De qué lista es una placa ya escrita (para abrir la ficha con la lista en su sitio)
+function placaZonaDe(v){ return PLACA_ZONAS[1].patron.test(placaLimpia(v)) ? 'margarita' : 'nacional'; }
+// ¿Esa placa ya está guardada en alguna moto o crédito? Las ya cargadas no se tocan.
+function placaYaGuardada(v){
+  var p = placaLimpia(v);
+  if(!p || typeof S === 'undefined' || !S) return false;
+  var es = function(x){ return !!x && !x.eliminado && placaLimpia(x.placa) === p; };
+  return (S.motos || []).some(es) || (S.creds || []).some(es);
+}
+// '' si se puede guardar; si no, la frase para la persona
+function placaError(v, zona){
+  var p = placaLimpia(v);
+  if(!p || placaValida(p, zona) || placaYaGuardada(p)) return '';
+  var z = placaZona(zona), otra = null;
+  PLACA_ZONAS.forEach(function(x){ if(x.id !== z.id && x.patron.test(p)) otra = x; });
+  return 'La placa no tiene el formato de ' + z.nombre + ': ' + z.dice + ' (por ejemplo ' + z.ejemplo + ').'
+    + (otra ? ' Tiene el de ' + otra.nombre + ': si la moto es de allá, cámbialo en la lista.' : '');
+}
+function _placaEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]; }); }
+// Lo que dice debajo de la casilla: el formato, y si lo escrito ya está completo, si cumple.
+// conError = true (después de intentar guardar): lo que no cumple sale en rojo aunque esté a medio escribir.
+function placaAyudaHtml(v, zona, conError){
+  var p = placaLimpia(v), z = placaZona(zona), base = 'Formato: ' + z.dice + ' · ej. ' + z.ejemplo;
+  if(!p) return '<span style="color:var(--ink3)">' + base + '. Se puede dejar vacía.</span>';
+  if(placaValida(p, zona)) return '<span style="color:var(--green);font-weight:700">✓ Cumple el formato de ' + z.nombre + '</span>';
+  if(placaYaGuardada(p)) return '<span style="color:var(--ink3)">Es la placa que ya estaba guardada: se deja como está.</span>';
+  if(p.length < 7 && !conError) return '<span style="color:var(--ink3)">' + base + '</span>';
+  return '<span style="color:var(--red);font-weight:700">' + _placaEsc(placaError(p, zona)) + '</span>';
+}
+// La casilla con su lista. id es el de la casilla ('m_placa' o 'wz_placa'): la lista es 'zona_' + id y la ayuda id + '_msg'
+function placaCampoHtml(id, valor){
+  var z = placaZona(placaZonaDe(valor));
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap">'
+    + '<select class="fs" id="zona_' + id + '" aria-label="Formato de la placa" onchange="placaSync(\'' + id + '\')" style="flex:1 1 200px;min-width:0;width:auto">'
+    + PLACA_ZONAS.map(function(x){ return '<option value="' + x.id + '"' + (x.id === z.id ? ' selected' : '') + '>' + x.nombre + '</option>'; }).join('') + '</select>'
+    + '<input class="fi" id="' + id + '" type="text" value="' + _placaEsc(valor) + '" placeholder="' + z.ejemplo + '" maxlength="10" autocomplete="off" autocapitalize="characters" oninput="placaSync(\'' + id + '\')" style="flex:1 1 110px;min-width:0;width:auto">'
+    + '</div><div id="' + id + '_msg" style="font-size:11px;line-height:1.4;margin-top:4px">' + placaAyudaHtml(valor, z.id) + '</div>';
+}
+// Al escribir o al cambiar la lista: el ejemplo de la casilla y la ayuda. Con deducir = true (cuando es el
+// sistema el que llena o vacía la placa, p. ej. al escoger otra moto del inventario) la lista se pone sola según
+// la placa, y vuelve a Territorio Nacional si quedó vacía.
+function placaSync(id, deducir, conError){
+  if(typeof document === 'undefined') return;
+  var inp = document.getElementById(id), sel = document.getElementById('zona_' + id), msg = document.getElementById(id + '_msg');
+  if(!inp || !sel) return;
+  if(deducir) sel.value = placaZonaDe(inp.value);
+  inp.placeholder = placaZona(sel.value).ejemplo;
+  if(msg) msg.innerHTML = placaAyudaHtml(inp.value, sel.value, conError);
+  // Si la casilla tenía marcado un error (el del teléfono, que solo se quita al escribir) y ya está bien, se quita
+  if(!placaError(inp.value, sel.value)){
+    var er = document.getElementById(id + '-error');
+    if(er && er.parentNode) er.parentNode.removeChild(er);
+    if(inp.removeAttribute){ inp.removeAttribute('aria-invalid'); inp.removeAttribute('aria-describedby'); }
+  }
+}
+// Antes de guardar: devuelve la frase del error ('' si está bien). Una placa NUEVA que cumple queda limpia en la
+// casilla (sin espacios ni guiones); la que ya estaba guardada no se toca aunque cumpla (si no, la ficha de la
+// moto y el contrato quedarían escritos distinto).
+function placaRevisarCampo(id){
+  if(typeof document === 'undefined') return '';
+  var inp = document.getElementById(id), sel = document.getElementById('zona_' + id);
+  if(!inp) return '';
+  var zona = sel ? sel.value : 'nacional', e = placaError(inp.value, zona);
+  if(!e && placaValida(inp.value, zona) && !placaYaGuardada(inp.value)) inp.value = placaLimpia(inp.value);
+  placaSync(id, false, !!e);
+  return e;
+}
+
 // Logica de motos e inventario.
 // Extraido de assets/pagasi-app.js sin cambiar comportamiento financiero.
 // Los helpers compartidos de pago de compra permanecen en el nucleo por ahora.
@@ -253,7 +342,7 @@ function openAddMoto(id=null){
       <div class="fg"><label>Serial de Chasis</label><input class="fi" id="m_serial_chasis" value="${(m&&m.serialChasis)||''}" placeholder="Ej: 8LBCF..."></div>
     </div>
     <div class="fgr">
-      <div class="fg"><label>Placa (si aplica)</label><input class="fi" id="m_placa" value="${(m&&m.placa)||''}" placeholder="AA123BC"></div>
+      <div class="fg"><label>Placa (si aplica)</label>${placaCampoHtml('m_placa', (m&&m.placa)||'')}</div>
       <div class="fg"><label>N° de GPS</label><input class="fi" id="m_gps_num" value="${(m&&m.gpsNum)||''}" placeholder="Ej: GPS-12345"></div>
       <div class="fg"><label>Estado</label><select class="fs" id="m_est">${['disponible','financiada','recuperada','inventario','propia'].map(s=>`<option ${(m&&m.estado)===s?'selected':''}>${s}</option>`).join('')}</select></div>
     </div>
@@ -288,6 +377,9 @@ function openAddMoto(id=null){
   if(ed) previewCalc();
   S.saveFn=()=>{
     const g=i=>{ var el=$(i); return el?el.value.trim():null; };
+    // Formato de la placa (30-nov-2026, lo pidió Luis): se exige solo a una placa nueva o cambiada
+    var _ePlaca = placaRevisarCampo('m_placa');
+    if(_ePlaca){ toast(_ePlaca,'error'); return false; }
     // Resolver nombre del modelo (dropdown catálogo o nueva entrada al catálogo)
     var _selMod = ($('m_mod_sel')&&$('m_mod_sel').value)||'';
     var _modeloFinal = _selMod==='__custom__' ? g('m_mod_custom') : _selMod;

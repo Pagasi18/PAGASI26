@@ -612,7 +612,8 @@ function _wzRender(motoId){
     + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px">'
     + _wzFg('Año','wz_anio','number',new Date().getFullYear())
-    + _wzFg('Placa (si aplica)','wz_placa','text','AA123BC')
+    // Placa con su lista «Territorio Nacional / Isla de Margarita» (30-nov-2026, lo pidió Luis; logic/motos.js)
+    + '<div class="fg"><label class="fsec" style="display:block;margin-bottom:5px">Placa (si aplica)</label>' + placaCampoHtml('wz_placa', (WZ && WZ.wz_placa) || '') + '</div>'
     + _wzFg('N° de GPS','wz_gps_num','text','Ej: GPS-12345')
     + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">'
@@ -1745,6 +1746,7 @@ function _wzPickMotoInv(sel){
     _setInp('wz_color',         moto.color);
     _setInp('wz_vin',           moto.vin);
     _setInp('wz_placa',         moto.placa);
+    if(typeof placaSync==='function') placaSync('wz_placa', true);   // la lista sigue a la placa de esta moto (o vuelve a Nacional si no tiene)
     _setInp('wz_anio',          moto.anio);
     _setInp('wz_serial_motor',  moto.serialMotor);
     _setInp('wz_serial_chasis', moto.serialChasis);
@@ -1864,6 +1866,7 @@ function _wzLimpiarDatosMoto(){
     var el = document.getElementById(par[0]);
     if(el) el.value = '';
   });
+  if(typeof placaSync==='function') placaSync('wz_placa', true);   // sin placa: la lista vuelve a Territorio Nacional y la ayuda se pone al día
 }
 
 // 15-oct-2026, Adam: "por concesionario, no por marca". El selector muestra el catalogo de
@@ -2525,6 +2528,9 @@ function _wzValidar(){
   }
   if(s===3){
     WZ.uso = g('wz_uso');
+    // Formato de la placa (30-nov-2026, lo pidió Luis): se exige solo a una placa nueva o cambiada; vacía se puede
+    // (el porqué queda en rojo debajo de la casilla; aquí solo el aviso y el cursor en la casilla)
+    if(typeof placaRevisarCampo==='function'){ var _ePlaca = placaRevisarCampo('wz_placa'); if(_ePlaca){ toast(_ePlaca,'error'); var _elPlaca = document.getElementById('wz_placa'); if(_elPlaca && _elPlaca.focus){ try{ _elPlaca.focus(); }catch(e){} } return false; } }
     WZ.vin = g('wz_vin'); WZ.color = g('wz_color'); WZ.placa = g('wz_placa');
     WZ.marca = g('wz_marca'); WZ.anio = g('wz_anio');
     WZ.serialMotor = g('wz_serial_motor'); WZ.serialChasis = g('wz_serial_chasis');

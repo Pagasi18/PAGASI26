@@ -2129,6 +2129,9 @@ function _rtRedibujar(){
 
 function scheduleRealtimeRender(){
   if(!S || !S.currentUser) return;
+  // Alerta de contrato nuevo (30-nov-2026): el aviso sale en cuanto llega el contrato, aunque el redibujo de la
+  // página quede para después (pestaña en segundo plano, una ventana abierta, o los 4 segundos de espera)
+  try{ if(typeof ctrAlPintar==='function') ctrAlPintar(); }catch(e){}
   _rtRenderPending = true;
   if(_rtTimer) return;   // ya viene un redibujo en camino: este cambio entra en ese
   var modal = (typeof _isModalOpen==='function') && _isModalOpen();
@@ -3690,6 +3693,9 @@ window.addEventListener('popstate', function(ev){
 
 function nav(p){
   var _navT0 = Date.now();
+  // Alerta de contrato nuevo (30-nov-2026): se pinta al entrar a Contratos (y cuando se redibuja) y se quita al salir.
+  // Va aquí arriba para que corra siempre, también cuando la pantalla pedida no se abre por falta de acceso.
+  if(typeof ctrAlPintar==='function') setTimeout(ctrAlPintar, 0);
   // WhatsApp e Instagram viven dentro de Redes sociales (22-oct-2026): abre esa pestaña
   if(p === 'whatsapp' || p === 'instagram'){ window._rsTab = p; window._rsVista = 'bandeja'; p = 'redes'; }
   if(typeof closeMobileMenu==='function') closeMobileMenu();
@@ -4697,6 +4703,7 @@ function doLogout() {
   // La conversación con la AI no se queda en la pestaña para el que entre después
   try { if(typeof aiOlvidar === 'function') aiOlvidar(); } catch(e){}
   try { if(typeof lndOlvidar === 'function') lndOlvidar(); } catch(e){}      // lo leído de los documentos de un cliente
+  try { if(typeof ctrAlFuera === 'function') ctrAlFuera(); } catch(e){}      // los avisos de contrato nuevo
   // Cerrar perfil overlay si está abierto
   var overlay = document.getElementById('profile-overlay');
   if (overlay) overlay.style.display = 'none';
