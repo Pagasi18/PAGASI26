@@ -19,6 +19,9 @@
 // /imprenta), que es quien habla con la imprenta. El panel solo le manda la factura ya armada.
 
 var IMPRENTA_AMBIENTE = 'DEMO';            // el servidor también lo fija: aquí es solo para el letrero
+// El servidor de la imprenta (Worker de Cloudflare en la cuenta de Pagasi, creado el 1-dic-2026). La dirección no es
+// un secreto: sin la sesión de un administrador responde 403. Se puede cambiar en config/imprenta.workerUrl.
+var IMPRENTA_SERVIDOR = 'https://pagasi26-bot.pagasi-bot.workers.dev';
 var IMPRENTA_IVA = 0.16;
 var IMPRENTA_MONEDA_BS = 'BSD', IMPRENTA_MONEDA_USD = 'USD';
 var IMPRENTA_CIIU = '0000', IMPRENTA_UNIDAD = 'ZZ';   // la imprenta (Jheferson Peña): CIIU 0000; unidad genérica del catálogo
@@ -234,10 +237,10 @@ function _impEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, funct
 function _impCargarCfg(){
   if(_imp.cfg || _imp.cargando || typeof db === 'undefined' || !db) return;
   _imp.cargando = true;
-  Promise.all([db.collection('config').doc('imprenta').get(), db.collection('config').doc('gps').get()]).then(function(r){
-    var a = (r[0] && r[0].exists) ? r[0].data() : {}, g = (r[1] && r[1].exists) ? r[1].data() : {};
-    _imp.cfg = a || {}; _imp.url = String(a.workerUrl || g.workerUrl || '').trim().replace(/\/+$/, '');
-  }).catch(function(e){ _imp.cfg = {}; console.warn('[Imprenta] No se pudo leer la configuración:', e && e.message); })
+  db.collection('config').doc('imprenta').get().then(function(r){
+    var a = (r && r.exists) ? r.data() : {};
+    _imp.cfg = a || {}; _imp.url = String(a.workerUrl || IMPRENTA_SERVIDOR).trim().replace(/\/+$/, '');
+  }).catch(function(e){ _imp.cfg = {}; _imp.url = IMPRENTA_SERVIDOR; console.warn('[Imprenta] No se pudo leer la configuración:', e && e.message); })
     .then(function(){ _imp.cargando = false; _impRepintar(); });
 }
 function _impRepintar(){ var el = document.getElementById('imp-caja'); if(el) el.outerHTML = imprentaCajaHtml(); }
