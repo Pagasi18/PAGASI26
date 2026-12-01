@@ -24,6 +24,7 @@ ok('sábado: rige la del día hábil siguiente; sin historial no hay tasa', I.im
 const r=I.imprentaDocumento({ d, pago:{ id:d.pagoId, fecha:'2026-09-29', monto:75, metodo:'Binance' }, ficha, tasa:t.tasa, esBs:false, fechaEmision:'2026-12-01', hora:'10:15:00 am', correoRespaldo:'cobranza@ejemplo.test' });
 const D=r.documento.DocumentoElectronico, E=D.Encabezado, To=E.Totales, Id=E.IdentificacionDocumento;
 ok('factura (01) con el correlativo, en bolívares, serie vacía y el id del cobro como transacción', Id.TipoDocumento==='01' && Id.NumeroDocumento==='0000000001' && Id.Moneda==='BSD' && Id.Serie==='' && Id.TransaccionId==='PAG-1790710635282');
+ok('no se manda el campo Sucursal (lo pidió la imprenta el 1-dic-2026) y el número va con sus ceros a la izquierda', !('Sucursal' in Id) && !/"Sucursal"/.test(JSON.stringify(r.documento)) && Id.NumeroDocumento==='0000000001');
 ok('fecha dd/MM/aaaa y hora de 12 horas', Id.FechaEmision==='01/12/2026' && Id.HoraEmision==='10:15:00 am' && /^\d\d:\d\d:\d\d (am|pm)$/.test(I.imprentaHora(new Date(2026,11,1,0,5,9))) && I.imprentaHora(new Date(2026,11,1,13,5,9))==='01:05:09 pm' && I.imprentaHora(new Date(2026,11,1,0,5,9))==='12:05:09 am');
 ok('tres líneas: amortización e intereses exentos (E), Protect gravado al 16 % (G)', D.DetallesItems.length===3 && D.DetallesItems.map(i=>i.CodigoImpuesto).join('')==='EEG' && D.DetallesItems[2].TasaIVA==='16' && D.DetallesItems.every(i=>i.IndicadorBienoServicio==='2'));
 const tot=75*974.7147;

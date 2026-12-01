@@ -107,7 +107,7 @@ function imprentaComprador(ficha, nombreCredito, correoRespaldo){
 // La factura del cobro en el formato de la imprenta.
 //  o = { d: la factura de qbFacturas (numero, pagoId, cred, fecha, cobrado, lineas[{k, desc, monto, iva}], cuotas),
 //        pago, ficha (cliente), tasa (Bs por $), esBs (el cobro entró en bolívares),
-//        fechaEmision 'AAAA-MM-DD' (por defecto la del cobro), hora 'hh:mm:ss am', correoRespaldo, sucursal }
+//        fechaEmision 'AAAA-MM-DD' (por defecto la del cobro), hora 'hh:mm:ss am', correoRespaldo }
 // Devuelve { documento, resumen, avisos[] }. Los dólares son los del sistema; los bolívares salen de multiplicar por
 // la tasa, línea por línea, y el céntimo que mueva el redondeo va a la línea exenta más grande: la factura en Bs
 // suma exactamente lo cobrado en Bs.
@@ -162,7 +162,7 @@ function imprentaDocumento(o){
         NumeroPlanillaImportacion: null, NumeroExpedienteImportacion: null, SerieFacturaAfectada: null, NumeroFacturaAfectada: null,
         FechaFacturaAfectada: null, MontoFacturaAfectada: null, ComentarioFacturaAfectada: null, RegimenEspTributacion: null,
         FechaEmision: _impDMY(fechaEm), FechaVencimiento: _impDMY(fechaEm), HoraEmision: o.hora || imprentaHora(),
-        Anulado: false, TipoDePago: 'Inmediato', Serie: '', Sucursal: o.sucursal || '', TipoDeVenta: 'Interna',
+        Anulado: false, TipoDePago: 'Inmediato', Serie: '', TipoDeVenta: 'Interna',   // sin Sucursal: la imprenta pidió no mandar ese campo (Jheferson Peña, 1-dic-2026)
         Moneda: IMPRENTA_MONEDA_BS, TransaccionId: _impTxt(d.pagoId || '', 50) || null, UrlPdf: null
       },
       FacturaGuia: null, Vendedor: null,
