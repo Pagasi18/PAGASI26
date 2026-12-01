@@ -162,7 +162,7 @@ function imprentaDocumento(o){
         NumeroPlanillaImportacion: null, NumeroExpedienteImportacion: null, SerieFacturaAfectada: null, NumeroFacturaAfectada: null,
         FechaFacturaAfectada: null, MontoFacturaAfectada: null, ComentarioFacturaAfectada: null, RegimenEspTributacion: null,
         FechaEmision: _impDMY(fechaEm), FechaVencimiento: _impDMY(fechaEm), HoraEmision: o.hora || imprentaHora(),
-        Anulado: false, TipoDePago: 'Inmediato', Serie: '', TipoDeVenta: 'Interna',   // sin Sucursal: la imprenta pidió no mandar ese campo (Jheferson Peña, 1-dic-2026)
+        Anulado: false, TipoDePago: 'Inmediato', Serie: _impTxt(o.serie, 20), TipoDeVenta: 'Interna',   // sin Sucursal: la imprenta pidió no mandar ese campo (Jheferson Peña, 1-dic-2026)
         Moneda: IMPRENTA_MONEDA_BS, TransaccionId: _impTxt(d.pagoId || '', 50) || null, UrlPdf: null
       },
       FacturaGuia: null, Vendedor: null,
@@ -292,6 +292,7 @@ function imprentaCajaHtml(){
       : '<div class="fgr" style="gap:8px;align-items:end;flex-wrap:wrap">'
         + '<div class="fg" style="min-width:170px"><label>N° de factura o del cobro</label><input class="fi" id="imp-nro" placeholder="0000000001"></div>'
         + '<div class="fg" style="min-width:210px"><label>Correo para clientes sin correo</label><input class="fi" id="imp-correo" value="' + _impEsc(c.correoRespaldo || '') + '" placeholder="cobranza@…" onchange="imprentaGuardarCfg(true)"></div>'
+        + '<div class="fg" style="min-width:90px;max-width:120px"><label>Serie</label><input class="fi" id="imp-serie" value="' + _impEsc(c.serie || '') + '" placeholder="(vacía)" onchange="imprentaGuardarCfg(true)"></div>'
         + '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" onclick="imprentaProbar()">Probar conexión</button>'
         + '<button class="btn btn-g btn-sm" onclick="imprentaVer()">Ver la factura</button>'
         + '<button class="btn btn-p btn-sm" onclick="imprentaEnviar()">Enviar a pruebas</button>'
@@ -301,6 +302,9 @@ function imprentaCajaHtml(){
         + '<button class="btn btn-g btn-sm" onclick="imprentaAnular()">Anular</button></div></div>'))
     + '<div id="imp-salida" style="margin-top:8px;font-size:11.5px;line-height:1.5">' + (_imp.salida || '') + '</div></div>';
 }
+// La serie con que la imprenta cargó la numeración. Lo acordado es serie vacía; en la cuenta de pruebas el rango
+// quedó cargado con la serie "001" (visto el 1-dic-2026), así que se puede escribir para probar. Vacía = sin serie.
+function _impSerie(){ var e = document.getElementById('imp-serie'); return _impTxt(e ? e.value : ((_imp.cfg || {}).serie || ''), 20); }
 function _impSalida(html){ _imp.salida = html; var el = document.getElementById('imp-salida'); if(el) el.innerHTML = html; }
 function _impPre(o){ return '<pre style="max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--rim2);border-radius:8px;padding:8px;font-size:10.5px;white-space:pre-wrap;word-break:break-word">' + _impEsc(typeof o === 'string' ? o : JSON.stringify(o, null, 1)) + '</pre>'; }
 function imprentaGuardarCfg(soloCorreo){
@@ -309,7 +313,7 @@ function imprentaGuardarCfg(soloCorreo){
     var u = _impTxt((document.getElementById('imp-url') || {}).value).replace(/\/+$/, '');
     if(!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/i.test(u)){ toast('Esa no parece una dirección de Cloudflare Workers (https://nombre.cuenta.workers.dev)', 'error'); return; }
     datos.workerUrl = u;
-  } else datos.correoRespaldo = _impTxt((document.getElementById('imp-correo') || {}).value).toLowerCase();
+  } else { datos.correoRespaldo = _impTxt((document.getElementById('imp-correo') || {}).value).toLowerCase(); datos.serie = _impSerie(); }
   db.collection('config').doc('imprenta').set(datos, { merge: true }).then(function(){
     _imp.cfg = Object.assign({}, _imp.cfg || {}, datos); if(datos.workerUrl) _imp.url = datos.workerUrl;
     if(!soloCorreo) _impRepintar(); toast('Guardado', 'success');
@@ -348,7 +352,7 @@ function _impArmar(){
     if(!t) throw new Error('No hay tasa Euro BCV para el ' + _impDMY(pago.fecha));
     var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: imprentaEsBs(pago, (typeof _cuentasBanc !== 'undefined' && _cuentasBanc) || []),
       fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy(), mapa),   // la del cobro, o la primera que acepta la imprenta
-      correoRespaldo: (_imp.cfg || {}).correoRespaldo });
+      correoRespaldo: (_imp.cfg || {}).correoRespaldo, serie: _impSerie() });
     r.tasaInfo = t; return r;
   });
 }
@@ -420,7 +424,7 @@ function _impNumeroEscrito(){
 function imprentaEstado(){
   var q = _impNumeroEscrito(); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
   _impSalida('Consultando…');
-  imprentaLlamar('estado', { numeroDocumento: q }).then(function(x){ _impSalida(_impPre((x && x.respuesta) || x)); })
+  imprentaLlamar('estado', { numeroDocumento: q, serie: _impSerie() }).then(function(x){ _impSalida(_impPre((x && x.respuesta) || x)); })
     .catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
 }
 // Busca el PDF dentro de la respuesta (viene en Base64) y lo abre en otra pestaña
@@ -433,7 +437,7 @@ function _impBase64Pdf(o, nivel){
 function imprentaPdf(){
   var q = _impNumeroEscrito(); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
   _impSalida('Buscando el PDF…');
-  imprentaLlamar('pdf', { numeroDocumento: q }).then(function(x){
+  imprentaLlamar('pdf', { numeroDocumento: q, serie: _impSerie() }).then(function(x){
     var b64 = _impBase64Pdf(x && x.respuesta);
     if(!b64){ _impSalida('<b style="color:var(--red)">La imprenta no devolvió el PDF.</b>' + _impPre((x && x.respuesta) || x)); return; }
     var bin = atob(b64), bytes = new Uint8Array(bin.length); for(var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -462,7 +466,7 @@ function imprentaAnular(){
   var q = _impNumeroEscrito(); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
   var motivo = _impTxt(prompt('Anular en PRUEBAS la factura ' + q + '.\n\nMotivo:', 'PRUEBA DE ANULACION')); if(!motivo) return;
   _impSalida('Anulando…');
-  imprentaLlamar('anular', { numeroDocumento: q, motivoAnulacion: motivo, fechaAnulacion: _impDMY(_tasasHoy()), horaAnulacion: imprentaHora() }).then(function(x){
+  imprentaLlamar('anular', { numeroDocumento: q, serie: _impSerie(), motivoAnulacion: motivo, fechaAnulacion: _impDMY(_tasasHoy()), horaAnulacion: imprentaHora() }).then(function(x){
     _impBitacora('imprenta_anulacion', q, x, { motivo: motivo });
     _impSalida(_impRespuestaHtml(x));
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });

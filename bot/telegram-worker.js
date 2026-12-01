@@ -154,7 +154,7 @@ async function imprenta(request, env) {
       return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
     }
     if (accion === 'estado' || accion === 'pdf' || accion === 'ultimo') {
-      const cuerpo = { serie: '', tipoDocumento: String(datos.tipoDocumento || '01') };
+      const cuerpo = { serie: String(datos.serie || '').slice(0, 20), tipoDocumento: String(datos.tipoDocumento || '01') };
       if (accion !== 'ultimo') cuerpo.numeroDocumento = String(datos.numeroDocumento || '');
       if (accion === 'pdf') cuerpo.tipoArchivo = 'PDF';
       const r = await hkaLlamar(env, HKA_RUTAS[accion], cuerpo);
@@ -163,7 +163,7 @@ async function imprenta(request, env) {
     if (accion === 'anular') {
       const motivo = String(datos.motivoAnulacion || '').trim().slice(0, 255);
       if (!datos.numeroDocumento || !motivo) return sale({ ok: false, error: 'faltan el numero o el motivo' }, 400);
-      const r = await hkaLlamar(env, HKA_RUTAS.anular, { serie: '', tipoDocumento: String(datos.tipoDocumento || '01'), numeroDocumento: String(datos.numeroDocumento),
+      const r = await hkaLlamar(env, HKA_RUTAS.anular, { serie: String(datos.serie || '').slice(0, 20), tipoDocumento: String(datos.tipoDocumento || '01'), numeroDocumento: String(datos.numeroDocumento),
         motivoAnulacion: motivo, fechaAnulacion: String(datos.fechaAnulacion || ''), horaAnulacion: String(datos.horaAnulacion || '') });
       return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
     }
