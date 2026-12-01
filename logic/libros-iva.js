@@ -62,7 +62,11 @@ function lbComprasDocumentos(egresos){
 function lbComprasFilas(docs, periodo, cfg){
   cfg = cfg || {};
   var pctDef = _lbNum(cfg.pctRet) === '' ? 0.75 : +cfg.pctRet;
-  var filas = (docs || []).filter(function(g){ return _lbEnPeriodo(g.fecha, periodo); }).map(function(g){
+  // En qué mes va cada documento. Sin cierre de mes (PAGASI 18, o un mes anterior a que rigiera): el mes del gasto,
+  // como siempre. Con cierre de mes (logic/cierre-mes.js): el mes de la factura mientras esté abierto.
+  var cierre = cfg.cierre !== undefined ? cfg.cierre : (typeof cierreMesActual === 'function' ? cierreMesActual() : null);
+  var mesDe = function(g){ return (cierre && typeof cierrePeriodoCompra === 'function') ? cierrePeriodoCompra(g, cierre) : { periodo: String(g.fecha || '').slice(0, 7), tarde: false }; };
+  var filas = (docs || []).filter(function(g){ return mesDe(g).periodo === String(periodo || ''); }).map(function(g){
     var f = g.fiscal || {};
     var tipo = f.tipo || '01-REG', signo = tipo === '03-ANUL' ? -1 : 1;
     var origen = f.origen === 'IMPORTACION' ? 'IMPORTACION' : 'INTERNA';
@@ -83,7 +87,7 @@ function lbComprasFilas(docs, periodo, cfg){
     if(!f.control && origen !== 'IMPORTACION') faltan.push('N° de control');
     if(!tieneMontos) faltan.push('base e IVA');
     return {
-      clave: g.clave, egresoIds: g.egresos.map(function(e){ return e.id; }), fechaDoc: fechaDoc, fechaReg: g.fecha,
+      clave: g.clave, egresoIds: g.egresos.map(function(e){ return e.id; }), fechaDoc: fechaDoc, fechaReg: g.fecha, tarde: mesDe(g).tarde,
       rif: f.rif || '', nombre: f.proveedor || g.concepto || '',
       factura: tipo === '01-REG' ? (f.numero || '') : '', control: f.control || '', ndnc: tipo !== '01-REG' ? (f.numero || '') : '',
       tipo: tipo, afectada: f.afectada || '', total: total, exento: exento, base: base, alic: alic, iva: iva, ret: ret,
@@ -93,7 +97,8 @@ function lbComprasFilas(docs, periodo, cfg){
       monedaOrig: f.moneda === 'BS' ? 'BS' : 'USD', totalBsOrig: f.moneda === 'BS' ? _lbR2((+f.exentoBs || 0) + (+f.baseBs || 0) + (+f.ivaBs || 0)) : '', tasaOrig: f.moneda === 'BS' ? (+f.tasa || '') : '', tasaFechaOrig: f.moneda === 'BS' ? (f.tasaFecha || '') : '', tasaMonedaOrig: f.moneda === 'BS' ? (f.tasaMoneda || 'usd') : ''
     };
   });
-  filas.sort(function(a, b){ return String(a.fechaDoc).localeCompare(String(b.fechaDoc)) || String(a.clave).localeCompare(String(b.clave)); });
+  // Las registradas tarde (de un mes ya cerrado) van de primeras; después, por la fecha del documento (el contador, 1-dic-2026)
+  filas.sort(function(a, b){ return ((b.tarde ? 1 : 0) - (a.tarde ? 1 : 0)) || String(a.fechaDoc).localeCompare(String(b.fechaDoc)) || String(a.clave).localeCompare(String(b.clave)); });
   filas.forEach(function(f, i){ f.oper = i + 1; });
   return filas;
 }
@@ -109,7 +114,8 @@ function lbComprasCalculo(filas, periodo, resumenDe){
   var tot = { concepto: 'TOTAL', base: _lbSuma(res, 'base'), credito: _lbSuma(res, 'credito'), retenido: _lbSuma(res, 'retenido') };
   var sinAlic = filas.filter(function(f){ return f.base !== '' && f.alic === ''; }).length;
   var malComp = filas.filter(function(f){ return f.comprobante && String(f.comprobante).length !== 14; }).length;
-  var fuera = filas.filter(function(f){ return f.fechaDoc && !_lbEnPeriodo(f.fechaDoc, periodo); }).length;
+  var fuera = filas.filter(function(f){ return f.fechaDoc && !f.tarde && !_lbEnPeriodo(f.fechaDoc, periodo); }).length;
+  var tarde = filas.filter(function(f){ return f.tarde; }).length;
   var faltan = filas.filter(function(f){ return f.faltan.length; }).length;
   var controles = [
     { concepto: 'Total Compras = Exentas + Base + IVA', estado: _lbR2(T.total - (T.exento + T.base + T.iva)) === 0 ? 'CUADRA' : 'REVISAR' },
@@ -119,6 +125,7 @@ function lbComprasCalculo(filas, periodo, resumenDe){
     { concepto: 'Documentos con fecha fuera del mes (verificar)', estado: fuera ? fuera + ' documento(s)' : 'OK' },
     { concepto: 'Gastos sin los datos de la factura del proveedor', estado: faltan ? faltan + ' por completar' : 'OK' }
   ];
+  if(tarde) controles.push({ concepto: 'Facturas de un mes ya cerrado, registradas tarde (van de primeras)', estado: 'AVISO: ' + tarde });
   return { totales: T, resumen: res.concat([tot]), controles: controles, faltan: faltan };
 }
 
@@ -324,6 +331,7 @@ function _lbRender(tipo){
     +   spe
     +   '<div class="fg" style="flex:1;min-width:200px"><label>Buscar</label><input class="fi" placeholder="Buscar por ' + (tipo === 'compras' ? 'proveedor' : 'cliente') + ', RIF, N° de factura o de control…" value="' + _lbEsc(S[q] || '') + '" oninput="lbBuscar(\'' + tipo + '\',this.value)"></div>'
     + '</div></div>'
+    + (typeof cierreBarraHtml === 'function' ? cierreBarraHtml(st.periodo) : '')
     + '<div id="lb-cuerpo-' + tipo + '">' + _lbCuerpoHtml(tipo) + '</div>';
 }
 function _renderLibroCompras(){ lbAlarmaCerrar(false); return _lbRender('compras'); }
