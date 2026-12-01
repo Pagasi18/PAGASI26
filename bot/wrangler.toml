@@ -8,6 +8,10 @@
 # GITHUB_PAT = token fine-grained solo del repositorio de PAGASI 26 con Actions: Read and write,
 # SIN vencimiento (o con la fecha anotada): cuando vence, el barrido de las 8 y
 # los botones Actualizar dejan de funcionar.
+# Imprenta digital (The Factory HKA, ruta /imprenta, por ahora solo el ambiente de pruebas):
+#                    npx wrangler secret put HKA_USUARIO
+#                    npx wrangler secret put HKA_CLAVE
+# Son el usuario y la clave de "SERVICIOS WEB (API)" del correo de bienvenida de la imprenta.
 # Solo para los botones de Telegram (webhook con secret_token): TELEGRAM_TOKEN,
 # TG_SECRET y CHAT_ID. Sin ellos, lo que llegue a la raiz se ignora.
 

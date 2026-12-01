@@ -57,6 +57,110 @@ const MODOS = {
 // atiende a PAGASI 26.
 const ORIGENES = ['https://pagasi.io', 'https://www.pagasi.io', 'https://18.pagasi.io'];
 
+// ── Imprenta digital (The Factory HKA) ─────────────────────────────────────
+// La factura fiscal de cada cobro la emite la imprenta. Sus claves viven aqui
+// como secretos (HKA_USUARIO y HKA_CLAVE: npx wrangler secret put ...), nunca en
+// el navegador ni en el repositorio. El panel manda la factura ya armada
+// (logic/imprenta.js) y este Worker la reenvia.
+// POR AHORA SOLO EL AMBIENTE DE PRUEBAS (Demo, sin valor fiscal): la direccion
+// esta fija aqui. Pasar a produccion es un cambio de codigo a proposito, no un
+// dato que se pueda mandar desde fuera (Adam, 1-dic-2026).
+const HKA_URL = 'https://demoemisionv2.thefactoryhka.com.ve';
+const HKA_AMBIENTE = 'DEMO';
+const FIREBASE_PROYECTO = 'pagasi26-65ced';
+const HKA_RUTAS = {
+  ultimo: '/api/UltimoDocumento',
+  emitir: '/api/Emision',
+  estado: '/api/EstadoDocumento',
+  pdf: '/api/DescargaArchivo',
+};
+let hkaToken = null, hkaTokenHasta = 0;   // el token dura 12 h: se guarda y se reutiliza
+
+function b64urlJson(parte) {
+  const s = String(parte || '').replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(decodeURIComponent(escape(atob(s + '==='.slice((s.length + 3) % 4)))));
+}
+// Quien llama tiene que ser un Administrador del panel. Se comprueba con su
+// propia sesion: Firestore valida la firma del token y solo deja leer la ficha
+// de ese mismo usuario; de ahi sale el rol. Un token inventado no pasa.
+async function esAdminDelPanel(request) {
+  const m = /^Bearer\s+(.+)$/i.exec(request.headers.get('Authorization') || '');
+  if (!m) return false;
+  let uid = '';
+  try { const c = b64urlJson(m[1].split('.')[1]); uid = c.user_id || c.sub || ''; } catch (e) { return false; }
+  if (!/^[A-Za-z0-9_-]{6,128}$/.test(uid)) return false;
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${FIREBASE_PROYECTO}/databases/(default)/documents/usuarios/${uid}`,
+    { headers: { 'Authorization': 'Bearer ' + m[1] } });
+  if (!r.ok) return false;
+  const f = ((await r.json()) || {}).fields || {};
+  const txt = k => (f[k] && f[k].stringValue) || '';
+  return txt('rol') === 'Administrador' && txt('estado') !== 'suspendido' && !(f.suspendido && f.suspendido.booleanValue);
+}
+async function hkaAutenticar(env, forzar) {
+  if (!forzar && hkaToken && Date.now() < hkaTokenHasta) return hkaToken;
+  const r = await fetch(HKA_URL + '/api/Autenticacion', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ usuario: env.HKA_USUARIO, clave: env.HKA_CLAVE }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token) throw new Error('La imprenta no acepto las claves (HTTP ' + r.status + (j.mensaje ? ': ' + j.mensaje : '') + ')');
+  hkaToken = j.token; hkaTokenHasta = Date.now() + 11 * 3600 * 1000;   // se renueva una hora antes de vencer
+  return hkaToken;
+}
+async function hkaLlamar(env, ruta, cuerpo) {
+  let reintento = false;
+  for (;;) {
+    const tok = await hkaAutenticar(env, reintento);
+    const r = await fetch(HKA_URL + ruta, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+      body: JSON.stringify(cuerpo),
+    });
+    if (r.status === 401 && !reintento) { reintento = true; continue; }   // token vencido: uno nuevo y se repite una vez
+    const texto = await r.text();
+    let j; try { j = JSON.parse(texto); } catch (e) { j = { texto: texto.slice(0, 2000) }; }
+    return { http: r.status, respuesta: j };
+  }
+}
+async function imprenta(request, env) {
+  const origen = request.headers.get('Origin') || '';
+  const cors = {
+    'Access-Control-Allow-Origin': ORIGENES.includes(origen) ? origen : ORIGENES[0],
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Content-Type': 'application/json; charset=utf-8',
+  };
+  const sale = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: cors });
+  if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
+  if (request.method !== 'POST') return sale({ ok: false, error: 'metodo no permitido' }, 405);
+  if (!(await esAdminDelPanel(request))) return sale({ ok: false, error: 'Solo un administrador del panel puede usar la imprenta' }, 403);
+  if (!env.HKA_USUARIO || !env.HKA_CLAVE) return sale({ ok: false, error: 'Faltan las claves de la imprenta en el servidor (HKA_USUARIO y HKA_CLAVE)' }, 503);
+  let b; try { b = await request.json(); } catch (e) { return sale({ ok: false, error: 'pedido sin JSON' }, 400); }
+  const accion = String((b && b.accion) || ''), datos = (b && b.datos) || {};
+  try {
+    if (accion === 'probar') {
+      await hkaAutenticar(env, true);
+      const u = await hkaLlamar(env, HKA_RUTAS.ultimo, { serie: '', tipoDocumento: '01' });
+      return sale({ ok: true, ambiente: HKA_AMBIENTE, respuesta: { autenticacion: 'correcta', ultimaFactura: u.respuesta } });
+    }
+    if (accion === 'emitir') {
+      const doc = datos.documento && datos.documento.DocumentoElectronico;
+      if (!doc || !doc.Encabezado || !Array.isArray(doc.DetallesItems)) return sale({ ok: false, error: 'falta el documento' }, 400);
+      const r = await hkaLlamar(env, HKA_RUTAS.emitir, { documentoElectronico: doc });
+      return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
+    }
+    if (accion === 'estado' || accion === 'pdf' || accion === 'ultimo') {
+      const cuerpo = { serie: '', tipoDocumento: String(datos.tipoDocumento || '01') };
+      if (accion !== 'ultimo') cuerpo.numeroDocumento = String(datos.numeroDocumento || '');
+      if (accion === 'pdf') cuerpo.tipoArchivo = 'PDF';
+      const r = await hkaLlamar(env, HKA_RUTAS[accion], cuerpo);
+      return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
+    }
+    return sale({ ok: false, error: 'accion desconocida' }, 400);
+  } catch (e) {
+    return sale({ ok: false, error: String((e && e.message) || e) }, 502);
+  }
+}
+
 export default {
   // Cloudflare si corre esto a la hora. GitHub retrasa sus workflows
   // programados horas enteras, asi que el barrido de GPS se dispara desde
@@ -84,6 +188,8 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === '/imprenta') return imprenta(request, env);
 
     // ── Refresco de GPS a pedido desde el app ──────────────────────
     // GitHub retrasa los workflows programados de repos publicos horas

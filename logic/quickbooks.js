@@ -1087,6 +1087,7 @@ function _qbCuerpoHtml(D){
     +     '<button class="btn ' + (A.fmt === 'csv' ? 'btn-g' : 'btn-p') + ' btn-sm" onclick="qbExportar(\'' + tipo + '\',\'excel\')">⬇ Excel</button>'
     +     (tipo === 'compras' ? '<button class="btn btn-p btn-sm" onclick="qbZipFacturasProveedor()" title="Un PDF por cada factura, todos dentro de un zip, para subirlos a QuickBooks">🗜 ZIP: un PDF por factura</button>' : '')
     +     '<button class="btn btn-g btn-sm" onclick="qbExportar(\'' + tipo + '\',\'pdf\')">📄 PDF</button></div></div>'
+    + ((tipo === 'facturas' || tipo === 'contado') && typeof imprentaCajaHtml === 'function' ? imprentaCajaHtml() : '')
     + _qbTablaHtml(D, tipo, V)
     + '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:6px">CONTROLES</div>' + controles + listas + '</div>';
 }
