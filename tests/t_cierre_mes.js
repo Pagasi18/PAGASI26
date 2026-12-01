@@ -46,6 +46,7 @@ ok('cierra el contador o un administrador, solo un mes ya terminado; reabre solo
 ok('cerrar y reabrir quedan en la bitácora', /'mes_cerrado'\)/.test(cm) && /'mes_reabierto'\)/.test(cm) && /logActividad\(accion, 'reportes', periodo, dato\)/.test(cm));
 ok('la franja del cierre sale en el Libro de Compras y en el 03, 04 y 06', /cierreBarraHtml\(st\.periodo\)/.test(lb) && /tipo === 'compras'\) && typeof cierreBarraHtml === 'function' \? cierreBarraHtml\(D\.st\.periodo\)/.test(qb));
 ok('no bloquea ni cambia cobros, pagos ni créditos', !/savePago|S\.pagos|S\.creds|saveEgreso/.test(cm));
+ok('si no se puede leer el estado del cierre, no reintenta en cada repintado (no hay bucle)', /if\(_cm\.error && Date\.now\(\) - _cm\.intento < 60000\) return;/.test(cm));
 ok('admin.html carga cierre-mes.js', /logic\/cierre-mes\.js\?v=/.test(h));
 
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;

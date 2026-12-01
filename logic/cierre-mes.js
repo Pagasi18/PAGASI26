@@ -44,11 +44,12 @@ function cierrePeriodoCompra(g, cierre){
 }
 
 // ── Lo que hay guardado ──
-var _cm = { meses: null, leyendo: false, error: false };
+var _cm = { meses: null, leyendo: false, error: false, intento: 0 };
 function cierreDesde(){ try { var m = typeof _marcaEmpresa === 'function' ? _marcaEmpresa() : null; return (m && CIERRE_DESDE[m.marca]) || ''; } catch(e){ return ''; } }
 function _cmCargar(){
   if(_cm.meses || _cm.leyendo || typeof db === 'undefined' || !db) return;
-  _cm.leyendo = true;
+  if(_cm.error && Date.now() - _cm.intento < 60000) return;   // si falló, no se reintenta en cada repintado: una vez por minuto
+  _cm.leyendo = true; _cm.intento = Date.now();
   db.collection('config').doc('cierres').get().then(function(d){ _cm.meses = ((d && d.exists && d.data()) || {}).meses || {}; _cm.error = false; })
     .catch(function(e){ _cm.error = true; console.warn('[Cierre de mes] No se pudo leer:', e && e.message); })
     .then(function(){ _cm.leyendo = false; if(_cm.meses && Object.keys(_cm.meses).length) _cmRepintar(); else _cmRepintarBarras(); });
