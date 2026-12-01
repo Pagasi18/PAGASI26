@@ -230,6 +230,42 @@ function imprentaRevisar(doc){
   return m;
 }
 
+// La fecha con que se emite. La imprenta solo acepta hasta 40 días hábiles hacia atrás; el contador (30-nov-2026):
+// "lo anterior a la fecha que contempla la imprenta, serían las primeras facturas a emitir con la primera fecha que
+// permita". Así que un cobro reciente sale con su propia fecha y uno más viejo, con la primera fecha permitida.
+// feriados = historial de tasas (los feriados bancarios están marcados ahí). Días hábiles = lunes a viernes sin feriado.
+var IMPRENTA_DIAS_ATRAS = 40;
+function imprentaPrimeraFecha(hoy, feriados, dias){
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(hoy || '')); if(!m) return '';
+  var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])), faltan = dias == null ? IMPRENTA_DIAS_ATRAS : dias, iso = hoy;
+  while(faltan > 0){
+    d.setUTCDate(d.getUTCDate() - 1); iso = d.toISOString().slice(0, 10);
+    var dia = d.getUTCDay(), f = (feriados || {})[iso];
+    if(dia !== 0 && dia !== 6 && !(f && f.feriado)) faltan--;
+  }
+  return iso;
+}
+function imprentaFechaEmision(fechaCobro, hoy, feriados){
+  var f = String(fechaCobro || '').slice(0, 10), min = imprentaPrimeraFecha(hoy, feriados);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(f) || f > hoy) return hoy;
+  return (min && f < min) ? min : f;
+}
+
+// La nota de crédito (02) que deja sin efecto una factura ya emitida: las mismas líneas y totales, apuntando a la
+// factura. La imprenta (Jheferson Peña): la nota de crédito sirve tanto para anular como para corregir.
+//  o = { factura: el documento que se emitió, numero: N° de la nota, motivo, fechaEmision 'AAAA-MM-DD', hora }
+function imprentaNotaCredito(o){
+  o = o || {};
+  var orig = o.factura && o.factura.DocumentoElectronico; if(!orig) return null;
+  var doc = JSON.parse(JSON.stringify(o.factura)), id = doc.DocumentoElectronico.Encabezado.IdentificacionDocumento, idO = orig.Encabezado.IdentificacionDocumento;
+  id.TipoDocumento = '02'; id.NumeroDocumento = String(o.numero || '');
+  id.SerieFacturaAfectada = idO.Serie || ''; id.NumeroFacturaAfectada = idO.NumeroDocumento; id.FechaFacturaAfectada = idO.FechaEmision;
+  id.MontoFacturaAfectada = orig.Encabezado.Totales.TotalAPagar; id.ComentarioFacturaAfectada = _impTxt(o.motivo || 'ANULACION', 255).toUpperCase();
+  id.FechaEmision = _impDMY(o.fechaEmision) || idO.FechaEmision; id.FechaVencimiento = id.FechaEmision; id.HoraEmision = o.hora || imprentaHora();
+  id.TransaccionId = _impTxt('NC-' + (idO.TransaccionId || idO.NumeroDocumento), 50);
+  return doc;
+}
+
 // ══════════════ Pantalla: Reportes → Exportar a QuickBooks (vistas 03 y 04), solo administradores de PAGASI 26 ══════════════
 var _imp = { url: null, cfg: null, cargando: false, salida: '', ultimo: null };
 function imprentaActiva(){ try { var m = typeof _marcaEmpresa === 'function' ? _marcaEmpresa() : null; return !!(m && m.marca === '26') && typeof isAdminUser === 'function' && isAdminUser(); } catch(e){ return false; } }
@@ -259,7 +295,10 @@ function imprentaCajaHtml(){
         + '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" onclick="imprentaProbar()">Probar conexión</button>'
         + '<button class="btn btn-g btn-sm" onclick="imprentaVer()">Ver la factura</button>'
         + '<button class="btn btn-p btn-sm" onclick="imprentaEnviar()">Enviar a pruebas</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaEstado()">Consultar estado</button></div></div>'))
+        + '<button class="btn btn-g btn-sm" onclick="imprentaEstado()">Consultar estado</button>'
+        + '<button class="btn btn-g btn-sm" onclick="imprentaPdf()">PDF</button>'
+        + '<button class="btn btn-g btn-sm" onclick="imprentaNC()">Nota de crédito</button>'
+        + '<button class="btn btn-g btn-sm" onclick="imprentaAnular()">Anular</button></div></div>'))
     + '<div id="imp-salida" style="margin-top:8px;font-size:11.5px;line-height:1.5">' + (_imp.salida || '') + '</div></div>';
 }
 function _impSalida(html){ _imp.salida = html; var el = document.getElementById('imp-salida'); if(el) el.innerHTML = html; }
@@ -308,7 +347,7 @@ function _impArmar(){
     var t = imprentaTasaCobro(pago, mapa, _tasasHoy());
     if(!t) throw new Error('No hay tasa Euro BCV para el ' + _impDMY(pago.fecha));
     var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: imprentaEsBs(pago, (typeof _cuentasBanc !== 'undefined' && _cuentasBanc) || []),
-      fechaEmision: (typeof hoyLocalISO === 'function' ? hoyLocalISO() : new Date().toISOString().slice(0, 10)),   // en pruebas: hoy (la imprenta no acepta fechas viejas)
+      fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy(), mapa),   // la del cobro, o la primera que acepta la imprenta
       correoRespaldo: (_imp.cfg || {}).correoRespaldo });
     r.tasaInfo = t; return r;
   });
@@ -316,12 +355,42 @@ function _impArmar(){
 function _impResumenHtml(r){
   var s = r.resumen;
   return '<div>Factura <b>' + _impEsc(s.numero) + '</b> · cobro del ' + _impDMY(s.fechaCobro) + ' · <b>' + _imp2(s.usd) + ' USD</b> × ' + s.tasa.toFixed(4) + ' = <b>Bs ' + _imp2(s.bs) + '</b> (exento ' + _imp2(s.exentoBs) + ' · gravado ' + _imp2(s.gravadoBs) + ' · IVA ' + _imp2(s.ivaBs) + (s.igtfBs ? ' · IGTF ' + _imp2(s.igtfBs) : '') + ') · pagó en ' + (s.esBs ? 'bolívares' : 'dólares') + '</div>'
+    + (s.fechaEmision !== s.fechaCobro ? '<div style="color:var(--amber);font-weight:700">Se emite con fecha ' + _impDMY(s.fechaEmision) + ': es la primera que acepta la imprenta (' + IMPRENTA_DIAS_ATRAS + ' días hábiles hacia atrás).</div>' : '')
     + '<div style="color:var(--ink3)">Tasa: ' + _impEsc(r.tasaInfo.nota) + '</div>'
     + (r.avisos.length ? '<div style="color:var(--red);font-weight:700">' + r.avisos.map(_impEsc).join('<br>') + '</div>' : '');
 }
 function imprentaVer(){
   _impArmar().then(function(r){ _imp.ultimo = r; _impSalida(_impResumenHtml(r) + (r.documento ? _impPre(r.documento) : '')); })
     .catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
+}
+// Cada envío queda en la bitácora del sistema (logs): quién, qué factura, qué respondió la imprenta
+function _impBitacora(accion, numero, r, extra){
+  try {
+    var x = (r && r.respuesta) || {}, res = x.resultado || {};
+    if(typeof logActividad === 'function') logActividad(accion, 'imprenta', String(numero || ''), Object.assign({ ambiente: IMPRENTA_AMBIENTE, http: (r && r.http) || null,
+      codigo: x.codigo != null ? String(x.codigo) : '', mensaje: _impTxt(x.mensaje, 200), validaciones: (x.validaciones || []).slice(0, 10).map(function(v){ return _impTxt(typeof v === 'string' ? v : JSON.stringify(v), 200); }),
+      numeroControl: _impTxt(res.numeroControl || x.numeroControl || ''), transaccionId: _impTxt(res.transaccionId || x.transaccionId || '') }, extra || {}));
+  } catch(e){}
+}
+// La política de la imprenta: 204 y 500 se reintentan a los 30, 60 y 120 segundos; un 201 (duplicado) NUNCA.
+var IMPRENTA_ESPERAS = [30, 60, 120];
+function _impEmitir(doc, alAvisar, esperas){
+  esperas = esperas || IMPRENTA_ESPERAS;
+  var intento = function(n){
+    return imprentaLlamar('emitir', { documento: doc }).then(function(x){
+      var cod = String((x && x.respuesta && x.respuesta.codigo) || (x && x.http) || '');
+      if((cod === '204' || cod === '500' || (x && x.http >= 500)) && n < esperas.length){
+        if(alAvisar) alAvisar('La imprenta respondió ' + cod + '. Reintento ' + (n + 1) + ' de ' + esperas.length + ' en ' + esperas[n] + ' segundos…');
+        return new Promise(function(ok){ setTimeout(ok, esperas[n] * 1000); }).then(function(){ return intento(n + 1); });
+      }
+      return x;
+    });
+  };
+  return intento(0);
+}
+function _impRespuestaHtml(x){
+  var cod = x && x.respuesta && x.respuesta.codigo, bien = String(cod) === '200';
+  return '<div><b style="color:' + (bien ? 'var(--green)' : 'var(--red)') + '">Respuesta de la imprenta: ' + _impEsc(cod != null ? cod : ((x && x.error) || 'sin respuesta')) + (String(cod) === '201' ? ' (ya estaba emitida: no se reenvía; usa Consultar estado)' : '') + '</b></div>' + _impPre((x && x.respuesta) || x);
 }
 function imprentaEnviar(){
   _impArmar().then(function(r){
@@ -333,19 +402,72 @@ function imprentaEnviar(){
       r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.NumeroDocumento = ens; r.resumen.numero = ens;
     }
     if(!confirm('Se envía la factura ' + r.resumen.numero + ' por Bs ' + _imp2(r.resumen.bs) + ' a la imprenta de PRUEBAS (sin valor fiscal).\n\n¿Enviar?')) return;
+    _imp.ultimo = r;
     _impSalida(_impResumenHtml(r) + 'Enviando…');
-    return imprentaLlamar('emitir', { documento: r.documento }).then(function(x){
-      var cod = x && x.respuesta && x.respuesta.codigo;
-      _impSalida(_impResumenHtml(r) + '<div><b style="color:' + (String(cod) === '200' ? 'var(--green)' : 'var(--red)') + '">Respuesta de la imprenta: ' + _impEsc(cod != null ? cod : ((x && x.error) || 'sin respuesta')) + '</b></div>' + _impPre((x && x.respuesta) || x));
+    return _impEmitir(r.documento, function(t){ _impSalida(_impResumenHtml(r) + _impEsc(t)); }).then(function(x){
+      _impBitacora('imprenta_factura', r.resumen.numero, x, { pagoId: String(r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.TransaccionId || ''), bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, fechaEmision: r.resumen.fechaEmision });
+      _impSalida(_impResumenHtml(r) + _impRespuestaHtml(x));
     });
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
 }
+// El número tal como se le mandó a la imprenta: el correlativo con sus ceros, o lo que se escribió
+function _impNumeroEscrito(){
+  var q = _impTxt((document.getElementById('imp-nro') || {}).value); if(!q) return '';
+  if(/^\d+$/.test(q) && typeof _qbNroTxt === 'function') return _qbNroTxt(q);
+  var nros = (typeof _qbNros !== 'undefined' && _qbNros) || {};
+  return (nros[q] && typeof _qbNroTxt === 'function') ? _qbNroTxt(nros[q]) : q;
+}
 function imprentaEstado(){
-  var q = _impTxt((document.getElementById('imp-nro') || {}).value); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
+  var q = _impNumeroEscrito(); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
   _impSalida('Consultando…');
   imprentaLlamar('estado', { numeroDocumento: q }).then(function(x){ _impSalida(_impPre((x && x.respuesta) || x)); })
     .catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
 }
+// Busca el PDF dentro de la respuesta (viene en Base64) y lo abre en otra pestaña
+function _impBase64Pdf(o, nivel){
+  if(typeof o === 'string') return (o.length > 200 && /^JVBER/.test(o)) ? o : '';
+  if(!o || typeof o !== 'object' || (nivel || 0) > 4) return '';
+  var ks = Object.keys(o); for(var i = 0; i < ks.length; i++){ var r = _impBase64Pdf(o[ks[i]], (nivel || 0) + 1); if(r) return r; }
+  return '';
+}
+function imprentaPdf(){
+  var q = _impNumeroEscrito(); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
+  _impSalida('Buscando el PDF…');
+  imprentaLlamar('pdf', { numeroDocumento: q }).then(function(x){
+    var b64 = _impBase64Pdf(x && x.respuesta);
+    if(!b64){ _impSalida('<b style="color:var(--red)">La imprenta no devolvió el PDF.</b>' + _impPre((x && x.respuesta) || x)); return; }
+    var bin = atob(b64), bytes = new Uint8Array(bin.length); for(var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    _impSalida('<a href="' + url + '" target="_blank" rel="noopener" style="font-weight:800">Abrir el PDF de la factura ' + _impEsc(q) + '</a> (ambiente de pruebas)');
+  }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
+}
+function imprentaNC(){
+  _impArmar().then(function(r){
+    if(!r.documento) throw new Error(r.avisos.join(' · '));
+    var idF = r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento;
+    if(r.avisos.some(function(x){ return /correlativo/.test(x); })){
+      var ens = _impTxt(prompt('¿Con qué número de ensayo se envió la factura a PRUEBAS?', '')); if(!/^\d{1,10}$/.test(ens)) return; idF.NumeroDocumento = ens;
+    }
+    var nro = _impTxt(prompt('Nota de crédito de PRUEBA sobre la factura ' + idF.NumeroDocumento + '.\n\nNúmero de la nota de crédito (solo dígitos):', '')); if(!/^\d{1,10}$/.test(nro)) return;
+    var motivo = _impTxt(prompt('Motivo de la nota de crédito:', 'ANULACION DE FACTURA')); if(!motivo) return;
+    var nc = imprentaNotaCredito({ factura: r.documento, numero: nro, motivo: motivo, fechaEmision: _tasasHoy() });
+    _impSalida('Enviando la nota de crédito…');
+    return _impEmitir(nc, function(t){ _impSalida(_impEsc(t)); }).then(function(x){
+      _impBitacora('imprenta_nota_credito', nro, x, { factura: idF.NumeroDocumento, motivo: motivo });
+      _impSalida('<div>Nota de crédito <b>' + _impEsc(nro) + '</b> sobre la factura <b>' + _impEsc(idF.NumeroDocumento) + '</b> por Bs ' + _impEsc(nc.DocumentoElectronico.Encabezado.Totales.TotalAPagar) + '</div>' + _impRespuestaHtml(x));
+    });
+  }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
+}
+function imprentaAnular(){
+  var q = _impNumeroEscrito(); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
+  var motivo = _impTxt(prompt('Anular en PRUEBAS la factura ' + q + '.\n\nMotivo:', 'PRUEBA DE ANULACION')); if(!motivo) return;
+  _impSalida('Anulando…');
+  imprentaLlamar('anular', { numeroDocumento: q, motivoAnulacion: motivo, fechaAnulacion: _impDMY(_tasasHoy()), horaAnulacion: imprentaHora() }).then(function(x){
+    _impBitacora('imprenta_anulacion', q, x, { motivo: motivo });
+    _impSalida(_impRespuestaHtml(x));
+  }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
+}
 
 if(typeof module !== 'undefined' && module.exports) module.exports = { imprentaDocumento: imprentaDocumento, imprentaRevisar: imprentaRevisar, imprentaLetras: imprentaLetras,
-  imprentaTasaCobro: imprentaTasaCobro, imprentaEsBs: imprentaEsBs, imprentaComprador: imprentaComprador, imprentaHora: imprentaHora };
+  imprentaTasaCobro: imprentaTasaCobro, imprentaEsBs: imprentaEsBs, imprentaComprador: imprentaComprador, imprentaHora: imprentaHora,
+  imprentaPrimeraFecha: imprentaPrimeraFecha, imprentaFechaEmision: imprentaFechaEmision, imprentaNotaCredito: imprentaNotaCredito, _impBase64Pdf: _impBase64Pdf };

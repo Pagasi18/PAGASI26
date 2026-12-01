@@ -73,6 +73,7 @@ const HKA_RUTAS = {
   emitir: '/api/Emision',
   estado: '/api/EstadoDocumento',
   pdf: '/api/DescargaArchivo',
+  anular: '/api/Anular',
 };
 let hkaToken = null, hkaTokenHasta = 0;   // el token dura 12 h: se guarda y se reutiliza
 
@@ -153,6 +154,13 @@ async function imprenta(request, env) {
       if (accion !== 'ultimo') cuerpo.numeroDocumento = String(datos.numeroDocumento || '');
       if (accion === 'pdf') cuerpo.tipoArchivo = 'PDF';
       const r = await hkaLlamar(env, HKA_RUTAS[accion], cuerpo);
+      return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
+    }
+    if (accion === 'anular') {
+      const motivo = String(datos.motivoAnulacion || '').trim().slice(0, 255);
+      if (!datos.numeroDocumento || !motivo) return sale({ ok: false, error: 'faltan el numero o el motivo' }, 400);
+      const r = await hkaLlamar(env, HKA_RUTAS.anular, { serie: '', tipoDocumento: String(datos.tipoDocumento || '01'), numeroDocumento: String(datos.numeroDocumento),
+        motivoAnulacion: motivo, fechaAnulacion: String(datos.fechaAnulacion || ''), horaAnulacion: String(datos.horaAnulacion || '') });
       return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
     }
     return sale({ ok: false, error: 'accion desconocida' }, 400);

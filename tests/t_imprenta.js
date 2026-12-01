@@ -56,6 +56,18 @@ ok('sin tasa, sin líneas o sin número no se arma o se avisa', I.imprentaDocume
 
 ok('monto en letras, sin acentos, como en los ejemplos de la imprenta', I.imprentaLetras(1160,'BSD')==='mil ciento sesenta bolivares con cero centimos' && I.imprentaLetras(52379.89,'BSD')==='cincuenta y dos mil trescientos setenta y nueve bolivares con ochenta y nueve centimos' && I.imprentaLetras(1017085.22,'BSD')==='un millon diecisiete mil ochenta y cinco bolivares con veintidos centimos' && I.imprentaLetras(59.74,'USD')==='cincuenta y nueve dolares con setenta y cuatro centimos' && I.imprentaLetras(100,'BSD')==='cien bolivares con cero centimos' && I.imprentaLetras(73105.6,'BSD')==='setenta y tres mil ciento cinco bolivares con sesenta centimos');
 
+// Fecha de emisión: la del cobro o, si es más vieja de lo que acepta la imprenta, la primera permitida (40 días hábiles)
+const fer={ '2026-11-23':{feriado:true}, '2026-10-26':{usd:886.2271}, '2026-10-12':{feriado:true} };
+ok('días hábiles hacia atrás, saltando fines de semana y feriados bancarios', I.imprentaPrimeraFecha('2026-12-01', {}, 5)==='2026-11-24' && I.imprentaPrimeraFecha('2026-12-01', {}, 6)==='2026-11-23' && I.imprentaPrimeraFecha('2026-12-01', fer, 6)==='2026-11-20' && I.imprentaPrimeraFecha('2026-12-01', {})==='2026-10-06' && I.imprentaPrimeraFecha('2026-12-01', fer)==='2026-10-02');
+ok('un cobro reciente sale con su fecha; uno viejo, con la primera que acepta la imprenta; uno con fecha futura, con hoy', I.imprentaFechaEmision('2026-11-20','2026-12-01',fer)==='2026-11-20' && I.imprentaFechaEmision('2026-09-29','2026-12-01',fer)==='2026-10-02' && I.imprentaFechaEmision('2026-12-09','2026-12-01',fer)==='2026-12-01');
+
+// Nota de crédito sobre una factura emitida
+const nc=I.imprentaNotaCredito({ factura:r.documento, numero:'7', motivo:'Anulación de factura', fechaEmision:'2026-12-01', hora:'11:00:00 am' });
+const NI=nc.DocumentoElectronico.Encabezado.IdentificacionDocumento;
+ok('la nota de crédito (02) apunta a la factura: número, fecha y monto afectados, y su motivo', NI.TipoDocumento==='02' && NI.NumeroDocumento==='7' && NI.NumeroFacturaAfectada==='0000000001' && NI.FechaFacturaAfectada==='01/12/2026' && NI.MontoFacturaAfectada===To.TotalAPagar && /ANULACI/.test(NI.ComentarioFacturaAfectada) && NI.SerieFacturaAfectada==='');
+ok('la nota de crédito lleva las mismas líneas y totales, cuadra, y no toca la factura original', nc.DocumentoElectronico.DetallesItems.length===3 && nc.DocumentoElectronico.Encabezado.Totales.TotalAPagar===To.TotalAPagar && I.imprentaRevisar(nc).length===0 && Id.TipoDocumento==='01' && NI.TransaccionId==='NC-PAG-1790710635282' && I.imprentaNotaCredito({})===null);
+ok('el PDF se busca en la respuesta venga donde venga', I._impBase64Pdf({ codigo:'200', resultado:{ archivo:'JVBER'+'A'.repeat(300) } }).length===305 && I._impBase64Pdf({ codigo:'203', mensaje:'no' })==='');
+
 // Servidor y enganche
 const w=src('bot/telegram-worker.js'), im=src('logic/imprenta.js'), todo=w+im+src('bot/wrangler.toml');
 ok('el servidor solo habla con el ambiente de PRUEBAS y la dirección no se puede mandar desde fuera', /const HKA_URL = 'https:\/\/demoemisionv2\.thefactoryhka\.com\.ve';/.test(w) && !/emisionv2\.thefactoryhka\.com\.ve/.test(w.replace(/demoemisionv2/g,'')) && !/datos\.url|b\.url/.test(w));
@@ -64,6 +76,9 @@ ok('antes de tocar la imprenta el servidor comprueba que quien llama es un Admin
 ok('el token de la imprenta se guarda y se reutiliza; nunca se devuelve al panel', /hkaTokenHasta = Date\.now\(\) \+ 11 \* 3600 \* 1000/.test(w) && !/respuesta: \{[^}]*token/.test(w));
 ok('la caja solo sale en PAGASI 26, a administradores, en las vistas 03 y 04, y no se traduce', /m\.marca === '26'\) && typeof isAdminUser === 'function' && isAdminUser\(\)/.test(im) && /\(tipo === 'facturas' \|\| tipo === 'contado'\) && typeof imprentaCajaHtml === 'function'/.test(src('logic/quickbooks.js')) && /id="imp-caja" data-noi18n/.test(im));
 ok('admin.html carga imprenta.js después de quickbooks.js', (()=>{ const h=src('admin.html'); const a=h.indexOf('logic/quickbooks.js'), b=h.indexOf('logic/imprenta.js'); return a>0 && b>a; })());
+ok('cada envío, nota de crédito y anulación queda en la bitácora del sistema', /_impBitacora\('imprenta_factura'/.test(im) && /_impBitacora\('imprenta_nota_credito'/.test(im) && /_impBitacora\('imprenta_anulacion'/.test(im) && /logActividad\(accion, 'imprenta'/.test(im));
+ok('reintentos como pide la imprenta: 204 y 500 a los 30, 60 y 120 s; un 201 (duplicado) nunca', /var IMPRENTA_ESPERAS = \[30, 60, 120\];/.test(im) && /cod === '204' \|\| cod === '500'/.test(im));
+ok('el servidor anula solo con número y motivo', /if \(!datos\.numeroDocumento \|\| !motivo\) return sale\(/.test(w) && /anular: '\/api\/Anular'/.test(w));
 ok('no calcula el reparto por su cuenta: usa la factura de qbFacturas', /qbFacturas\(\{/.test(im) && !/_metoRepartir|qbPartirPago/.test(im));
 
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
