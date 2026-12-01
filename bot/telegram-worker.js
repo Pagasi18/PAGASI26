@@ -141,7 +141,11 @@ async function imprenta(request, env) {
     if (accion === 'probar') {
       await hkaAutenticar(env, true);
       const u = await hkaLlamar(env, HKA_RUTAS.ultimo, { serie: '', tipoDocumento: '01' });
-      return sale({ ok: true, ambiente: HKA_AMBIENTE, respuesta: { autenticacion: 'correcta', ultimaFactura: u.respuesta } });
+      // Los rangos de numeración que la imprenta le tiene cargados a la empresa (sin filtro y solo facturas):
+      // si emitir responde "No posee rango de numeración disponible", aquí se ve qué hay cargado de verdad.
+      const n1 = await hkaLlamar(env, '/api/ConsultaNumeraciones', {});
+      const n2 = await hkaLlamar(env, '/api/ConsultaNumeraciones', { serie: '', tipoDocumento: '01' });
+      return sale({ ok: true, ambiente: HKA_AMBIENTE, respuesta: { autenticacion: 'correcta', ultimaFactura: u.respuesta, numeraciones: n1.respuesta, numeracionesFacturaSerieVacia: n2.respuesta } });
     }
     if (accion === 'emitir') {
       const doc = datos.documento && datos.documento.DocumentoElectronico;
