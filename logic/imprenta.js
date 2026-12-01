@@ -31,6 +31,8 @@ function _impR2(n){ return Math.round((Number(n) || 0) * 100) / 100; }
 function _impR4(n){ return Math.round((Number(n) || 0) * 10000) / 10000; }
 function _imp2(n){ return _impR2(n).toFixed(2); }
 function _impDMY(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
+// El TransaccionId solo admite letras y números, sin ñ ni acentos (validación 1002 de la imprenta): PAG-123 → PAG123
+function _impId(s){ return String(s == null ? '' : s).normalize('NFD').replace(/[^A-Za-z0-9]/g, '').slice(0, 50); }
 function _impTxt(s, max){ s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return max ? s.slice(0, max) : s; }
 
 // "hh:mm:ss am" de 12 horas: el formato de 24 horas lo rechazan con el código 104
@@ -163,7 +165,7 @@ function imprentaDocumento(o){
         FechaFacturaAfectada: null, MontoFacturaAfectada: null, ComentarioFacturaAfectada: null, RegimenEspTributacion: null,
         FechaEmision: _impDMY(fechaEm), FechaVencimiento: _impDMY(fechaEm), HoraEmision: o.hora || imprentaHora(),
         Anulado: false, TipoDePago: 'Inmediato', Serie: _impTxt(o.serie, 20), TipoDeVenta: 'Interna',   // sin Sucursal: la imprenta pidió no mandar ese campo (Jheferson Peña, 1-dic-2026)
-        Moneda: IMPRENTA_MONEDA_BS, TransaccionId: _impTxt(d.pagoId || '', 50) || null, UrlPdf: null
+        Moneda: IMPRENTA_MONEDA_BS, TransaccionId: _impId(d.pagoId) || null, UrlPdf: null
       },
       FacturaGuia: null, Vendedor: null,
       Comprador: imprentaComprador(o.ficha, o.nombreCredito, o.correoRespaldo),
@@ -230,23 +232,18 @@ function imprentaRevisar(doc){
   return m;
 }
 
-// La fecha con que se emite. La imprenta solo acepta hasta 40 días hábiles hacia atrás; el contador (30-nov-2026):
-// "lo anterior a la fecha que contempla la imprenta, serían las primeras facturas a emitir con la primera fecha que
-// permita". Así que un cobro reciente sale con su propia fecha y uno más viejo, con la primera fecha permitida.
-// feriados = historial de tasas (los feriados bancarios están marcados ahí). Días hábiles = lunes a viernes sin feriado.
-var IMPRENTA_DIAS_ATRAS = 40;
-function imprentaPrimeraFecha(hoy, feriados, dias){
+// La fecha con que se emite. La imprenta rechaza (validación 1003) una fecha de emisión con más de 45 días respecto
+// al día en que la recibe: son días corridos (lo respondió su sistema el 1-dic-2026; antes se había dicho "40 días
+// hábiles"). El contador (30-nov-2026): "lo anterior a la fecha que contempla la imprenta, serían las primeras
+// facturas a emitir con la primera fecha que permita". Un cobro reciente sale con su propia fecha; uno más viejo, con
+// la primera permitida.
+var IMPRENTA_DIAS_ATRAS = 45;
+function imprentaPrimeraFecha(hoy, dias){
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(hoy || '')); if(!m) return '';
-  var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])), faltan = dias == null ? IMPRENTA_DIAS_ATRAS : dias, iso = hoy;
-  while(faltan > 0){
-    d.setUTCDate(d.getUTCDate() - 1); iso = d.toISOString().slice(0, 10);
-    var dia = d.getUTCDay(), f = (feriados || {})[iso];
-    if(dia !== 0 && dia !== 6 && !(f && f.feriado)) faltan--;
-  }
-  return iso;
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] - (dias == null ? IMPRENTA_DIAS_ATRAS : dias))).toISOString().slice(0, 10);
 }
-function imprentaFechaEmision(fechaCobro, hoy, feriados){
-  var f = String(fechaCobro || '').slice(0, 10), min = imprentaPrimeraFecha(hoy, feriados);
+function imprentaFechaEmision(fechaCobro, hoy){
+  var f = String(fechaCobro || '').slice(0, 10), min = imprentaPrimeraFecha(hoy);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(f) || f > hoy) return hoy;
   return (min && f < min) ? min : f;
 }
@@ -262,7 +259,7 @@ function imprentaNotaCredito(o){
   id.SerieFacturaAfectada = idO.Serie || ''; id.NumeroFacturaAfectada = idO.NumeroDocumento; id.FechaFacturaAfectada = idO.FechaEmision;
   id.MontoFacturaAfectada = orig.Encabezado.Totales.TotalAPagar; id.ComentarioFacturaAfectada = _impTxt(o.motivo || 'ANULACION', 255).toUpperCase();
   id.FechaEmision = _impDMY(o.fechaEmision) || idO.FechaEmision; id.FechaVencimiento = id.FechaEmision; id.HoraEmision = o.hora || imprentaHora();
-  id.TransaccionId = _impTxt('NC-' + (idO.TransaccionId || idO.NumeroDocumento), 50);
+  id.TransaccionId = _impId('NC' + (idO.TransaccionId || idO.NumeroDocumento));
   return doc;
 }
 
@@ -351,7 +348,7 @@ function _impArmar(){
     var t = imprentaTasaCobro(pago, mapa, _tasasHoy());
     if(!t) throw new Error('No hay tasa Euro BCV para el ' + _impDMY(pago.fecha));
     var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: imprentaEsBs(pago, (typeof _cuentasBanc !== 'undefined' && _cuentasBanc) || []),
-      fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy(), mapa),   // la del cobro, o la primera que acepta la imprenta
+      fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy()),   // la del cobro, o la primera que acepta la imprenta
       correoRespaldo: (_imp.cfg || {}).correoRespaldo, serie: _impSerie() });
     r.tasaInfo = t; return r;
   });
@@ -359,7 +356,7 @@ function _impArmar(){
 function _impResumenHtml(r){
   var s = r.resumen;
   return '<div>Factura <b>' + _impEsc(s.numero) + '</b> · cobro del ' + _impDMY(s.fechaCobro) + ' · <b>' + _imp2(s.usd) + ' USD</b> × ' + s.tasa.toFixed(4) + ' = <b>Bs ' + _imp2(s.bs) + '</b> (exento ' + _imp2(s.exentoBs) + ' · gravado ' + _imp2(s.gravadoBs) + ' · IVA ' + _imp2(s.ivaBs) + (s.igtfBs ? ' · IGTF ' + _imp2(s.igtfBs) : '') + ') · pagó en ' + (s.esBs ? 'bolívares' : 'dólares') + '</div>'
-    + (s.fechaEmision !== s.fechaCobro ? '<div style="color:var(--amber);font-weight:700">Se emite con fecha ' + _impDMY(s.fechaEmision) + ': es la primera que acepta la imprenta (' + IMPRENTA_DIAS_ATRAS + ' días hábiles hacia atrás).</div>' : '')
+    + (s.fechaEmision !== s.fechaCobro ? '<div style="color:var(--amber);font-weight:700">Se emite con fecha ' + _impDMY(s.fechaEmision) + ': es la primera que acepta la imprenta (' + IMPRENTA_DIAS_ATRAS + ' días hacia atrás).</div>' : '')
     + '<div style="color:var(--ink3)">Tasa: ' + _impEsc(r.tasaInfo.nota) + '</div>'
     + (r.avisos.length ? '<div style="color:var(--red);font-weight:700">' + r.avisos.map(_impEsc).join('<br>') + '</div>' : '');
 }

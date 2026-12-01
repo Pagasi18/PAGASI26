@@ -23,7 +23,7 @@ ok('sábado: rige la del día hábil siguiente; sin historial no hay tasa', I.im
 
 const r=I.imprentaDocumento({ d, pago:{ id:d.pagoId, fecha:'2026-09-29', monto:75, metodo:'Binance' }, ficha, tasa:t.tasa, esBs:false, fechaEmision:'2026-12-01', hora:'10:15:00 am', correoRespaldo:'cobranza@ejemplo.test' });
 const D=r.documento.DocumentoElectronico, E=D.Encabezado, To=E.Totales, Id=E.IdentificacionDocumento;
-ok('factura (01) con el correlativo, en bolívares, serie vacía y el id del cobro como transacción', Id.TipoDocumento==='01' && Id.NumeroDocumento==='0000000001' && Id.Moneda==='BSD' && Id.Serie==='' && Id.TransaccionId==='PAG-1790710635282');
+ok('factura (01) con el correlativo, en bolívares, serie vacía y el id del cobro como transacción', Id.TipoDocumento==='01' && Id.NumeroDocumento==='0000000001' && Id.Moneda==='BSD' && Id.Serie==='' && Id.TransaccionId==='PAG1790710635282');
 ok('no se manda el campo Sucursal (lo pidió la imprenta el 1-dic-2026) y el número va con sus ceros a la izquierda', !('Sucursal' in Id) && !/"Sucursal"/.test(JSON.stringify(r.documento)) && Id.NumeroDocumento==='0000000001');
 ok('la serie va vacía salvo que se indique otra (la cuenta de pruebas tiene el rango en la serie 001)', I.imprentaDocumento({ d, pago:{}, ficha, tasa:900, serie:'001', correoRespaldo:'c@d.e' }).documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.Serie==='001' && Id.Serie==='');
 ok('fecha dd/MM/aaaa y hora de 12 horas', Id.FechaEmision==='01/12/2026' && Id.HoraEmision==='10:15:00 am' && /^\d\d:\d\d:\d\d (am|pm)$/.test(I.imprentaHora(new Date(2026,11,1,0,5,9))) && I.imprentaHora(new Date(2026,11,1,13,5,9))==='01:05:09 pm' && I.imprentaHora(new Date(2026,11,1,0,5,9))==='12:05:09 am');
@@ -58,16 +58,15 @@ ok('sin tasa, sin líneas o sin número no se arma o se avisa', I.imprentaDocume
 
 ok('monto en letras, sin acentos, como en los ejemplos de la imprenta', I.imprentaLetras(1160,'BSD')==='mil ciento sesenta bolivares con cero centimos' && I.imprentaLetras(52379.89,'BSD')==='cincuenta y dos mil trescientos setenta y nueve bolivares con ochenta y nueve centimos' && I.imprentaLetras(1017085.22,'BSD')==='un millon diecisiete mil ochenta y cinco bolivares con veintidos centimos' && I.imprentaLetras(59.74,'USD')==='cincuenta y nueve dolares con setenta y cuatro centimos' && I.imprentaLetras(100,'BSD')==='cien bolivares con cero centimos' && I.imprentaLetras(73105.6,'BSD')==='setenta y tres mil ciento cinco bolivares con sesenta centimos');
 
-// Fecha de emisión: la del cobro o, si es más vieja de lo que acepta la imprenta, la primera permitida (40 días hábiles)
-const fer={ '2026-11-23':{feriado:true}, '2026-10-26':{usd:886.2271}, '2026-10-12':{feriado:true} };
-ok('días hábiles hacia atrás, saltando fines de semana y feriados bancarios', I.imprentaPrimeraFecha('2026-12-01', {}, 5)==='2026-11-24' && I.imprentaPrimeraFecha('2026-12-01', {}, 6)==='2026-11-23' && I.imprentaPrimeraFecha('2026-12-01', fer, 6)==='2026-11-20' && I.imprentaPrimeraFecha('2026-12-01', {})==='2026-10-06' && I.imprentaPrimeraFecha('2026-12-01', fer)==='2026-10-02');
-ok('un cobro reciente sale con su fecha; uno viejo, con la primera que acepta la imprenta; uno con fecha futura, con hoy', I.imprentaFechaEmision('2026-11-20','2026-12-01',fer)==='2026-11-20' && I.imprentaFechaEmision('2026-09-29','2026-12-01',fer)==='2026-10-02' && I.imprentaFechaEmision('2026-12-09','2026-12-01',fer)==='2026-12-01');
+// Fecha de emisión: la del cobro o, si es más vieja de lo que acepta la imprenta, la primera permitida (45 días corridos)
+ok('la primera fecha que acepta la imprenta: 45 días corridos hacia atrás', I.imprentaPrimeraFecha('2026-12-01')==='2026-10-17' && I.imprentaPrimeraFecha('2026-12-01', 5)==='2026-11-26' && I.imprentaPrimeraFecha('2027-01-10')==='2026-11-26');
+ok('un cobro reciente sale con su fecha; uno viejo, con la primera que acepta la imprenta; uno con fecha futura, con hoy', I.imprentaFechaEmision('2026-11-20','2026-12-01')==='2026-11-20' && I.imprentaFechaEmision('2026-09-29','2026-12-01')==='2026-10-17' && I.imprentaFechaEmision('2026-10-17','2026-12-01')==='2026-10-17' && I.imprentaFechaEmision('2026-12-09','2026-12-01')==='2026-12-01');
 
 // Nota de crédito sobre una factura emitida
 const nc=I.imprentaNotaCredito({ factura:r.documento, numero:'7', motivo:'Anulación de factura', fechaEmision:'2026-12-01', hora:'11:00:00 am' });
 const NI=nc.DocumentoElectronico.Encabezado.IdentificacionDocumento;
 ok('la nota de crédito (02) apunta a la factura: número, fecha y monto afectados, y su motivo', NI.TipoDocumento==='02' && NI.NumeroDocumento==='7' && NI.NumeroFacturaAfectada==='0000000001' && NI.FechaFacturaAfectada==='01/12/2026' && NI.MontoFacturaAfectada===To.TotalAPagar && /ANULACI/.test(NI.ComentarioFacturaAfectada) && NI.SerieFacturaAfectada==='');
-ok('la nota de crédito lleva las mismas líneas y totales, cuadra, y no toca la factura original', nc.DocumentoElectronico.DetallesItems.length===3 && nc.DocumentoElectronico.Encabezado.Totales.TotalAPagar===To.TotalAPagar && I.imprentaRevisar(nc).length===0 && Id.TipoDocumento==='01' && NI.TransaccionId==='NC-PAG-1790710635282' && I.imprentaNotaCredito({})===null);
+ok('la nota de crédito lleva las mismas líneas y totales, cuadra, y no toca la factura original', nc.DocumentoElectronico.DetallesItems.length===3 && nc.DocumentoElectronico.Encabezado.Totales.TotalAPagar===To.TotalAPagar && I.imprentaRevisar(nc).length===0 && Id.TipoDocumento==='01' && NI.TransaccionId==='NCPAG1790710635282' && I.imprentaNotaCredito({})===null);
 ok('el PDF se busca en la respuesta venga donde venga', I._impBase64Pdf({ codigo:'200', resultado:{ archivo:'JVBER'+'A'.repeat(300) } }).length===305 && I._impBase64Pdf({ codigo:'203', mensaje:'no' })==='');
 
 // Servidor y enganche
