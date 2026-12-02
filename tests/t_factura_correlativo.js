@@ -87,13 +87,13 @@ function base(){
 (async()=>{
   const B=base();
   let r=await B.H.DB.numerarFacturas(['PAG-A','PAG-B','PAG-C']);
-  ok('la primera vez numera 1, 2, 3 en el orden que recibe', r['PAG-A']===1 && r['PAG-B']===2 && r['PAG-C']===3 && B.docs['contadores/facturas'].ultimo===3);
-  ok('solo escribe en contadores/: ningún pago se toca', B.escritos.every(k=>/^contadores\/facturas(-\d{4})?$/.test(k)) && !/collection\('pagos'\)/.test(trozo));
+  ok('la primera vez numera 1, 2, 3 en el orden que recibe', r['PAG-A']===1 && r['PAG-B']===2 && r['PAG-C']===3 && B.docs['contadores/facturas2'].ultimo===3);
+  ok('solo escribe en contadores/: ningún pago se toca', B.escritos.every(k=>/^contadores\/facturas2(-\d{4})?$/.test(k)) && !/collection\('pagos'\)/.test(trozo));
   r=await B.H.DB.numerarFacturas(['PAG-B','PAG-D','PAG-D']);
-  ok('lo ya numerado conserva su número y lo nuevo sigue la serie', r['PAG-B']===2 && r['PAG-D']===4 && r['PAG-A']===1 && B.docs['contadores/facturas'].ultimo===4);
+  ok('lo ya numerado conserva su número y lo nuevo sigue la serie', r['PAG-B']===2 && r['PAG-D']===4 && r['PAG-A']===1 && B.docs['contadores/facturas2'].ultimo===4);
   const antes=B.escritos.length; r=await B.H.DB.numerarFacturas(['PAG-A']);
   ok('si no hay nada nuevo no escribe nada', B.escritos.length===antes && r['PAG-A']===1);
-  ok('el contador nunca baja (las Reglas lo exigen): cada escritura sube "ultimo"', B.docs['contadores/facturas-'+Math.max(new Date().getFullYear(),2026)].ultimo===4);
+  ok('el contador nunca baja (las Reglas lo exigen): cada escritura sube "ultimo"', B.docs['contadores/facturas2-'+Math.max(new Date().getFullYear(),2026)].ultimo===4);
   const leidos=await B.H.DB.getNrosFactura();
   ok('se leen de vuelta todos', Object.keys(leidos).length===4 && leidos['PAG-D']===4);
   const reglas=src('firestore.rules'), m=reglas.slice(reglas.indexOf('match /contadores/{id}'), reglas.indexOf('match /contadores/{id}')+400);
@@ -104,6 +104,10 @@ function base(){
   ok('el 03 y el 04 no se bajan para QuickBooks con cobros sin número (el PDF para leer sí)', /if\(formato !== 'pdf' && \(tipo === 'facturas' \|\| tipo === 'contado'\) && qbCorrelativoActivo\(\)\)/.test(qb));
   ok('numerar es de administrador y muestra la lista antes de guardar', /function qbNumerarAbrir\(\)\{\s*if\(!\(typeof isAdminUser === 'function' && isAdminUser\(\)\)\)/.test(qb) && /function qbNumerarGuardar\(\)\{\s*if\(!\(typeof isAdminUser === 'function' && isAdminUser\(\)\)/.test(qb));
   ok('el Recibo de Caja no cambia: sigue con su propia numeración', /function _facSiguienteNumeroFactura\(\)/.test(src('logic/facturacion.js')) && !/nros|NroTxt/.test(src('logic/facturacion.js')));
+  // Reestructuración del 2-dic-2026: serie nueva; la vieja queda de historial y no se toca
+  const app=src('assets/pagasi-app.js'), qb2=src('logic/quickbooks.js');
+  ok('la numeración vigente es la serie facturas2; la vieja (facturas, facturas-AAAA) no se lee ni se escribe', /var _NROS_FACTURA_SERIE = 'facturas2';/.test(app) && /doc\(_NROS_FACTURA_SERIE \+ '-' \+ a\)/.test(app) && /doc\(_NROS_FACTURA_SERIE\), lRef/.test(app) && !/doc\('facturas-' \+ a\)|doc\('facturas'\)/.test(app));
+  ok('un cobro que es solo capital no recibe número ni cuenta como "sin número"', /&& \(!fact \|\| fact\[String\(p\.id\)\]\)/.test(qb2) && /sinNumero: !nro && !sinFactura/.test(qb2));
   console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas');
   if(fail) process.exitCode=1;
 })();

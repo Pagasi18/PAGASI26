@@ -387,11 +387,31 @@ var _qbNros = null, _qbNrosLeyendo = false, _qbNrosError = false;   // null = to
 function qbCorrelativoActivo(){ try { var m = typeof _marcaEmpresa === 'function' ? _marcaEmpresa() : null; return !!(m && m.marca === '26'); } catch(e){ return false; } }
 function _qbNroTxt(n){ n = parseInt(n, 10); return n > 0 ? String(n).padStart(QB_NRO_DIGITOS, '0') : ''; }
 function _qbNroUltimo(nros){ var u = 0; Object.keys(nros || {}).forEach(function(k){ var n = parseInt(nros[k], 10); if(n > u) u = n; }); return u; }
+// ¿Este cobro genera factura? Desde el 2-dic-2026 (el contador) la factura lleva solo ingresos: un cobro que es solo
+// capital no genera factura ni recibe número (si lo recibiera, dejaría un salto en la numeración de la imprenta).
+// Devuelve un mapa { idDelPago: true } con los que sí la generan, de todos los meses. Solo PAGASI 26.
+var _qbFactCache = { pagos: null, n: -1, map: null };
+function qbPagosFacturables(ctx){
+  var pagos = ctx.pagos || [];
+  if(_qbFactCache.pagos === pagos && _qbFactCache.n === pagos.length && _qbFactCache.map) return _qbFactCache.map;
+  var map = {}, meses = {};
+  pagos.forEach(function(p){ var m = String((p && p.fecha) || '').slice(0, 7); if(/^\d{4}-\d{2}$/.test(m)) meses[m] = 1; });
+  Object.keys(meses).forEach(function(per){
+    var F = qbFacturas({ creds: ctx.creds || [], pagos: pagos, facturas: ctx.facturas || [], periodo: per, nros: {} });
+    F.docs.concat(F.contado).forEach(function(d){
+      var ing = (d.lineas || []).filter(function(l){ return l.k !== 'cartera' && l.k !== 'igtf'; }).reduce(function(a, l){ return a + l.monto + (l.iva || 0); }, 0);
+      if(ing > 0.004) map[String(d.pagoId)] = true;
+    });
+  });
+  _qbFactCache = { pagos: pagos, n: pagos.length, map: map };
+  return map;
+}
 // Los cobros que van al 03 o al 04 (de cualquier mes) y todavía no tienen número, en el orden en que se numeran
 function qbSinNumerar(ctx){
   var credPorId = {}, nros = ctx.nros || {};
   (ctx.creds || []).forEach(function(c){ if(c) credPorId[String(c.id)] = c; });
-  return (ctx.pagos || []).filter(function(p){ return p && !p.eliminado && p.estado === 'confirmado' && !_qbEsInicial(p) && credPorId[String(p.cred || p.creditoId)] && !(parseInt(nros[p.id], 10) > 0); })
+  var fact = (typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo()) ? qbPagosFacturables(ctx) : null;
+  return (ctx.pagos || []).filter(function(p){ return p && !p.eliminado && p.estado === 'confirmado' && !_qbEsInicial(p) && credPorId[String(p.cred || p.creditoId)] && !(parseInt(nros[p.id], 10) > 0) && (!fact || fact[String(p.id)]); })
     .sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.id).localeCompare(String(b.id)); });
 }
 // Qué número le tocaría a cada uno (para mostrarlo antes de guardar; el definitivo lo da la base, en una transacción)
@@ -399,7 +419,7 @@ function qbNumerarPlan(ctx){
   var u = _qbNroUltimo(ctx.nros);
   return qbSinNumerar(ctx).map(function(p, i){ return { id: p.id, fecha: _qbISO(p.fecha), cred: p.cred || p.creditoId, cli: p.cli || '', monto: _qbR2(p.monto), nro: u + i + 1 }; });
 }
-function _qbCtxNros(){ return { creds: S.creds || [], pagos: S.pagos || [], nros: _qbNros || {} }; }
+function _qbCtxNros(){ return { creds: S.creds || [], pagos: S.pagos || [], facturas: S.facturas || [], nros: _qbNros || {} }; }
 function _qbCargarNros(){
   if(!qbCorrelativoActivo() || _qbNros || _qbNrosLeyendo || typeof DB === 'undefined' || !DB.getNrosFactura) return;
   _qbNrosLeyendo = true;
@@ -475,7 +495,9 @@ function qbFacturas(ctx){
     var lineas = qbLineas(partes), v = venc[c.id].pagos[p.id] || {}, fecha = _qbISO(p.fecha), edi = [p.editadoEn, p.restauradoEn].filter(Boolean).sort().pop() || '';
     var tipo = _qbTipoCobro(p, _qbR2(cobrado - cgP), venc[c.id].cuota, (v.cuotas || []).length);   // contra la cuota pactada, sin el cargo
     var nro = _qbNroTxt((ctx.nros || {})[p.id]);
-    var d = { numero: nro || String(p.id), sinNumero: !nro, pagoId: p.id, factura: fac ? String(fac.numero) : '', cred: c.id, fecha: fecha, vence: _qbMasDias(fecha, QB_DIAS_TERMINOS),
+    // Un cobro que es solo capital no lleva factura (2-dic-2026): no cuenta como "sin número"
+    var sinFactura = (typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo()) && !(lineas.filter(function(l){ return l.k !== 'cartera' && l.k !== 'igtf'; }).reduce(function(a, l){ return a + l.monto + (l.iva || 0); }, 0) > 0.004);
+    var d = { numero: nro || String(p.id), sinNumero: !nro && !sinFactura, sinFactura: sinFactura, pagoId: p.id, factura: fac ? String(fac.numero) : '', cred: c.id, fecha: fecha, vence: _qbMasDias(fecha, QB_DIAS_TERMINOS),
       servicio: v.fechaVence || fecha, cuotas: v.cuotas || [], nota: 'CONTRATO Nº ' + c.id + (fac ? ' · FACTURA FISCAL Nº ' + fac.numero : ''),
       cobrado: cobrado, igtf: igtf, como: partes.como, lineas: lineas,
       monto: _qbR2(lineas.reduce(function(a, l){ return a + l.monto; }, 0)), iva: _qbR2(lineas.reduce(function(a, l){ return a + l.iva; }, 0)),

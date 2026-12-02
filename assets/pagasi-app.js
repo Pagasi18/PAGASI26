@@ -2680,9 +2680,14 @@ DB.anotarDescargaQuickbooks = function(clave, reg){
 // no dejan borrar ni bajar "ultimo". Todo en UNA transacción: dos personas a la vez no repiten ni saltan números, y un
 // cobro que ya tiene número conserva el suyo. Si falla, rechaza y no queda nada a medias.
 var _NROS_FACTURA_DESDE = 2026;
+// La serie de numeración vigente. El 2-dic-2026 el contador y Adam reestructuraron toda la facturación de PAGASI 26
+// (sin capital en la factura y sin los huecos de los cobros borrados el 19-nov), antes de enviar nada a la imprenta:
+// la numeración empieza de nuevo en la serie 'facturas2'. La serie vieja ('facturas', contadores/facturas y
+// facturas-AAAA) queda intacta como historial: las Reglas no dejan borrarla ni bajar su contador, y no se lee más.
+var _NROS_FACTURA_SERIE = 'facturas2';
 function _nrosFacturaRefs(){
   var refs = [], hasta = Math.max(new Date().getFullYear(), _NROS_FACTURA_DESDE);
-  for(var a = _NROS_FACTURA_DESDE; a <= hasta; a++) refs.push(db.collection('contadores').doc('facturas-' + a));
+  for(var a = _NROS_FACTURA_DESDE; a <= hasta; a++) refs.push(db.collection('contadores').doc(_NROS_FACTURA_SERIE + '-' + a));
   return refs;
 }
 DB.getNrosFactura = function(){
@@ -2693,7 +2698,7 @@ DB.getNrosFactura = function(){
 };
 DB.numerarFacturas = function(ids){
   if(!db) return Promise.reject(new Error('sin conexión'));
-  var refs = _nrosFacturaRefs(), cRef = db.collection('contadores').doc('facturas'), lRef = refs[refs.length - 1];
+  var refs = _nrosFacturaRefs(), cRef = db.collection('contadores').doc(_NROS_FACTURA_SERIE), lRef = refs[refs.length - 1];
   return db.runTransaction(function(tx){
     return Promise.all([tx.get(cRef)].concat(refs.map(function(r){ return tx.get(r); }))).then(function(ds){
       var nros = {}, n = (ds[0].exists && typeof ds[0].data().ultimo === 'number') ? ds[0].data().ultimo : 0, nuevos = {}, cuantos = 0;
