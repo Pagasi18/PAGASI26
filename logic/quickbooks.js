@@ -485,9 +485,19 @@ var QB_ITEM_RUTA = {
   'INGRESOS POR PAGASI PROTEC': 'Service ( 60 ):INGRESOS POR PAGASI PROTEC'
 };
 var QB_ITEM_IVA_PREFIJO = 'Service ( 60 ):', QB_ITEM_IVA_DESC = 'IVA DEBITO FISCAL';
+// El contador (2-dic-2026): "vamos a reestructurar el template de quickbooks para las facturas, vamos a quitar el monto
+// que según la tabla de amortizaciones aplica para el capital… así el template de QuickBooks va a coincidir con la
+// factura fiscal emitida, y cuando exista un pago solo a capital, no existirá obligación fiscal al respecto". La línea
+// de Cartera (el capital) ya no sale en el 03 ni en el 04: va al archivo 07, Control de financiamiento
+// (logic/quickbooks-control.js). Un cobro que es solo capital no deja filas en el 03/04. El reparto no cambia.
+var QB_K_CAPITAL = 'cartera';
+// Solo donde hay facturación con correlativo (PAGASI 26). En PAGASI 18 los archivos salen como siempre.
+function qbSinCapitalActivo(){ return typeof qbCorrelativoActivo === 'function' && qbCorrelativoActivo(); }
+function qbCapitalDe(d){ return _qbR2(((d && d.lineas) || []).filter(function(l){ return l.k === QB_K_CAPITAL; }).reduce(function(a, l){ return a + l.monto; }, 0)); }
 function qbLineasArchivo(lineas){
   var out = [];
   (lineas || []).forEach(function(l){
+    if(l.k === QB_K_CAPITAL && qbSinCapitalActivo()) return;
     var iva = _qbR2(l.iva);
     out.push({ item: QB_ITEM_RUTA[l.servicio] || l.servicio, desc: l.desc, monto: l.monto });
     if(iva > 0.004) out.push({ item: QB_ITEM_IVA_PREFIJO + l.codigo, desc: QB_ITEM_IVA_DESC, monto: iva });
@@ -687,7 +697,9 @@ function qbDatos(ctx){
       { concepto: 'Abonos del mes: cobros que no pagan cuotas completas (una factura por cada abono)', estado: F.docs.length + ' · ' + fmt(cobrado) },
       { concepto: 'Cobros de contado del mes (van en el 04, no aquí)', estado: F.contado.length + ' · ' + fmt(cobradoCont) },
       { concepto: 'Crédito (03) + Contado (04) = todos los cobros de cuotas del mes', estado: (F.docs.length + F.contado.length) + ' · ' + fmt(_qbR2(cobrado + cobradoCont)) },
-      { concepto: 'Lo facturado (montos + IVA) es igual a lo cobrado', estado: ok(Math.abs(cobrado - facturado) < 0.005) },
+      (qbSinCapitalActivo()
+        ? { concepto: 'Lo facturado (ingresos + IVA) más el capital (va al 07, Control de financiamiento) es igual a lo cobrado', estado: ok(Math.abs(cobrado - facturado) < 0.005) + ' · facturado ' + fmt(_qbR2(facturado - suma(F.docs.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c'))) + ' + capital ' + fmt(suma(F.docs.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c')) }
+        : { concepto: 'Lo facturado (montos + IVA) es igual a lo cobrado', estado: ok(Math.abs(cobrado - facturado) < 0.005) }),
       { concepto: 'El IVA de cada línea es el 16 % de su monto (si QuickBooks lo recalcula, da lo mismo)', estado: ok(ivaExacto) },
       { concepto: 'IVA del mes: 16 % del Pagasi Protect, por dentro de la cuota', estado: fmt(suma(F.docs, 'iva')) },
       { concepto: 'Con factura fiscal emitida (su N° va en la nota; el N° de la factura es el del pago)', estado: F.docs.filter(function(d){ return d.factura; }).length + ' de ' + F.docs.length },
@@ -703,7 +715,9 @@ function qbDatos(ctx){
     contado: [
       { concepto: 'Cobros de contado del mes: cuotas completas pagadas de una sola vez (un recibo de venta por cobro)', estado: F.contado.length + ' · ' + fmt(cobradoCont) },
       { concepto: 'Abonos del mes (van en el 03, a crédito)', estado: F.docs.length + ' · ' + fmt(cobrado) },
-      { concepto: 'Lo facturado (montos + IVA) es igual a lo cobrado', estado: ok(Math.abs(cobradoCont - facturadoCont) < 0.005) },
+      (qbSinCapitalActivo()
+        ? { concepto: 'Lo facturado (ingresos + IVA) más el capital (va al 07, Control de financiamiento) es igual a lo cobrado', estado: ok(Math.abs(cobradoCont - facturadoCont) < 0.005) + ' · facturado ' + fmt(_qbR2(facturadoCont - suma(F.contado.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c'))) + ' + capital ' + fmt(suma(F.contado.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c')) }
+        : { concepto: 'Lo facturado (montos + IVA) es igual a lo cobrado', estado: ok(Math.abs(cobradoCont - facturadoCont) < 0.005) }),
       { concepto: 'El IVA de cada línea es el 16 % de su monto (si QuickBooks lo recalcula, da lo mismo)', estado: ok(ivaExactoCont) },
       { concepto: 'IVA del mes: 16 % del Pagasi Protect, por dentro de la cuota', estado: fmt(suma(F.contado, 'iva')) },
       { concepto: 'Cuenta de depósito de QuickBooks según "Recibido en" (100% Banco, Binance, Efectivo)', estado: cuantos(sinDeposito.length, true) + (sinDeposito.length ? ' sin cuenta' : '') },
@@ -1090,7 +1104,8 @@ function _qbCuerpoHtml(D){
     + ((tipo === 'facturas' || tipo === 'contado' || tipo === 'compras') && typeof cierreBarraHtml === 'function' ? cierreBarraHtml(D.st.periodo) : '')
     + ((tipo === 'facturas' || tipo === 'contado') && typeof imprentaCajaHtml === 'function' ? imprentaCajaHtml() : '')
     + _qbTablaHtml(D, tipo, V)
-    + '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:6px">CONTROLES</div>' + controles + listas + '</div>';
+    + '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:6px">CONTROLES</div>' + controles + listas + '</div>'
+    + ((tipo === 'facturas' || tipo === 'contado') && typeof qbControlHtml === 'function' ? '<div style="margin-top:16px">' + qbControlHtml(D) + '</div>' : '');   // 07, Control de financiamiento (solo PAGASI 26)
 }
 
 function _renderQuickBooks(){

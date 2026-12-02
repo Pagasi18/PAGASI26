@@ -1,0 +1,45 @@
+// 07. Control de financiamiento (el contador, 2-dic-2026), solo PAGASI 26: el capital sale de la factura y va a
+// asientos de diario; las transferencias a concesionarios también. Plantilla "03. MODELO DE JOURNAL CARTERA DE FINANCIAMIENTO.csv".
+const fs=require('fs'), path=require('path');
+const ROOT=path.join(__dirname,'..');
+let pass=0, fail=0; const ok=(l,v)=>{ if(v){pass++;console.log('OK   '+l);} else {fail++;console.log('FALLA '+l);} };
+const src=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
+global.qbCapitalDe=d=>Math.round(((d&&d.lineas)||[]).filter(l=>l.k==='cartera').reduce((a,l)=>a+l.monto,0)*100)/100;
+const Q=require('../logic/quickbooks-control.js');
+
+ok('encabezados idénticos a la plantilla del contador (con los espacios de " CREDIT ")', Q.QBC_ENC.join(';')==='DATE;* Journal No;ACCOUNT;DEBIT; CREDIT ;DESCRIPTION;NAME;VAT;LOCATION;CLASS;CURRENCY');
+ok('cuentas de la plantilla: Cartera 1107004, 100% Banco 1102001, Binance 1104001; otra cuenta avisa', Q.QBC_CUENTA_CARTERA==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && Q.qbcCuentaBanco('100% Banco 26').cuenta==='1102001 100% BANCO CTA. CTE Nº 68129' && Q.qbcCuentaBanco('Binance 26').cuenta==='1104001 BINANCE' && Q.qbcCuentaBanco('Efectivo').ok===false && Q.qbcCuentaBanco('').cuenta==='SIN CUENTA');
+
+const docs=[{numero:'0000000001',pagoId:'P1',fecha:'2026-10-31',cliente:'WILMER JOSE LINARES ABREU',lineas:[{k:'cartera',monto:25},{k:'intereses',monto:3},{k:'protect',monto:10,iva:1.6}]},
+  {numero:'0000000002',pagoId:'P2',fecha:'2026-10-20',cliente:'ANA',lineas:[{k:'intereses',monto:2}]},
+  {numero:'PAG-9',sinNumero:true,pagoId:'P3',fecha:'2026-10-25',cliente:'LUIS',lineas:[{k:'cartera',monto:40},{k:'protect',monto:5,iva:0.8}]}];
+const am=Q.qbControlAmortizacion(docs, id=>({P1:'100% Banco 26',P2:'Binance 26',P3:'Binance 26'})[id]);
+ok('un asiento por cobro con capital; el cobro sin capital no deja asiento', am.length===2 && am.map(a=>a.nro).join()==='AM-PAG-9,AM-0000000001');
+const a1=am.find(a=>a.nro==='AM-0000000001');
+ok('el ejemplo del contador: DEBE banco 25, HABER Cartera 25 a nombre del cliente, "...FACTURA N°"', a1.lineas[0].cuenta==='1102001 100% BANCO CTA. CTE Nº 68129' && a1.lineas[0].debe===25 && a1.lineas[1].cuenta==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && a1.lineas[1].haber===25 && a1.lineas[1].nombre==='WILMER JOSE LINARES ABREU' && a1.lineas[0].desc==='AMORTIZACION FINANCIAMIENTO PAGASI FACTURA 0000000001');
+const filas=Q.qbControlFilas(am);
+ok('la fecha va solo en la primera línea de cada asiento, dd/mm/aaaa; VAT y moneda como la plantilla', filas.length===4 && filas[0][0]==='25/10/2026' && filas[1][0]==='' && filas[2][0]==='31/10/2026' && filas.every(r=>r[7]==='No VAT (0% Ventas)' && r[10]==='USD' && r.length===11));
+
+const movs=[{id:'MOV-ANT-1',tipoOperacion:'anticipo_concesionario',monto:1500,cuentaOrigen:'Binance 26',cuentaDestino:'Anticipos en concesionarios',fecha:'2026-10-31',concepto:'Anticipo a EMPIRE BELLO MONTE'},
+  {id:'MOV-ANT-2',tipoOperacion:'anticipo_concesionario',monto:200,cuentaOrigen:'Anticipos en concesionarios',cuentaDestino:'Binance 26',fecha:'2026-10-15',concepto:'Devolución de anticipo · HAOJIN'},
+  {id:'MOV-3',tipoOperacion:'compra_moto',monto:1000,cuentaOrigen:'100% Banco 26',fecha:'2026-10-10',concepto:'Egreso · moto'},
+  {id:'MOV-4',tipoOperacion:'compra_moto',monto:700,cuentaOrigen:'Anticipos en concesionarios',fecha:'2026-10-11',concepto:'Egreso · moto con anticipo'},
+  {id:'MOV-5',tipoOperacion:'anticipo_concesionario',monto:99,cuentaOrigen:'Binance 26',fecha:'2026-11-01'},
+  {id:'MOV-6',tipoOperacion:'anticipo_concesionario',monto:50,cuentaOrigen:'Binance 26',fecha:'2026-10-02',eliminado:true}];
+const co=Q.qbControlConcesionarios(movs,'2026-10',m=>({'MOV-ANT-1':'EMPIRE BELLO MONTE','MOV-ANT-2':'HAOJIN','MOV-3':'MOTOS TORO SABANA GRANDE'})[m.id]||'', 'Anticipos en concesionarios');
+ok('concesionarios: anticipos y compras pagadas desde un banco; no la compra pagada con anticipo (ya salió), ni otro mes, ni lo eliminado', co.length===3 && co.map(a=>a.monto).join()==='1000,200,1500');
+const e1=co.find(a=>a.monto===1500);
+ok('anticipo: DEBE Cartera a nombre del concesionario, HABER el banco (como la plantilla)', e1.lineas[0].cuenta==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && e1.lineas[0].debe===1500 && e1.lineas[0].nombre==='EMPIRE BELLO MONTE' && e1.lineas[1].cuenta==='1104001 BINANCE' && e1.lineas[1].haber===1500 && e1.lineas[1].desc==='ABONO CARTERA DE FINANCIAMIENTO PAGASI');
+const dv=co.find(a=>a.monto===200);
+ok('devolución de un concesionario: al revés (DEBE banco, HABER Cartera)', dv.devolucion && dv.lineas[0].cuenta==='1104001 BINANCE' && dv.lineas[0].debe===200 && dv.lineas[1].haber===200 && dv.lineas[1].nombre==='HAOJIN');
+const t=Q.qbControlTotales(am.concat(co));
+ok('debe = haber; totales de capital amortizado y transferido neto; cuenta los avisos', t.debe===t.haber && t.amortizado===65 && t.aConcesionarios===2300 && t.sinNumero===1 && t.sinCuenta===0);
+
+const qb=src('logic/quickbooks.js'), cc=src('logic/quickbooks-control.js'), h=src('admin.html');
+ok('el 03 y el 04 ya no llevan la línea de capital, solo en PAGASI 26 (en 18 salen como siempre)', /if\(l\.k === QB_K_CAPITAL && qbSinCapitalActivo\(\)\) return;/.test(qb) && /function qbSinCapitalActivo\(\)\{ return typeof qbCorrelativoActivo === 'function' && qbCorrelativoActivo\(\); \}/.test(qb));
+ok('el control del 03/04 cuenta facturado + capital = cobrado', /más el capital \(va al 07, Control de financiamiento\) es igual a lo cobrado/.test(qb));
+ok('el 07 se ve debajo del 03 y del 04, y no baja si el debe no cuadra con el haber', /typeof qbControlHtml === 'function' \? '<div style="margin-top:16px">' \+ qbControlHtml\(D\)/.test(qb) && /if\(Math\.abs\(X\.tot\.debe - X\.tot\.haber\) >= 0\.005\)\{ toast\('El debe y el haber no cuadran/.test(cc));
+ok('no calcula el reparto ni toca datos', !/qbPartirPago|_metoRepartir|DB\.save|\.set\(|\.update\(/.test(cc));
+ok('admin.html carga quickbooks-control.js después de quickbooks.js', (()=>{ const a=h.indexOf('logic/quickbooks.js'), b=h.indexOf('logic/quickbooks-control.js'); return a>0 && b>a; })());
+
+console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
