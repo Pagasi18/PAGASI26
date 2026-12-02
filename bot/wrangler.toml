@@ -12,6 +12,9 @@
 #                    npx wrangler secret put HKA_USUARIO
 #                    npx wrangler secret put HKA_CLAVE
 # Son el usuario y la clave de "SERVICIOS WEB (API)" del correo de bienvenida de la imprenta.
+# Produccion (por ahora SOLO consulta: autenticarse y ver la numeracion; no emite):
+#                    npx wrangler secret put HKA_PROD_USUARIO
+#                    npx wrangler secret put HKA_PROD_CLAVE
 # Solo para los botones de Telegram (webhook con secret_token): TELEGRAM_TOKEN,
 # TG_SECRET y CHAT_ID. Sin ellos, lo que llegue a la raiz se ignora.
 

@@ -296,7 +296,8 @@ function imprentaCajaHtml(){
         + '<button class="btn btn-g btn-sm" onclick="imprentaEstado()">Consultar estado</button>'
         + '<button class="btn btn-g btn-sm" onclick="imprentaPdf()">PDF</button>'
         + '<button class="btn btn-g btn-sm" onclick="imprentaNC()">Nota de crédito</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaAnular()">Anular</button></div></div>'))
+        + '<button class="btn btn-g btn-sm" onclick="imprentaAnular()">Anular</button>'
+        + '<button class="btn btn-g btn-sm" onclick="imprentaProbarProduccion()" title="Solo se autentica y consulta la numeración cargada. No emite nada.">Probar PRODUCCIÓN (solo consulta)</button></div></div>'))
     + '<div id="imp-salida" style="margin-top:8px;font-size:11.5px;line-height:1.5">' + (_imp.salida || '') + '</div></div>';
 }
 // La serie con que la imprenta cargó la numeración. Lo acordado es serie vacía; en la cuenta de pruebas el rango
@@ -329,6 +330,13 @@ function imprentaProbar(){
   _impSalida('Probando…');
   imprentaLlamar('probar').then(function(r){
     _impSalida(r && r.ok ? '<b style="color:var(--green)">Conexión correcta con la imprenta de pruebas.</b>' + _impPre(r.respuesta) : '<b style="color:var(--red)">No conectó:</b> ' + _impEsc((r && r.error) || 'sin respuesta') + (r && r.respuesta ? _impPre(r.respuesta) : ''));
+  }).catch(function(e){ _impSalida('<b style="color:var(--red)">No se pudo llamar al servidor:</b> ' + _impEsc(e && e.message)); });
+}
+// Producción, solo consulta: comprueba que las claves reales sirven y muestra la numeración cargada. No emite nada.
+function imprentaProbarProduccion(){
+  _impSalida('Consultando producción (no se emite nada)…');
+  imprentaLlamar('probarProduccion').then(function(r){
+    _impSalida(r && r.ok ? '<b style="color:var(--green)">Conexión correcta con PRODUCCIÓN (solo consulta: no se emitió nada).</b>' + _impPre(r.respuesta) : '<b style="color:var(--red)">Producción no conectó:</b> ' + _impEsc((r && r.error) || 'sin respuesta'));
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">No se pudo llamar al servidor:</b> ' + _impEsc(e && e.message)); });
 }
 // Busca el cobro por su número de factura o por su id y arma la factura con los datos que ya están en memoria

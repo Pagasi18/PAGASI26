@@ -122,6 +122,27 @@ async function hkaLlamar(env, ruta, cuerpo) {
     return { http: r.status, respuesta: j };
   }
 }
+// PRODUCCION, SOLO CONSULTA (Adam, 1-dic-2026: llegaron las claves reales). Con las claves de produccion
+// (secretos HKA_PROD_USUARIO y HKA_PROD_CLAVE) este Worker solo se autentica y pregunta que numeracion hay
+// cargada y cual fue la ultima factura. NO emite, NO anula y NO manda correos en produccion: cada documento
+// emitido alla es una factura real ante el SENIAT y eso se enciende aparte, a proposito.
+const HKA_PROD_URL = 'https://emisionv2.thefactoryhka.com.ve';
+const HKA_PROD_RUTAS_LECTURA = ['/api/UltimoDocumento', '/api/ConsultaNumeraciones'];
+async function hkaProduccionConsulta(env) {
+  const r = await fetch(HKA_PROD_URL + '/api/Autenticacion', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ usuario: env.HKA_PROD_USUARIO, clave: env.HKA_PROD_CLAVE }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token) throw new Error('La imprenta (produccion) no acepto las claves (HTTP ' + r.status + (j.mensaje ? ': ' + j.mensaje : '') + ')');
+  const leer = async (ruta, cuerpo) => {
+    if (!HKA_PROD_RUTAS_LECTURA.includes(ruta)) throw new Error('ruta no permitida en produccion');
+    const x = await fetch(HKA_PROD_URL + ruta, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + j.token }, body: JSON.stringify(cuerpo) });
+    const t = await x.text(); try { return JSON.parse(t); } catch (e) { return { texto: t.slice(0, 1500) }; }
+  };
+  return { autenticacion: 'correcta', ultimaFactura: await leer('/api/UltimoDocumento', { serie: '', tipoDocumento: '01' }), numeraciones: await leer('/api/ConsultaNumeraciones', {}) };
+}
+
 async function imprenta(request, env) {
   const origen = request.headers.get('Origin') || '';
   const cors = {
@@ -134,6 +155,12 @@ async function imprenta(request, env) {
   if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
   if (request.method !== 'POST') return sale({ ok: false, error: 'metodo no permitido' }, 405);
   if (!(await esAdminDelPanel(request))) return sale({ ok: false, error: 'Solo un administrador del panel puede usar la imprenta' }, 403);
+  let b0; try { b0 = await request.clone().json(); } catch (e) { b0 = null; }
+  if (b0 && b0.accion === 'probarProduccion') {
+    if (!env.HKA_PROD_USUARIO || !env.HKA_PROD_CLAVE) return sale({ ok: false, error: 'Faltan las claves de PRODUCCION en el servidor (HKA_PROD_USUARIO y HKA_PROD_CLAVE)' }, 503);
+    try { return sale({ ok: true, ambiente: 'PRODUCCION (solo consulta)', respuesta: await hkaProduccionConsulta(env) }); }
+    catch (e) { return sale({ ok: false, error: String((e && e.message) || e) }, 502); }
+  }
   if (!env.HKA_USUARIO || !env.HKA_CLAVE) return sale({ ok: false, error: 'Faltan las claves de la imprenta en el servidor (HKA_USUARIO y HKA_CLAVE)' }, 503);
   let b; try { b = await request.json(); } catch (e) { return sale({ ok: false, error: 'pedido sin JSON' }, 400); }
   const accion = String((b && b.accion) || ''), datos = (b && b.datos) || {};
