@@ -210,6 +210,9 @@ function imprentaDocumento(o){
     }),
     DetallesRetencion: null, Viajes: null,
     InfoAdicional: [
+      // La imprenta (2-dic-2026): "en el json deben enviar una info adicional llamada Formato para deshabilitar la
+      // equivalencia": Formato = 1 es su formato de moneda nacional, sin el cuadro de moneda extranjera.
+      { Campo: 'Formato', Valor: '1' },
       { Campo: 'Contrato', Valor: _impTxt(d.cred) },
       (d.cuotas && d.cuotas.length) ? { Campo: 'Cuota', Valor: d.cuotas.join(', ') } : null,
       { Campo: 'Fecha del pago', Valor: _impDMY(fechaCobro) },
