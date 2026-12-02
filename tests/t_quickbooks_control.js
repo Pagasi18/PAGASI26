@@ -38,7 +38,9 @@ ok('debe = haber; totales de capital amortizado y transferido neto; cuenta los a
 const qb=src('logic/quickbooks.js'), cc=src('logic/quickbooks-control.js'), h=src('admin.html');
 ok('el 03 y el 04 ya no llevan la línea de capital, solo en PAGASI 26 (en 18 salen como siempre)', /if\(l\.k === QB_K_CAPITAL && qbSinCapitalActivo\(\)\) return;/.test(qb) && /function qbSinCapitalActivo\(\)\{ return typeof qbCorrelativoActivo === 'function' && qbCorrelativoActivo\(\); \}/.test(qb));
 ok('el control del 03/04 cuenta facturado + capital = cobrado', /más el capital \(va al 07, Control de financiamiento\) es igual a lo cobrado/.test(qb));
-ok('el 07 se ve debajo del 03 y del 04, y no baja si el debe no cuadra con el haber', /typeof qbControlHtml === 'function' \? '<div style="margin-top:16px">' \+ qbControlHtml\(D\)/.test(qb) && /if\(Math\.abs\(X\.tot\.debe - X\.tot\.haber\) >= 0\.005\)\{ toast\('El debe y el haber no cuadran/.test(cc));
+ok('el 07 se ve debajo del 03 y del 04, y no baja si el debe no cuadra con el haber', /typeof qbControlHtml === 'function' \? '<div style="margin-top:16px">' \+ qbControlHtml\(D\)/.test(qb) && /if\(Math\.abs\(t\.debe - t\.haber\) >= 0\.005\)\{ toast\('El debe y el haber no cuadran/.test(cc));
+ok('dos archivos: uno de amortización de clientes y otro de transferencias a concesionarios (QuickBooks no mezcla clientes y proveedores)', /Amortizacion de clientes/.test(Q.QBC_ARCHIVOS.amortizacion) && /Transferencias a concesionarios/.test(Q.QBC_ARCHIVOS.concesionarios) && /qbControlDescargar\(\\'amortizacion\\'\)/.test(cc) && /qbControlDescargar\(\\'concesionarios\\'\)/.test(cc) && /var as = X\[cual\]/.test(cc));
+ok('cada archivo cuadra por separado (debe = haber)', Q.qbControlTotales(am).debe===Q.qbControlTotales(am).haber && Q.qbControlTotales(co).debe===Q.qbControlTotales(co).haber);
 ok('no calcula el reparto ni toca datos', !/qbPartirPago|_metoRepartir|DB\.save|\.set\(|\.update\(/.test(cc));
 ok('admin.html carga quickbooks-control.js después de quickbooks.js', (()=>{ const a=h.indexOf('logic/quickbooks.js'), b=h.indexOf('logic/quickbooks-control.js'); return a>0 && b>a; })());
 

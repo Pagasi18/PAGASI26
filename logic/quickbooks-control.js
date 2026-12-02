@@ -14,7 +14,10 @@
 var QBC_ENC = ['DATE', '* Journal No', 'ACCOUNT', 'DEBIT', ' CREDIT ', 'DESCRIPTION', 'NAME', 'VAT', 'LOCATION', 'CLASS', 'CURRENCY'];
 var QBC_CUENTA_CARTERA = '1107004 CARTERA DE FINANCIAMIENTO PAGASI';
 var QBC_VAT = 'No VAT (0% Ventas)', QBC_MONEDA = 'USD';
-var QBC_ARCHIVO = '07. Control de financiamiento';
+// Dos archivos y no uno (el contador, 2-dic-2026): "a veces QuickBooks no permite que en un mismo asiento se usen
+// clientes y proveedores… que se creen dos modelos de journal, uno para transferencia a concesionarios y otro para
+// amortización de clientes".
+var QBC_ARCHIVOS = { amortizacion: '07. Control de financiamiento - Amortizacion de clientes', concesionarios: '07. Control de financiamiento - Transferencias a concesionarios' };
 // Las cuentas de banco tal como vienen en la plantilla del 2-dic-2026. OJO: no son los mismos códigos que tiene el
 // archivo 04 (1103001 100% BANCO, 1105001 BINANCE, de la plantilla del 29-oct): hay que confirmar con el contador
 // cuál vale. Una cuenta que no esté aquí sale con su nombre del sistema y el archivo lo avisa.
@@ -110,7 +113,7 @@ function qbControlHtml(D){
   var ver = X.filas.slice(0, 60);
   return '<div class="card" style="margin-bottom:14px" data-noi18n><div class="ch" style="flex-wrap:wrap;gap:10px"><div><div class="ct">07 · Control de financiamiento</div>'
     + '<div class="cs">Asientos de diario de ' + esc(typeof _lbPeriodoVE === 'function' ? _lbPeriodoVE(X.periodo) : X.periodo) + ': el capital que amortiza cada cobro (ya no va en la factura) y las transferencias a los concesionarios · USD</div></div>'
-    + '<div style="display:flex;gap:6px;margin-left:auto"><button class="btn btn-p btn-sm" onclick="qbControlDescargar()">⬇ CSV para QuickBooks</button></div></div>'
+    + '<div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap"><button class="btn btn-p btn-sm" onclick="qbControlDescargar(\'amortizacion\')">⬇ CSV · Amortización de clientes</button><button class="btn btn-p btn-sm" onclick="qbControlDescargar(\'concesionarios\')">⬇ CSV · Transferencias a concesionarios</button></div></div>'
     + '<div style="display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:12px;margin:2px 0 10px;padding:10px 12px;background:var(--gs);border-radius:9px">'
     + '<span style="color:var(--ink3)">Capital amortizado por los cobros</span><b>' + f(t.amortizado) + ' · ' + X.amortizacion.length + ' asiento(s)</b>'
     + '<span style="color:var(--ink3)">Transferido a concesionarios (neto)</span><b>' + f(t.aConcesionarios) + ' · ' + X.concesionarios.length + ' asiento(s)</b>'
@@ -122,14 +125,16 @@ function qbControlHtml(D){
       : '<div style="font-size:12px;color:var(--ink3)">No hay asientos en este mes.</div>')
     + '</div>';
 }
-function qbControlDescargar(){
-  var X = _qbcDatos(); if(!X || !X.filas.length){ toast('No hay asientos en este mes', 'error'); return; }
-  if(Math.abs(X.tot.debe - X.tot.haber) >= 0.005){ toast('El debe y el haber no cuadran: no se baja el archivo', 'error'); return; }
-  if(X.tot.sinNumero && !confirm(X.tot.sinNumero + ' cobro(s) de este mes todavía no tienen N° de factura: su asiento saldría con el número del cobro.\n\n¿Bajar el archivo de todas formas?')) return;
-  var filas = X.filas.map(function(r){ return r.map(function(c, i){ return ((i === 3 || i === 4) && c !== '') ? (+c).toFixed(2) : c; }); });
-  var bytes = qbWin1252(qbCsvTexto(QBC_ENC, filas));
-  _qbDescargar(QBC_ARCHIVO + ' ' + X.periodo + '.csv', bytes, 'text/csv');
-  if(typeof logActividad === 'function') logActividad('quickbooks_control_financiamiento', 'reportes', X.periodo, { asientos: X.tot.asientos, amortizado: X.tot.amortizado, aConcesionarios: X.tot.aConcesionarios });
+function qbControlDescargar(cual){
+  cual = cual === 'concesionarios' ? 'concesionarios' : 'amortizacion';
+  var X = _qbcDatos(); if(!X){ toast('No se pudo calcular', 'error'); return; }
+  var as = X[cual], t = qbControlTotales(as), nombre = cual === 'concesionarios' ? 'transferencias a concesionarios' : 'amortizaciones de clientes';
+  if(!as.length){ toast('No hay ' + nombre + ' en este mes', 'error'); return; }
+  if(Math.abs(t.debe - t.haber) >= 0.005){ toast('El debe y el haber no cuadran: no se baja el archivo', 'error'); return; }
+  if(t.sinNumero && !confirm(t.sinNumero + ' cobro(s) de este mes todavía no tienen N° de factura: su asiento saldría con el número del cobro.\n\n¿Bajar el archivo de todas formas?')) return;
+  var filas = qbControlFilas(as).map(function(r){ return r.map(function(c, i){ return ((i === 3 || i === 4) && c !== '') ? (+c).toFixed(2) : c; }); });
+  _qbDescargar(QBC_ARCHIVOS[cual] + ' ' + X.periodo + '.csv', qbWin1252(qbCsvTexto(QBC_ENC, filas)), 'text/csv');
+  if(typeof logActividad === 'function') logActividad('quickbooks_control_financiamiento', 'reportes', X.periodo + ' ' + cual, { asientos: t.asientos, debe: t.debe });
 }
 
-if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA };
+if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA };
