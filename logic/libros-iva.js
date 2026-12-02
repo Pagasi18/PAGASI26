@@ -332,7 +332,8 @@ function _lbRender(tipo){
     +   '<div class="fg" style="flex:1;min-width:200px"><label>Buscar</label><input class="fi" placeholder="Buscar por ' + (tipo === 'compras' ? 'proveedor' : 'cliente') + ', RIF, N° de factura o de control…" value="' + _lbEsc(S[q] || '') + '" oninput="lbBuscar(\'' + tipo + '\',this.value)"></div>'
     + '</div></div>'
     + (typeof cierreBarraHtml === 'function' ? cierreBarraHtml(st.periodo) : '')
-    + '<div id="lb-cuerpo-' + tipo + '">' + _lbCuerpoHtml(tipo) + '</div>';
+    + '<div id="lb-cuerpo-' + tipo + '">' + _lbCuerpoHtml(tipo) + '</div>'
+    + (tipo === 'compras' && typeof islrReporteHtml === 'function' ? islrReporteHtml(st.periodo) : '');
 }
 function _renderLibroCompras(){ lbAlarmaCerrar(false); return _lbRender('compras'); }
 function _renderLibroVentas(){ return _lbRender('ventas'); }
@@ -467,7 +468,7 @@ function lbCamposFiscalesHtml(p, f, monto, opts){
   return (opts.sinMoneda ? '' : lbMonedaHtml(p, f))
     + '<div class="fgr" style="gap:8px">'
     + '<div class="fg"><label>Proveedor (razón social)</label><input class="fi" id="' + p + '_prov" value="' + v('proveedor') + '" placeholder="Ej: INVERSIONES MOTOS TORO, C.A." oninput="lbRepetidaCheck(\'' + p + '\')"></div>'
-    + '<div class="fg"><label>RIF del proveedor</label><input class="fi" id="' + p + '_rif" value="' + v('rif') + '" placeholder="J-12345678-9" maxlength="16" oninput="lbRepetidaCheck(\'' + p + '\')"></div></div>'
+    + '<div class="fg"><label>RIF del proveedor</label><input class="fi" id="' + p + '_rif" value="' + v('rif') + '" placeholder="J-12345678-9" maxlength="16" oninput="lbRepetidaCheck(\'' + p + '\');if(typeof islrRecalc===\'function\')islrRecalc(\'' + p + '\')"></div></div>'
     + '<div class="fgr" style="gap:8px">'
     + '<div class="fg"><label>Documento</label><select class="fs" id="' + p + '_tipo">' + LB_TIPOS.map(function(t){ return '<option value="' + t[0] + '"' + ((f.tipo || '01-REG') === t[0] ? ' selected' : '') + '>' + t[1] + ' (' + t[0] + ')</option>'; }).join('') + '</select></div>'
     + '<div class="fg"><label>N° de factura / nota / declaración</label><input class="fi" id="' + p + '_num" value="' + v('numero') + '" placeholder="00001234" oninput="lbRepetidaCheck(\'' + p + '\')"></div>'
@@ -486,6 +487,7 @@ function lbCamposFiscalesHtml(p, f, monto, opts){
     + '<div class="fg"><label>N° de comprobante de retención</label><input class="fi" id="' + p + '_comp" value="' + v('comprobante') + '" placeholder="14 dígitos: AAAAMMSSSSSSSS" maxlength="14"></div></div>'
     + '<div id="' + p + '_res" style="font-size:11.5px;color:var(--ink3);margin-top:2px"></div>'
     + (monto > 0 ? '<div style="margin-top:4px"><a href="javascript:void(0)" onclick="lbFiscalDesdeMonto(\'' + p + '\',' + monto + ')" style="font-size:11.5px;font-weight:700;color:var(--p1)">Repartir los ' + fmt(monto) + ' registrados como total con IVA 16% incluido</a></div>' : '')
+    + (typeof islrCamposHtml === 'function' ? islrCamposHtml(p, f) : '')   // retención de ISLR (Decreto 1.808), solo PAGASI 26
     + '<label style="display:flex;gap:7px;align-items:center;margin-top:8px;font-size:12px;cursor:pointer"><input type="checkbox" id="' + p + '_noap"' + (f.noAplica ? ' checked' : '') + '> Este gasto no lleva factura (no va al Libro de Compras)</label>';
 }
 var _lbFmtBs = function(n){ return 'Bs ' + (Math.round((parseFloat(n) || 0) * 100) / 100).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
@@ -590,6 +592,7 @@ function lbFiscalCalc(p){
   }
   // En Registrar Egreso el monto del gasto va en la misma moneda y con la misma tasa
   if(p === 'egf'){ var me = _lbEl('eg_monto_eq'), mv = parseFloat((_lbEl('eg_monto') || {}).value) || 0; if(me) me.textContent = (bs && mv && tasa) ? '= ' + fmt(bsAUsd(mv, tasa)) : ''; }
+  if(typeof islrRecalc === 'function') islrRecalc(p);   // la base cambió: la retención de ISLR se recalcula
 }
 // Reparte el monto registrado del gasto (en dólares) como total con IVA; en Bs, primero lo pasa a bolívares con la tasa
 function lbFiscalDesdeMonto(p, monto){
@@ -628,6 +631,7 @@ function lbLeerCamposFiscales(p){
     if(f.baseBs !== '' && f.alicuota !== '') f.ivaBs = _lbR2(f.baseBs * f.alicuota);
   }
   if(f.base !== '' && f.alicuota !== '') f.iva = _lbR2(f.base * f.alicuota);
+  var ix = (typeof islrLeer === 'function') ? islrLeer(p, f) : null; if(ix) f.islr = ix;   // retención de ISLR, si se eligió un concepto
   return f;
 }
 // Si la tasa la escribió el analista, queda en el historial para esa fecha (la próxima factura de ese día ya la tiene)
