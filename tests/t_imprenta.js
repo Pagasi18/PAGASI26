@@ -85,6 +85,7 @@ ok('admin.html carga imprenta.js después de quickbooks.js', (()=>{ const h=src(
 ok('cada envío, nota de crédito y anulación queda en la bitácora del sistema', /_impBitacora\('imprenta_factura'/.test(im) && /_impBitacora\('imprenta_nota_credito'/.test(im) && /_impBitacora\('imprenta_anulacion'/.test(im) && /logActividad\(accion, 'imprenta'/.test(im));
 ok('reintentos como pide la imprenta: 204 y 500 a los 30, 60 y 120 s; un 201 (duplicado) nunca', /var IMPRENTA_ESPERAS = \[30, 60, 120\];/.test(im) && /cod === '204' \|\| cod === '500'/.test(im));
 ok('el servidor anula solo con número y motivo', /if \(!datos\.numeroDocumento \|\| !motivo\) return sale\(/.test(w) && /anular: '\/api\/Anular'/.test(w));
+ok('un cobro con N° de factura no lo elimina quien no es administrador, y al administrador le avisa del salto (solo donde hay correlativo)', (()=>{ const pg=src('logic/pagos.js'); return /function confirmarDelPago\(id\)\{\n  if\(typeof qbCorrelativoActivo==='function' && qbCorrelativoActivo\(\)/.test(pg) && /no se puede eliminar\. Si hay un error, avísale a un administrador/.test(pg) && /queda sin cobro \(un salto en la numeración\)/.test(pg) && /function _confirmarDelPagoAbrir\(id\)\{/.test(pg) && pg.indexOf('_confirmarDelPagoAbrir(id); return; }')>0; })());
 ok('no calcula el reparto por su cuenta: usa la factura de qbFacturas', /qbFacturas\(\{/.test(im) && !/_metoRepartir|qbPartirPago/.test(im));
 
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;

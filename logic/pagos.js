@@ -859,7 +859,28 @@ function confirmarRecuperacion(credId){
 
 // ── PAGOS: CONFIRMAR PAGO PENDIENTE ──
 
+// Un cobro que ya tiene N° de factura correlativo no se elimina así nomás (el contador, 2-dic-2026: "cuando ya hay
+// numeración, la corrección sería solo con nota de crédito"; "no deberían existir saltos"). El 19-nov-2026 se
+// eliminaron y volvieron a registrar 9 cobros ya numerados y quedaron 9 números sin cobro. Ahora: quien no es
+// administrador no puede; el administrador puede, viendo antes qué número deja suelto. Solo donde hay correlativo
+// (PAGASI 26); en PAGASI 18 no cambia nada.
 function confirmarDelPago(id){
+  if(typeof qbCorrelativoActivo==='function' && qbCorrelativoActivo() && typeof DB!=='undefined' && typeof DB.getNrosFactura==='function'){
+    DB.getNrosFactura().then(function(nros){
+      var nro=parseInt((nros||{})[id],10);
+      if(!(nro>0)){ _confirmarDelPagoAbrir(id); return; }
+      var txt=(typeof _qbNroTxt==='function')?_qbNroTxt(nro):String(nro);
+      if(!(typeof isAdminUser==='function' && isAdminUser())){
+        toast('Este cobro ya tiene la factura N° '+txt+': no se puede eliminar. Si hay un error, avísale a un administrador (se corrige con nota de crédito).','error'); return;
+      }
+      if(!confirm('Este cobro ya tiene la factura N° '+txt+'.\n\nSi lo eliminas, ese número queda sin cobro (un salto en la numeración) y lo que registres en su lugar recibe un número nuevo, fuera de orden. El contador pidió corregir estos casos con nota de crédito, no eliminando.\n\n¿Eliminarlo de todas formas?')) return;
+      _confirmarDelPagoAbrir(id);
+    }).catch(function(){ toast('No se pudo comprobar si este cobro ya tiene número de factura. Intenta de nuevo.','error'); });
+    return;
+  }
+  _confirmarDelPagoAbrir(id);
+}
+function _confirmarDelPagoAbrir(id){
   var p=S.pagos.find(function(x){return x.id===id;});if(!p)return;
   window._delPagoId=id;
   window._delPagoRazon='';
