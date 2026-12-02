@@ -75,13 +75,16 @@ function imprentaLetras(monto, moneda){
 
 // La tasa (Bs por $) de un cobro: la que el cobro dejó guardada o, si no, el Euro BCV de su fecha.
 // mapa = historial de tasas (fecha → { usd, eur }). Devuelve { tasa, origen, fechaTasa, aproximada, nota } o null.
-function imprentaTasaCobro(p, mapa, hoy){
+function imprentaTasaCobro(p, mapa, hoy, esBs){
   if(p && p.moneda === 'BS' && parseFloat(p.montoBs) > 0 && parseFloat(p.tasaBs) > 1)
     return { tasa: _impR4(p.tasaBs), origen: 'cobro', moneda: p.tasaMoneda || '', fechaTasa: p.tasaFecha || String(p.fecha || '').slice(0, 10), aproximada: false, nota: 'La tasa que quedó guardada en el cobro' };
+  // El contador (2-dic-2026): "que la factura salga en bolos y el sistema internamente realice los cambios sobre la
+  // base del euro si es bolos y dólar si es zelle, binance o cash". esBs sin indicar = bolívares (euro), como antes.
+  var mon = (esBs === false) ? 'usd' : 'eur', nombre = mon === 'usd' ? 'Dólar BCV' : 'Euro BCV';
   var fecha = String((p && p.fecha) || '').slice(0, 10);
-  var r = (typeof tasasElegir === 'function') ? tasasElegir(fecha, mapa || {}, 'eur', hoy) : null;
+  var r = (typeof tasasElegir === 'function') ? tasasElegir(fecha, mapa || {}, mon, hoy) : null;
   if(!r || !(r.tasa > 1)) return null;
-  return { tasa: _impR4(r.tasa), origen: 'euro-bcv', moneda: 'eur', fechaTasa: r.fechaTasa || fecha, aproximada: !!r.aproximada, nota: r.nota || ('Euro BCV del ' + _impDMY(r.fechaTasa || fecha)) };
+  return { tasa: _impR4(r.tasa), origen: mon === 'usd' ? 'dolar-bcv' : 'euro-bcv', moneda: mon, fechaTasa: r.fechaTasa || fecha, aproximada: !!r.aproximada, nota: r.nota || (nombre + ' del ' + _impDMY(r.fechaTasa || fecha)) };
 }
 
 // ¿El cobro entró en bolívares? Sí, si guardó sus bolívares o si la cuenta donde entró es de bolívares.
@@ -131,8 +134,14 @@ function imprentaDocumento(o){
   o = o || {};
   var d = o.d || {}, p = o.pago || {}, tasa = _impR4(o.tasa), avisos = [];
   if(!(tasa > 1)) return { documento: null, resumen: null, avisos: ['No hay tasa para la fecha de este cobro.'] };
-  var lineasUsd = (d.lineas || []).filter(function(l){ return l && l.k !== 'igtf' && Math.abs(l.monto) > 0.004; });
-  if(!lineasUsd.length) return { documento: null, resumen: null, avisos: ['El cobro no tiene líneas para facturar.'] };
+  // El contador (2-dic-2026): "para efectos de la factura Fiscal el concepto de amortización de financiamiento no se
+  // factura… no se genera un ingreso para la empresa, lo que ocurre es la disminución de un cargo diferido que se
+  // presenta en el balance; se incluye en QuickBooks pero no se factura fiscalmente". La factura lleva solo los
+  // ingresos (intereses, Pagasi Protect y su IVA); la amortización sigue en el 03/04 de QuickBooks.
+  var NO_FACTURA = { cartera: 1 };
+  var amortUsd = _impR2((d.lineas || []).filter(function(l){ return l && NO_FACTURA[l.k]; }).reduce(function(a, l){ return a + l.monto; }, 0));
+  var lineasUsd = (d.lineas || []).filter(function(l){ return l && l.k !== 'igtf' && !NO_FACTURA[l.k] && Math.abs(l.monto) > 0.004; });
+  if(!lineasUsd.length) return { documento: null, resumen: null, avisos: [amortUsd > 0 ? 'Este cobro es solo amortización de capital: no genera factura fiscal.' : 'El cobro no tiene líneas para facturar.'] };
   var igtfUsd = _impR2((d.lineas || []).filter(function(l){ return l && l.k === 'igtf'; }).reduce(function(a, l){ return a + l.monto; }, 0));
   // dólares (tal como están en el 03/04)
   var exU = 0, grU = 0, ivU = 0;
@@ -145,14 +154,8 @@ function imprentaDocumento(o){
   });
   var igtfBs = _impR2(igtfUsd * tasa);
   var suma = function(){ return _impR2(items.reduce(function(a, i){ return a + i.base + i.iva; }, 0) + igtfBs); };
-  var totalBs = (p.moneda === 'BS' && parseFloat(p.montoBs) > 0) ? _impR2(p.montoBs) : _impR2(totalU * tasa);
-  var dif = _impR2(totalBs - suma());
-  if(Math.abs(dif) > 0.004){
-    var exentas = items.filter(function(i){ return !i.grav && i.base + dif >= 0; }).sort(function(a, b){ return b.base - a.base; });
-    if(exentas.length && Math.abs(dif) <= 10) exentas[0].base = _impR2(exentas[0].base + dif);
-    else if(Math.abs(dif) > 10) avisos.push('Los bolívares guardados en el cobro (' + _imp2(totalBs) + ') no cuadran con los dólares por la tasa (' + _imp2(suma()) + '): revisa el cobro antes de facturarlo.');
-    totalBs = suma();
-  }
+  // La factura ya no es todo el cobro (falta la amortización), así que no se ajusta contra los bolívares del cobro:
+  // su total es la suma de sus líneas.
   var exB = 0, grB = 0, ivB = 0;
   items.forEach(function(i){ if(i.grav){ grB = _impR2(grB + i.base); ivB = _impR2(ivB + i.iva); } else exB = _impR2(exB + i.base); });
   var subB = _impR2(exB + grB), conIvaB = _impR2(subB + ivB), pagarB = _impR2(conIvaB + igtfBs);
@@ -194,12 +197,9 @@ function imprentaDocumento(o){
         TotalIGTF: igtfBs > 0.004 ? _imp2(igtfBs) : null, TotalIGTF_VES: igtfBs > 0.004 ? _imp2(igtfBs) : null, MontoTotalOTI: null, MontoTotalIVAyOTI: null
       },
       TotalesRetencion: null,
-      TotalesOtraMoneda: {
-        Moneda: IMPRENTA_MONEDA_USD, TipoCambio: tasa.toFixed(4), MontoGravadoTotal: _imp2(grU), MontoPercibidoTotal: '0.00', MontoExentoTotal: _imp2(exU),
-        Subtotal: _imp2(exU + grU), TotalAPagar: _imp2(totalU), TotalIVA: _imp2(ivU), MontoTotalConIVA: _imp2(conIvaU), MontoEnLetras: imprentaLetras(totalU, IMPRENTA_MONEDA_USD),
-        SubtotalAntesDescuento: _imp2(exU + grU), TotalDescuento: null, TotalRecargos: null, ListaRecargo: null, ListaDescBonificacion: null,
-        ImpuestosSubtotal: impuestos(exU, grU, ivU, igtfUsd, conIvaU), OtrosImpuestosSubtotal: null, MontoTotalOTI: null, MontoTotalIVAyOTI: null
-      },
+      // Sin moneda de conversión (el contador, 2-dic-2026): con el equivalente en dólares la imprenta imprime "Tasa
+      // B.C.V. … / USD" con la tasa que se le mande, y si es la del euro el papel dice algo que no es cierto.
+      TotalesOtraMoneda: null,
       Orden: null, OtrosTercero: null
     },
     DetallesItems: items.map(function(i, n){
@@ -213,7 +213,7 @@ function imprentaDocumento(o){
       { Campo: 'Contrato', Valor: _impTxt(d.cred) },
       (d.cuotas && d.cuotas.length) ? { Campo: 'Cuota', Valor: d.cuotas.join(', ') } : null,
       { Campo: 'Fecha del pago', Valor: _impDMY(fechaCobro) },
-      { Campo: 'Tasa de cambio', Valor: tasa.toFixed(4) + ' Bs por USD' }
+      amortUsd > 0 ? { Campo: 'Amortizacion de capital (no facturable)', Valor: 'Bs ' + _imp2(amortUsd * tasa) } : null
     ].filter(Boolean),
     GuiaDespacho: null, Transporte: null, EsLote: null, EsMinimo: null
   } };
@@ -374,8 +374,8 @@ function _impArmar(){
   var cred = (S.creds || []).find(function(c){ return c && String(c.id) === String(d.cred); }) || {};
   var cli = _qbClienteDe(cred, _qbIndiceClientes(S.clientes || [])) || {};
   return _tasasCargar(String(pago.fecha).slice(0, 10)).then(function(mapa){
-    var t = imprentaTasaCobro(pago, mapa, _tasasHoy());
-    if(!t) throw new Error('No hay tasa Euro BCV para el ' + _impDMY(pago.fecha));
+    var t = imprentaTasaCobro(pago, mapa, _tasasHoy(), esBsPago);
+    if(!t) throw new Error('No hay tasa BCV para el ' + _impDMY(pago.fecha));
     var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: esBsPago,
       fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy()),   // la del cobro, o la primera que acepta la imprenta
       correoRespaldo: (_imp.cfg || {}).correoRespaldo, serie: _impSerie() });
