@@ -18,28 +18,22 @@ var QBC_VAT = 'No VAT (0% Ventas)', QBC_MONEDA = 'USD';
 // clientes y proveedores… que se creen dos modelos de journal, uno para transferencia a concesionarios y otro para
 // amortización de clientes".
 var QBC_ARCHIVOS = { amortizacion: '07. Control de financiamiento - Amortizacion de clientes', concesionarios: '07. Control de financiamiento - Transferencias a concesionarios' };
-// Las cuentas de banco tal como vienen en la plantilla del 2-dic-2026. OJO: no son los mismos códigos que tiene el
-// archivo 04 (1103001 100% BANCO, 1105001 BINANCE, de la plantilla del 29-oct): hay que confirmar con el contador
-// cuál vale. Una cuenta que no esté aquí sale con su nombre del sistema y el archivo lo avisa.
-var QBC_BANCOS = [
-  { match: '100% banco', cuenta: '1102001 100% BANCO CTA. CTE Nº 68129' },
-  { match: 'binance', cuenta: '1104001 BINANCE' }
-];
+// Las cuentas de banco son las del 04 (QB_CUENTAS_DEPOSITO en logic/quickbooks.js), validadas por el contador el
+// 2-dic-2026: una sola lista para los dos archivos.
 function _qbcR2(n){ return Math.round((parseFloat(n) || 0) * 100) / 100; }
 function _qbcNorm(x){ return String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }
-function qbcCuentaBanco(nombre){
-  var n = _qbcNorm(nombre); if(!/[a-z0-9]/.test(n)) return { cuenta: 'SIN CUENTA', ok: false };
-  for(var i = 0; i < QBC_BANCOS.length; i++) if(n.indexOf(_qbcNorm(QBC_BANCOS[i].match)) > -1) return { cuenta: QBC_BANCOS[i].cuenta, ok: true };
-  return { cuenta: String(nombre).toUpperCase().trim(), ok: false };
+function qbcCuentaBanco(nombre, trujillo){
+  if(typeof _qbCuentaDeposito === 'function') return _qbCuentaDeposito(nombre, trujillo);
+  return { cuenta: String(nombre || '').toUpperCase().trim() || 'SIN CUENTA', ok: false };
 }
 function _qbcDMY(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
 
 // Los asientos de amortización: uno por cobro con capital. docs = las facturas de qbFacturas (03 + 04), con d.cliente.
 // metodoDe(pagoId) = la cuenta del sistema donde entró el cobro.
-function qbControlAmortizacion(docs, metodoDe){
+function qbControlAmortizacion(docs, metodoDe, trujilloDe){
   return (docs || []).map(function(d){
     var cap = (typeof qbCapitalDe === 'function') ? qbCapitalDe(d) : 0; if(!(cap > 0.004)) return null;
-    var banco = qbcCuentaBanco(metodoDe ? metodoDe(d.pagoId) : ''), desc = 'AMORTIZACION FINANCIAMIENTO PAGASI FACTURA ' + d.numero;
+    var banco = qbcCuentaBanco(metodoDe ? metodoDe(d.pagoId) : '', trujilloDe ? trujilloDe(d) : false), desc = 'AMORTIZACION FINANCIAMIENTO PAGASI FACTURA ' + d.numero;
     return { tipo: 'amortizacion', fecha: d.fecha, nro: 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: d.cliente || '',
       lineas: [{ cuenta: banco.cuenta, debe: cap, haber: '', desc: desc, nombre: '' }, { cuenta: QBC_CUENTA_CARTERA, debe: '', haber: cap, desc: desc, nombre: d.cliente || '' }] };
   }).filter(Boolean).sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.nro).localeCompare(String(b.nro)); });
@@ -52,7 +46,10 @@ function qbControlConcesionarios(movs, periodo, concDe, cuentaAnticipos){
     if(!m || m.eliminado || m.anulado || String(m.fecha || '').slice(0, 7) !== String(periodo || '')) return false;
     if(m.tipoOperacion === 'anticipo_concesionario') return true;
     // compra de moto pagada directo desde un banco (no con un anticipo que ya había salido)
-    return m.tipoOperacion === 'compra_moto' && _qbcNorm(m.cuentaOrigen) !== puente && /[a-z0-9]/.test(_qbcNorm(m.cuentaOrigen));
+    // No: la que se pagó con un anticipo (ese dinero ya salió el día del anticipo) ni la parte que es la inicial del
+    // cliente que se quedó el concesionario (no la financia Pagasi: no es cartera).
+    var o = _qbcNorm(m.cuentaOrigen);
+    return m.tipoOperacion === 'compra_moto' && o !== puente && o.indexOf('inicial en concesionario') < 0 && /[a-z0-9]/.test(o);
   }).map(function(m){
     var monto = _qbcR2(Math.abs(m.monto)); if(!(monto > 0.004)) return null;
     var devol = m.tipoOperacion === 'anticipo_concesionario' && _qbcNorm(m.cuentaOrigen) === puente;   // devolución: el dinero vuelve al banco
@@ -96,7 +93,8 @@ function _qbcConcDe(m){
 function _qbcDatos(D){
   D = D || (typeof _qbCalcular === 'function' ? _qbCalcular() : null); if(!D) return null;
   var porId = {}; ((typeof S !== 'undefined' && S.pagos) || []).forEach(function(p){ porId[String(p.id)] = p; });
-  var am = qbControlAmortizacion(D.facturas.docs.concat(D.facturas.contado), function(id){ var p = porId[String(id)] || {}; return p.metodo || p.cuenta || ''; });
+  var credPorId = {}; ((typeof S !== 'undefined' && S.creds) || []).forEach(function(c){ credPorId[String(c.id)] = c; });
+  var am = qbControlAmortizacion(D.facturas.docs.concat(D.facturas.contado), function(id){ var p = porId[String(id)] || {}; return p.metodo || p.cuenta || ''; }, function(d){ return typeof qbEsTrujillo === 'function' && qbEsTrujillo(credPorId[String(d.cred)]); });
   var co = qbControlConcesionarios((typeof S !== 'undefined' && S.movimientos) || [], D.st.periodo, _qbcConcDe, (typeof CUENTA_ANTICIPOS !== 'undefined') ? CUENTA_ANTICIPOS : '');
   var todos = am.concat(co);
   return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };

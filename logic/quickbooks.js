@@ -87,16 +87,31 @@ function _qbPorMes(tipo){ return tipo === 'facturas' || tipo === 'contado' || ti
 // contador, una por cada "Recibido en" del selector de pagos (_ORDEN_PAGO en logic/pagos.js), buscadas en el nombre de la
 // cuenta del sistema tal como quedó en el pago (p.metodo). Un cobro en una cuenta que no esté aquí sale con el nombre
 // de su cuenta y el 04 lo avisa: el contador la agrega a esta lista.
+// Las cuentas validadas en QuickBooks por el contador (2-dic-2026), las mismas en el 04 y en el 07:
+//  · 1101001 CAJA PRINCIPAL (OFICINA ADMINISTRATIVA): el efectivo que se recibe en la oficina administrativa
+//  · 1102001 100% BANCO CTA. CTE Nº 68129: depósitos en 100% Banco
+//  · 1104001 BINANCE: pagos de clientes y transferencias a concesionarios
+//  · 1110002 DEPOSITOS POR CONTABILIZAR: el efectivo que se cobra en la oficina de Trujillo ("ese dinero se entrega al
+//    concesionario eventualmente"). El sistema tiene una sola cuenta EFECTIVO: se sabe que es de Trujillo porque el
+//    crédito es del concesionario de Trujillo (EK TRUJILLO, en Valera).
+// (Antes, plantilla del 29-oct: 1103001 100% Banco, 1105001 Binance, 1102001 Caja USD.)
 var QB_CUENTAS_DEPOSITO = [
-  { match: '100% banco', cuenta: '1103001 100% BANCO CTA. CTE Nº 68129' },
-  { match: 'binance',    cuenta: '1105001 BINANCE' },
-  { match: 'efectivo',   cuenta: '1102001 CAJA EN MONEDA EXTRANJERA USD' }
+  { match: '100% banco', cuenta: '1102001 100% BANCO CTA. CTE Nº 68129' },
+  { match: 'binance',    cuenta: '1104001 BINANCE' },
+  { match: 'efectivo',   cuenta: '1101001 CAJA PRINCIPAL (OFICINA ADMINISTRATIVA)', trujillo: '1110002 DEPOSITOS POR CONTABILIZAR' }
 ];
-function _qbCuentaDeposito(metodo){
-  var norm = function(x){ return String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(); }, n = norm(metodo);
+// ¿El crédito es del concesionario de Trujillo? (por su nombre o su ciudad)
+function qbEsTrujillo(c){
+  if(!c) return false;
+  var S_ = (typeof S !== 'undefined' && S) || {}, m = (S_.motos || []).find(function(x){ return String(x.id) === String(c.motoId); }) || {};
+  var id = c.concesionarioId || m.concesionarioId || '', k = (id && typeof _concGetById === 'function') ? (_concGetById(id) || {}) : {};
+  return /TRUJILLO|VALERA/i.test([k.nombre, k.ciudad, k.estado, c.concesionario, m.concesionario].filter(Boolean).join(' '));
+}
+function _qbCuentaDeposito(metodo, trujillo){
+  var norm = function(x){ return String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); }, n = norm(metodo);
   if(!/[a-z0-9]/.test(n)) return { cuenta: 'SIN CUENTA', ok: false };   // sin cuenta elegida el pago guarda '—'
   var m = QB_CUENTAS_DEPOSITO.find(function(x){ return n.indexOf(norm(x.match)) > -1; });
-  if(m) return { cuenta: m.cuenta, ok: true };
+  if(m) return { cuenta: (trujillo && m.trujillo) ? m.trujillo : m.cuenta, ok: true };
   return { cuenta: _qbTxt(metodo).toUpperCase(), ok: false };
 }
 
@@ -465,7 +480,7 @@ function qbFacturas(ctx){
       cobrado: cobrado, igtf: igtf, como: partes.como, lineas: lineas,
       monto: _qbR2(lineas.reduce(function(a, l){ return a + l.monto; }, 0)), iva: _qbR2(lineas.reduce(function(a, l){ return a + l.iva; }, 0)),
       contado: tipo.contado, mixto: tipo.mixto, liquidacion: tipo.liquidacion, sinAplicar: tipo.sinAplicar, cuotasPagadas: tipo.cuotasPagadas, redondeo: tipo.redondeo,
-      deposito: _qbCuentaDeposito(p.metodo || p.cuenta),
+      deposito: _qbCuentaDeposito(p.metodo || p.cuenta, qbEsTrujillo(c)),
       registrado: _qbISO(p.creadoEn), editado: _qbISO(edi),   // cuándo se anotó o se editó/restauró (la fecha de arriba es la del cliente)
       registradoEn: p.creadoEn || '', editadoEn: edi };        // con hora, para "solo lo nuevo desde la última descarga"
     (tipo.contado ? contado : docs).push(d);

@@ -5,10 +5,14 @@ const ROOT=path.join(__dirname,'..');
 let pass=0, fail=0; const ok=(l,v)=>{ if(v){pass++;console.log('OK   '+l);} else {fail++;console.log('FALLA '+l);} };
 const src=f=>fs.readFileSync(path.join(ROOT,f),'utf8');
 global.qbCapitalDe=d=>Math.round(((d&&d.lineas)||[]).filter(l=>l.k==='cartera').reduce((a,l)=>a+l.monto,0)*100)/100;
+global._qbTxt=x=>String(x==null?'':x).trim();
+(function(){ const qb=fs.readFileSync(path.join(ROOT,'logic/quickbooks.js'),'utf8'); const a=qb.indexOf('var QB_CUENTAS_DEPOSITO = ['), b=qb.indexOf('// ── Utilidades ──'); eval(qb.slice(a,b).replace(/^var /gm,'global.').replace(/^function (\w+)/gm,'global.$1 = function')); })();
 const Q=require('../logic/quickbooks-control.js');
 
 ok('encabezados idénticos a la plantilla del contador (con los espacios de " CREDIT ")', Q.QBC_ENC.join(';')==='DATE;* Journal No;ACCOUNT;DEBIT; CREDIT ;DESCRIPTION;NAME;VAT;LOCATION;CLASS;CURRENCY');
-ok('cuentas de la plantilla: Cartera 1107004, 100% Banco 1102001, Binance 1104001; otra cuenta avisa', Q.QBC_CUENTA_CARTERA==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && Q.qbcCuentaBanco('100% Banco 26').cuenta==='1102001 100% BANCO CTA. CTE Nº 68129' && Q.qbcCuentaBanco('Binance 26').cuenta==='1104001 BINANCE' && Q.qbcCuentaBanco('Efectivo').ok===false && Q.qbcCuentaBanco('').cuenta==='SIN CUENTA');
+ok('cuentas validadas por el contador (2-dic): Cartera 1107004, 100% Banco 1102001, Binance 1104001, efectivo 1101001 Caja principal', Q.QBC_CUENTA_CARTERA==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && Q.qbcCuentaBanco('100% Banco 26').cuenta==='1102001 100% BANCO CTA. CTE Nº 68129' && Q.qbcCuentaBanco('Binance 26').cuenta==='1104001 BINANCE' && Q.qbcCuentaBanco('EFECTIVO').cuenta==='1101001 CAJA PRINCIPAL (OFICINA ADMINISTRATIVA)' && Q.qbcCuentaBanco('Otra').ok===false && Q.qbcCuentaBanco('').cuenta==='SIN CUENTA');
+ok('el efectivo cobrado en Trujillo va a 1110002 Depósitos por contabilizar; un banco no cambia por ser de Trujillo', Q.qbcCuentaBanco('EFECTIVO',true).cuenta==='1110002 DEPOSITOS POR CONTABILIZAR' && Q.qbcCuentaBanco('100% Banco 26',true).cuenta==='1102001 100% BANCO CTA. CTE Nº 68129');
+ok('Trujillo se reconoce por el concesionario del crédito (nombre o ciudad)', global.qbEsTrujillo({concesionario:'EK TRUJILLO'}) && global.qbEsTrujillo({concesionario:'X VALERA'}) && !global.qbEsTrujillo({concesionario:'TORO SANTA MONICA'}) && !global.qbEsTrujillo(null));
 
 const docs=[{numero:'0000000001',pagoId:'P1',fecha:'2026-10-31',cliente:'WILMER JOSE LINARES ABREU',lineas:[{k:'cartera',monto:25},{k:'intereses',monto:3},{k:'protect',monto:10,iva:1.6}]},
   {numero:'0000000002',pagoId:'P2',fecha:'2026-10-20',cliente:'ANA',lineas:[{k:'intereses',monto:2}]},
@@ -25,9 +29,10 @@ const movs=[{id:'MOV-ANT-1',tipoOperacion:'anticipo_concesionario',monto:1500,cu
   {id:'MOV-3',tipoOperacion:'compra_moto',monto:1000,cuentaOrigen:'100% Banco 26',fecha:'2026-10-10',concepto:'Egreso · moto'},
   {id:'MOV-4',tipoOperacion:'compra_moto',monto:700,cuentaOrigen:'Anticipos en concesionarios',fecha:'2026-10-11',concepto:'Egreso · moto con anticipo'},
   {id:'MOV-5',tipoOperacion:'anticipo_concesionario',monto:99,cuentaOrigen:'Binance 26',fecha:'2026-11-01'},
-  {id:'MOV-6',tipoOperacion:'anticipo_concesionario',monto:50,cuentaOrigen:'Binance 26',fecha:'2026-10-02',eliminado:true}];
+  {id:'MOV-6',tipoOperacion:'anticipo_concesionario',monto:50,cuentaOrigen:'Binance 26',fecha:'2026-10-02',eliminado:true},
+  {id:'MOV-7',tipoOperacion:'compra_moto',monto:300,cuentaOrigen:'Inicial en concesionario',fecha:'2026-10-12'}];
 const co=Q.qbControlConcesionarios(movs,'2026-10',m=>({'MOV-ANT-1':'EMPIRE BELLO MONTE','MOV-ANT-2':'HAOJIN','MOV-3':'MOTOS TORO SABANA GRANDE'})[m.id]||'', 'Anticipos en concesionarios');
-ok('concesionarios: anticipos y compras pagadas desde un banco; no la compra pagada con anticipo (ya salió), ni otro mes, ni lo eliminado', co.length===3 && co.map(a=>a.monto).join()==='1000,200,1500');
+ok('concesionarios: anticipos y compras pagadas desde un banco; no la compra pagada con anticipo (ya salió), ni la inicial que se quedó el concesionario, ni otro mes, ni lo eliminado', co.length===3 && co.map(a=>a.monto).join()==='1000,200,1500');
 const e1=co.find(a=>a.monto===1500);
 ok('anticipo: DEBE Cartera a nombre del concesionario, HABER el banco (como la plantilla)', e1.lineas[0].cuenta==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && e1.lineas[0].debe===1500 && e1.lineas[0].nombre==='EMPIRE BELLO MONTE' && e1.lineas[1].cuenta==='1104001 BINANCE' && e1.lineas[1].haber===1500 && e1.lineas[1].desc==='ABONO CARTERA DE FINANCIAMIENTO PAGASI');
 const dv=co.find(a=>a.monto===200);
