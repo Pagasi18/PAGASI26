@@ -92,12 +92,17 @@ function imprentaEsBs(p, cuentas){
   return (cuentas || []).some(function(c){ return c && /^(BS\.?|BSD|VES|VEF|VED)$/i.test(_impTxt(c.moneda)) && _impTxt(c.nombre || c.id).toLowerCase() === n; });
 }
 
-// IGTF (Adam, 1-dic-2026: "claro que cobramos el IGTF, solo que lo descontamos del total que paga"). En un pago en
-// dólares (efectivo, Binance, Zelle) el 3 % va POR DENTRO: el cliente paga lo mismo de siempre y de ese total sale el
-// IGTF. Total = base × 1,03 → IGTF = total − total ÷ 1,03. Un pago en bolívares no lleva IGTF.
+// IGTF. HOY NO APLICA: Pagasi no es contribuyente especial (el contador, 30-nov-2026; Adam, 1-dic-2026: "para que el
+// IGTF aplique para Pagasi, debemos ser designados contribuyentes especiales por el SENIAT. En cuanto eso ocurra, le
+// indicaremos al sistema que ese cobro se debe aplicar desde esa designación en adelante"). Ninguna factura lleva IGTF.
+// El día que llegue la designación se escribe su fecha en config/imprenta.igtfDesde ('AAAA-MM-DD'): desde esa fecha, y
+// solo en los pagos en dólares (efectivo, Binance, Zelle), el 3 % va por dentro del total (total − total ÷ 1,03).
+// Los cobros anteriores a esa fecha y los pagos en bolívares nunca llevan IGTF.
 var IMPRENTA_IGTF = 0.03;
-function imprentaIgtf(cobradoUsd, esBs){
-  var t = _impR2(cobradoUsd); if(esBs || !(t > 0)) return 0;
+function imprentaIgtf(cobradoUsd, esBs, fechaCobro, desde){
+  var t = _impR2(cobradoUsd), f = String(fechaCobro || '').slice(0, 10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(desde || '')) || !f || f < desde) return 0;   // sin designación, o cobro anterior: no hay IGTF
+  if(esBs || !(t > 0)) return 0;
   return _impR2(t - t / (1 + IMPRENTA_IGTF));
 }
 
@@ -356,12 +361,12 @@ function _impArmar(){
   (S.pagos || []).some(function(p){ if(p && !p.eliminado && (String(p.id) === q || (n > 0 && /^\d+$/.test(q) && parseInt(nros[p.id], 10) === n))){ pago = p; return true; } return false; });
   if(!pago) return Promise.reject(new Error('No hay un cobro con ese número'));
   var periodo = String(pago.fecha || '').slice(0, 7);
-  // Pago en dólares: el IGTF sale del total. Se le pasa a qbFacturas igual que cuando el cobro ya trae su factura
+  // IGTF: hoy no aplica (ver imprentaIgtf). Cuando haya fecha de designación: pago en dólares, el IGTF sale del total. Se le pasa a qbFacturas igual que cuando el cobro ya trae su factura
   // fiscal con IGTF: así el reparto (Cartera, Intereses, Protect) lo hace el mismo cálculo de siempre sobre lo que
   // queda, y aquí no se calcula nada por cuenta propia.
   var esBsPago = imprentaEsBs(pago, (typeof _cuentasBanc !== 'undefined' && _cuentasBanc) || []);
   var facs = (S.facturas || []).slice(), yaTrae = facs.some(function(f){ return f && !f.anulada && String(f.pagoId) === String(pago.id) && parseFloat(f.igtf) > 0; });
-  var igtf = yaTrae ? 0 : imprentaIgtf(pago.monto, esBsPago);
+  var igtf = yaTrae ? 0 : imprentaIgtf(pago.monto, esBsPago, pago.fecha, (_imp.cfg || {}).igtfDesde || '');
   if(igtf > 0) facs.push({ pagoId: pago.id, igtf: igtf, numero: '' });
   var F = qbFacturas({ creds: S.creds || [], pagos: S.pagos || [], facturas: facs, periodo: periodo, nros: nros });
   var d = F.docs.concat(F.contado).find(function(x){ return String(x.pagoId) === String(pago.id); });
