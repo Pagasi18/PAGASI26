@@ -92,6 +92,15 @@ function imprentaEsBs(p, cuentas){
   return (cuentas || []).some(function(c){ return c && /^(BS\.?|BSD|VES|VEF|VED)$/i.test(_impTxt(c.moneda)) && _impTxt(c.nombre || c.id).toLowerCase() === n; });
 }
 
+// IGTF (Adam, 1-dic-2026: "claro que cobramos el IGTF, solo que lo descontamos del total que paga"). En un pago en
+// dólares (efectivo, Binance, Zelle) el 3 % va POR DENTRO: el cliente paga lo mismo de siempre y de ese total sale el
+// IGTF. Total = base × 1,03 → IGTF = total − total ÷ 1,03. Un pago en bolívares no lleva IGTF.
+var IMPRENTA_IGTF = 0.03;
+function imprentaIgtf(cobradoUsd, esBs){
+  var t = _impR2(cobradoUsd); if(esBs || !(t > 0)) return 0;
+  return _impR2(t - t / (1 + IMPRENTA_IGTF));
+}
+
 // El comprador, desde la ficha del cliente. correoRespaldo = el correo de cobranza para quien no tiene correo.
 function imprentaComprador(ficha, nombreCredito, correoRespaldo){
   ficha = ficha || {};
@@ -347,7 +356,14 @@ function _impArmar(){
   (S.pagos || []).some(function(p){ if(p && !p.eliminado && (String(p.id) === q || (n > 0 && /^\d+$/.test(q) && parseInt(nros[p.id], 10) === n))){ pago = p; return true; } return false; });
   if(!pago) return Promise.reject(new Error('No hay un cobro con ese número'));
   var periodo = String(pago.fecha || '').slice(0, 7);
-  var F = qbFacturas({ creds: S.creds || [], pagos: S.pagos || [], facturas: S.facturas || [], periodo: periodo, nros: nros });
+  // Pago en dólares: el IGTF sale del total. Se le pasa a qbFacturas igual que cuando el cobro ya trae su factura
+  // fiscal con IGTF: así el reparto (Cartera, Intereses, Protect) lo hace el mismo cálculo de siempre sobre lo que
+  // queda, y aquí no se calcula nada por cuenta propia.
+  var esBsPago = imprentaEsBs(pago, (typeof _cuentasBanc !== 'undefined' && _cuentasBanc) || []);
+  var facs = (S.facturas || []).slice(), yaTrae = facs.some(function(f){ return f && !f.anulada && String(f.pagoId) === String(pago.id) && parseFloat(f.igtf) > 0; });
+  var igtf = yaTrae ? 0 : imprentaIgtf(pago.monto, esBsPago);
+  if(igtf > 0) facs.push({ pagoId: pago.id, igtf: igtf, numero: '' });
+  var F = qbFacturas({ creds: S.creds || [], pagos: S.pagos || [], facturas: facs, periodo: periodo, nros: nros });
   var d = F.docs.concat(F.contado).find(function(x){ return String(x.pagoId) === String(pago.id); });
   if(!d) return Promise.reject(new Error('Ese cobro no sale en el 03 ni en el 04 (¿es una inicial o no está confirmado?)'));
   var cred = (S.creds || []).find(function(c){ return c && String(c.id) === String(d.cred); }) || {};
@@ -355,7 +371,7 @@ function _impArmar(){
   return _tasasCargar(String(pago.fecha).slice(0, 10)).then(function(mapa){
     var t = imprentaTasaCobro(pago, mapa, _tasasHoy());
     if(!t) throw new Error('No hay tasa Euro BCV para el ' + _impDMY(pago.fecha));
-    var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: imprentaEsBs(pago, (typeof _cuentasBanc !== 'undefined' && _cuentasBanc) || []),
+    var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: esBsPago,
       fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy()),   // la del cobro, o la primera que acepta la imprenta
       correoRespaldo: (_imp.cfg || {}).correoRespaldo, serie: _impSerie() });
     r.tasaInfo = t; return r;
@@ -478,5 +494,5 @@ function imprentaAnular(){
 }
 
 if(typeof module !== 'undefined' && module.exports) module.exports = { imprentaDocumento: imprentaDocumento, imprentaRevisar: imprentaRevisar, imprentaLetras: imprentaLetras,
-  imprentaTasaCobro: imprentaTasaCobro, imprentaEsBs: imprentaEsBs, imprentaComprador: imprentaComprador, imprentaHora: imprentaHora,
+  imprentaTasaCobro: imprentaTasaCobro, imprentaEsBs: imprentaEsBs, imprentaComprador: imprentaComprador, imprentaHora: imprentaHora, imprentaIgtf: imprentaIgtf,
   imprentaPrimeraFecha: imprentaPrimeraFecha, imprentaFechaEmision: imprentaFechaEmision, imprentaNotaCredito: imprentaNotaCredito, _impBase64Pdf: _impBase64Pdf };
