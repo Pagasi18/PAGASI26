@@ -281,7 +281,41 @@ function imprentaNotaCredito(o){
 }
 
 // ══════════════ Pantalla: Reportes → Exportar a QuickBooks (vistas 03 y 04), solo administradores de PAGASI 26 ══════════════
-var _imp = { url: null, cfg: null, cargando: false, salida: '', ultimo: null };
+var _imp = { url: null, cfg: null, cargando: false, salida: '', ultimo: null, emitidas: null, docs: [], lote: false };
+// PRODUCCIÓN (3-dic-2026, la imprenta: "utilice las credenciales de producción"). El ambiente se guarda en
+// config/imprenta.ambiente y lo cambia un administrador escribiendo la palabra PRODUCCION: en producción cada
+// documento es una factura real ante el SENIAT. Mientras no se cambie, todo sigue yendo a pruebas.
+function _impProd(){ return String((_imp.cfg || {}).ambiente || '') === 'produccion'; }
+function _impAmb(){ return _impProd() ? 'PRODUCCION' : IMPRENTA_AMBIENTE; }
+// Lo emitido en producción: N° de factura → { c: número de control, fe: fecha de emisión, bs, usd, pago, en, por }.
+// Vive en config/imprenta-emitidas-K (K = bloque de mil números) para que ningún documento crezca sin límite.
+function _impBloque(n){ return Math.floor((Math.max(1, parseInt(n, 10) || 1) - 1) / 1000); }
+function _impCargarEmitidas(){
+  if(typeof db === 'undefined' || !db) return Promise.resolve({});
+  var ult = (typeof _qbNroUltimo === 'function' && typeof _qbNros !== 'undefined' && _qbNros) ? _qbNroUltimo(_qbNros) : 1, ks = [];
+  for(var k = 0; k <= _impBloque(ult) + 1; k++) ks.push(k);   // uno de más: los números pueden no haberse leído todavía
+  return Promise.all(ks.map(function(k){ return db.collection('config').doc('imprenta-emitidas-' + k).get(); })).then(function(rs){
+    var m = {}; rs.forEach(function(r){ var f = (r && r.exists && r.data().f) || {}; Object.keys(f).forEach(function(n){ m[parseInt(n, 10)] = f[n]; }); });
+    _imp.emitidas = m; return m;
+  });
+}
+function _impGuardarEmitida(numero, reg){
+  var n = parseInt(numero, 10); if(!(n > 0)) return Promise.resolve();
+  _imp.emitidas = _imp.emitidas || {}; _imp.emitidas[n] = reg;
+  var f = {}; f[String(n)] = reg;
+  return db.collection('config').doc('imprenta-emitidas-' + _impBloque(n)).set({ f: f }, { merge: true });
+}
+// Para otras pantallas (eliminar un cobro): ¿esa factura ya se emitió de verdad? Devuelve su registro o null.
+function imprentaEmitida(numero){
+  var n = parseInt(numero, 10); if(!(n > 0) || typeof db === 'undefined' || !db) return Promise.resolve(null);
+  return db.collection('config').doc('imprenta-emitidas-' + _impBloque(n)).get().then(function(r){ return ((r && r.exists && r.data().f) || {})[String(n)] || null; });
+}
+// Lo que la factura fiscal lleva de un documento del 03, en dólares: intereses y Protect con su IVA (sin capital)
+function imprentaUsdFiscal(d){
+  return _impR2(((d && d.lineas) || []).filter(function(l){ return l && l.k !== 'igtf' && l.k !== 'cartera'; }).reduce(function(a, l){ return a + (Number(l.monto) || 0) + (Number(l.iva) || 0); }, 0));
+}
+// Una factura ya emitida cuyo contenido cambió después (se eliminó o editó un cobro): se corrige con nota de crédito
+function imprentaRequiereNC(reg, d){ return !!reg && (!d || Math.abs(imprentaUsdFiscal(d) - (Number(reg.usd) || 0)) > 0.01); }
 function imprentaActiva(){ try { var m = typeof _marcaEmpresa === 'function' ? _marcaEmpresa() : null; return !!(m && m.marca === '26') && typeof isAdminUser === 'function' && isAdminUser(); } catch(e){ return false; } }
 function _impEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function _impCargarCfg(){
@@ -291,35 +325,79 @@ function _impCargarCfg(){
     var a = (r && r.exists) ? r.data() : {};
     _imp.cfg = a || {}; _imp.url = String(a.workerUrl || IMPRENTA_SERVIDOR).trim().replace(/\/+$/, '');
   }).catch(function(e){ _imp.cfg = {}; _imp.url = IMPRENTA_SERVIDOR; console.warn('[Imprenta] No se pudo leer la configuración:', e && e.message); })
+    .then(function(){ return _impCargarEmitidas().catch(function(e){ console.warn('[Imprenta] No se pudo leer lo emitido:', e && e.message); }); })
     .then(function(){ _imp.cargando = false; _impRepintar(); });
 }
 function _impRepintar(){ var el = document.getElementById('imp-caja'); if(el) el.outerHTML = imprentaCajaHtml(); }
-function imprentaCajaHtml(){
+function imprentaCajaHtml(docs){
   if(!imprentaActiva()) return '';
+  if(docs) _imp.docs = docs;
   _impCargarCfg();
-  var c = _imp.cfg || {}, listo = !!_imp.url;
+  var c = _imp.cfg || {}, listo = !!_imp.url, prod = _impProd();
+  var bt = function(cls, fn, txt, tit){ return '<button class="btn ' + cls + ' btn-sm" onclick="' + fn + '"' + (tit ? ' title="' + _impEsc(tit) + '"' : '') + '>' + txt + '</button>'; };
   return '<div id="imp-caja" data-noi18n style="margin:0 0 12px;padding:11px 13px;border:1px solid var(--rim);border-radius:10px;background:var(--gs)">'
-    + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:12.5px">Imprenta digital · The Factory HKA</b><span class="bdg b-a">Ambiente de pruebas (' + IMPRENTA_AMBIENTE + ') · sin valor fiscal</span></div>'
-    + '<div style="font-size:11px;color:var(--ink3);margin:4px 0 8px;line-height:1.45">Envía la factura de un cobro a la imprenta de pruebas, con los mismos montos del archivo 03/04. En bolívares, a la tasa del día del pago. Nada de esto llega al SENIAT.</div>'
+    + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:12.5px">Imprenta digital · The Factory HKA</b>'
+    + (prod ? '<span class="bdg b-r">PRODUCCIÓN · facturas reales ante el SENIAT</span>' : '<span class="bdg b-a">Ambiente de pruebas (' + IMPRENTA_AMBIENTE + ') · sin valor fiscal</span>')
+    + (_imp.cfg ? '<span style="margin-left:auto">' + (prod ? bt('btn-g', 'imprentaAmbiente(false)', 'Volver a pruebas') : bt('btn-g', 'imprentaAmbiente(true)', 'Pasar a PRODUCCIÓN', 'Desde ese momento cada envío es una factura real')) + '</span>' : '') + '</div>'
+    + '<div style="font-size:11px;color:var(--ink3);margin:4px 0 8px;line-height:1.45">' + (prod
+      ? 'Cada envío es una <b>factura fiscal real</b>: gasta un número de control y no se puede borrar (se corrige con nota de crédito). Solo intereses y Pagasi Protect, en bolívares, a la tasa del día del pago.'
+      : 'Envía la factura de un cobro a la imprenta de pruebas, con los mismos montos del archivo 03. En bolívares, a la tasa del día del pago. Nada de esto llega al SENIAT: el PDF sale con la marca «sin valor comercial».') + '</div>'
     + (!_imp.cfg ? '<div style="font-size:11.5px;color:var(--ink3)">Cargando…</div>' : (!listo
       ? '<div class="fgr" style="gap:8px;align-items:end"><div class="fg" style="flex:1;min-width:240px"><label>Dirección del servidor (Worker de Cloudflare de PAGASI 26)</label><input class="fi" id="imp-url" placeholder="https://pagasi26-bot.….workers.dev"></div><button class="btn btn-p btn-sm" onclick="imprentaGuardarCfg()">Guardar</button></div>'
       : '<div class="fgr" style="gap:8px;align-items:end;flex-wrap:wrap">'
         + '<div class="fg" style="min-width:170px"><label>N° de factura o del cobro</label><input class="fi" id="imp-nro" placeholder="0000000001"></div>'
         + '<div class="fg" style="min-width:210px"><label>Correo para clientes sin correo</label><input class="fi" id="imp-correo" value="' + _impEsc(c.correoRespaldo || '') + '" placeholder="cobranza@…" onchange="imprentaGuardarCfg(true)"></div>'
-        + '<div class="fg" style="min-width:90px;max-width:120px"><label>Serie</label><input class="fi" id="imp-serie" value="' + _impEsc(c.serie || '') + '" placeholder="(vacía)" onchange="imprentaGuardarCfg(true)"></div>'
-        + '<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" onclick="imprentaProbar()">Probar conexión</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaVer()">Ver la factura</button>'
-        + '<button class="btn btn-p btn-sm" onclick="imprentaEnviar()">Enviar a pruebas</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaEstado()">Consultar estado</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaPdf()">PDF</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaNC()">Nota de crédito</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaAnular()">Anular</button>'
-        + '<button class="btn btn-g btn-sm" onclick="imprentaProbarProduccion()" title="Solo se autentica y consulta la numeración cargada. No emite nada.">Probar PRODUCCIÓN (solo consulta)</button></div></div>'))
-    + '<div id="imp-salida" style="margin-top:8px;font-size:11.5px;line-height:1.5">' + (_imp.salida || '') + '</div></div>';
+        + (prod ? '' : '<div class="fg" style="min-width:90px;max-width:120px"><label>Serie</label><input class="fi" id="imp-serie" value="' + _impEsc(c.serie || '') + '" placeholder="(vacía)" onchange="imprentaGuardarCfg(true)"></div>')
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + bt('btn-g', 'imprentaProbar()', 'Probar conexión')
+        + bt('btn-g', 'imprentaVer()', 'Ver la factura')
+        + bt('btn-p', 'imprentaEnviar()', prod ? 'Emitir esta factura' : 'Enviar a pruebas')
+        + bt('btn-p', 'imprentaLote()', prod ? 'Emitir pendientes en lote' : 'Enviar pendientes en lote (pruebas)', 'Las siguientes sin emitir, en orden de número; se detiene en la primera que falle')
+        + bt('btn-g', 'imprentaEstado()', 'Consultar estado')
+        + bt('btn-g', 'imprentaPdf()', 'PDF')
+        + (prod ? '' : bt('btn-g', 'imprentaNC()', 'Nota de crédito') + bt('btn-g', 'imprentaAnular()', 'Anular')
+          + bt('btn-g', 'imprentaProbarProduccion()', 'Probar PRODUCCIÓN (solo consulta)', 'Solo se autentica y consulta la numeración cargada. No emite nada.')) + '</div></div>'))
+    + '<div id="imp-salida" style="margin-top:8px;font-size:11.5px;line-height:1.5">' + (_imp.salida || '') + '</div>'
+    + _impEstadoHtml() + '</div>';
+}
+// Estado en la imprenta de las facturas del mes que se está viendo: cuáles ya tienen número de control, cuáles
+// faltan y cuáles cambiaron después de emitidas (esas llevan nota de crédito). Solo cuenta lo emitido en PRODUCCIÓN.
+function _impEstadoHtml(){
+  var E = _imp.emitidas; if(!E) return '';
+  var docs = (_imp.docs || []).filter(function(d){ return d && !d.sinNumero && parseInt(d.numero, 10) > 0; });
+  var total = Object.keys(E).length; if(!total && !_impProd()) return '';
+  var fact = docs.filter(function(d){ return imprentaUsdFiscal(d) > 0.004; });
+  var em = fact.filter(function(d){ return E[parseInt(d.numero, 10)]; }), nc = em.filter(function(d){ return imprentaRequiereNC(E[parseInt(d.numero, 10)], d); });
+  var td = 'padding:4px 7px;border:1px solid var(--rim2);font-size:11px;white-space:nowrap';
+  var filas = fact.map(function(d){
+    var r = E[parseInt(d.numero, 10)], pide = imprentaRequiereNC(r, d);
+    return '<tr><td style="' + td + '">' + _impEsc(d.numero) + '</td><td style="' + td + '">' + _impEsc(d.cliente || '') + '</td><td style="' + td + ';text-align:right">' + _imp2(imprentaUsdFiscal(d)) + '</td>'
+      + '<td style="' + td + '">' + (r ? _impEsc(r.c || '') : '') + '</td><td style="' + td + '">' + (r ? _impDMY(r.fe) : '') + '</td><td style="' + td + ';text-align:right">' + (r ? _imp2(r.bs) : '') + '</td>'
+      + '<td style="' + td + '">' + (!r ? '<span class="bdg b-a">Sin emitir</span>' : pide ? '<span class="bdg b-r">Cambió: requiere nota de crédito (emitida por ' + _imp2(r.usd) + ' USD)</span>' : '<span class="bdg b-g">Emitida</span>') + '</td></tr>';
+  }).join('');
+  var th = 'padding:5px 7px;border:1px solid var(--rim);font-size:9.5px;font-weight:800;background:var(--bg);color:var(--ink2);white-space:nowrap;text-align:left';
+  return '<details style="margin-top:8px"' + (nc.length ? ' open' : '') + '><summary style="cursor:pointer;font-size:11.5px;font-weight:700">Estado en la imprenta (producción) · este mes: ' + em.length + ' de ' + fact.length + ' emitidas'
+    + (nc.length ? ' · <span style="color:var(--red)">' + nc.length + ' requieren nota de crédito</span>' : '') + ' · en total ' + total + ' emitidas</summary>'
+    + '<div style="overflow:auto;max-height:340px;margin-top:6px"><table style="border-collapse:collapse;width:100%"><thead><tr>'
+    + ['N° factura', 'Cliente', 'USD (intereses + Protect + IVA)', 'N° de control', 'Fecha de emisión', 'Bs emitidos', 'Estado'].map(function(h){ return '<th style="' + th + '">' + h + '</th>'; }).join('')
+    + '</tr></thead><tbody>' + (filas || '<tr><td colspan="7" style="' + td + ';color:var(--ink3)">No hay facturas numeradas en este mes.</td></tr>') + '</tbody></table></div></details>';
+}
+function imprentaAmbiente(aProd){
+  if(!imprentaActiva()) return;
+  if(aProd){
+    var t = prompt('PASAR A PRODUCCIÓN\n\nDesde este momento cada factura que se envíe es una factura fiscal REAL ante el SENIAT: gasta un número de control y no se puede borrar.\n\nPara confirmar escribe la palabra PRODUCCION:', '');
+    if(String(t || '').trim().toUpperCase() !== 'PRODUCCION'){ if(t != null) toast('No se cambió: había que escribir PRODUCCION', 'error'); return; }
+  } else if(!confirm('¿Volver al ambiente de pruebas? Lo ya emitido en producción no cambia.')) return;
+  var datos = { ambiente: aProd ? 'produccion' : 'demo', ambienteEn: new Date().toISOString(), ambientePor: (S.currentUser && (S.currentUser.email || S.currentUser.nombre)) || '' };
+  db.collection('config').doc('imprenta').set(datos, { merge: true }).then(function(){
+    _imp.cfg = Object.assign({}, _imp.cfg || {}, datos); _imp.salida = '';
+    if(typeof logActividad === 'function') logActividad('imprenta_ambiente', 'imprenta', datos.ambiente, {});
+    _impRepintar(); toast(aProd ? 'Imprenta en PRODUCCIÓN' : 'Imprenta en pruebas', 'success');
+  }).catch(function(e){ toast('No se pudo cambiar: ' + (e && e.message), 'error'); });
 }
 // La serie con que la imprenta cargó la numeración. Lo acordado es serie vacía; en la cuenta de pruebas el rango
 // quedó cargado con la serie "001" (visto el 1-dic-2026), así que se puede escribir para probar. Vacía = sin serie.
-function _impSerie(){ var e = document.getElementById('imp-serie'); return _impTxt(e ? e.value : ((_imp.cfg || {}).serie || ''), 20); }
+function _impSerie(){ if(_impProd()) return '';   // producción: sin serie (el contador, 1-dic-2026; así cargó la imprenta la numeración)
+  var e = document.getElementById('imp-serie'); return _impTxt(e ? e.value : ((_imp.cfg || {}).serie || ''), 20); }
 function _impSalida(html){ _imp.salida = html; var el = document.getElementById('imp-salida'); if(el) el.innerHTML = html; }
 function _impPre(o){ return '<pre style="max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--rim2);border-radius:8px;padding:8px;font-size:10.5px;white-space:pre-wrap;word-break:break-word">' + _impEsc(typeof o === 'string' ? o : JSON.stringify(o, null, 1)) + '</pre>'; }
 function imprentaGuardarCfg(soloCorreo){
@@ -340,13 +418,13 @@ function imprentaLlamar(accion, datos){
   var u = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth().currentUser : null;
   if(!u) return Promise.reject(new Error('Sin sesión'));
   return u.getIdToken().then(function(tok){
-    return fetch(_imp.url + '/imprenta', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify({ accion: accion, datos: datos || {} }) });
+    return fetch(_imp.url + '/imprenta', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok }, body: JSON.stringify({ accion: accion, ambiente: _impProd() ? 'produccion' : 'demo', datos: datos || {} }) });
   }).then(function(r){ return r.json().catch(function(){ return { ok: false, error: 'El servidor respondió HTTP ' + r.status }; }); });
 }
 function imprentaProbar(){
   _impSalida('Probando…');
   imprentaLlamar('probar').then(function(r){
-    _impSalida(r && r.ok ? '<b style="color:var(--green)">Conexión correcta con la imprenta de pruebas.</b>' + _impPre(r.respuesta) : '<b style="color:var(--red)">No conectó:</b> ' + _impEsc((r && r.error) || 'sin respuesta') + (r && r.respuesta ? _impPre(r.respuesta) : ''));
+    _impSalida(r && r.ok ? '<b style="color:var(--green)">Conexión correcta con la imprenta (' + _impEsc(r.ambiente || _impAmb()) + ').</b>' + _impPre(r.respuesta) : '<b style="color:var(--red)">No conectó:</b> ' + _impEsc((r && r.error) || 'sin respuesta') + (r && r.respuesta ? _impPre(r.respuesta) : ''));
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">No se pudo llamar al servidor:</b> ' + _impEsc(e && e.message)); });
 }
 // Producción, solo consulta: comprueba que las claves reales sirven y muestra la numeración cargada. No emite nada.
@@ -357,8 +435,8 @@ function imprentaProbarProduccion(){
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">No se pudo llamar al servidor:</b> ' + _impEsc(e && e.message)); });
 }
 // Busca el cobro por su número de factura o por su id y arma la factura con los datos que ya están en memoria
-function _impArmar(){
-  var q = _impTxt((document.getElementById('imp-nro') || {}).value); if(!q) return Promise.reject(new Error('Escribe el número de la factura o del cobro'));
+function _impArmar(q0){
+  var q = _impTxt(q0 != null ? q0 : (document.getElementById('imp-nro') || {}).value); if(!q) return Promise.reject(new Error('Escribe el número de la factura o del cobro'));
   var nros = (typeof _qbNros !== 'undefined' && _qbNros) || {}, pago = null;
   var n = parseInt(q, 10);
   (S.pagos || []).some(function(p){ if(p && !p.eliminado && (String(p.id) === q || (n > 0 && /^\d+$/.test(q) && parseInt(nros[p.id], 10) === n))){ pago = p; return true; } return false; });
@@ -406,7 +484,7 @@ function imprentaVer(){
 function _impBitacora(accion, numero, r, extra){
   try {
     var x = (r && r.respuesta) || {}, res = x.resultado || {};
-    if(typeof logActividad === 'function') logActividad(accion, 'imprenta', String(numero || ''), Object.assign({ ambiente: IMPRENTA_AMBIENTE, http: (r && r.http) || null,
+    if(typeof logActividad === 'function') logActividad(accion, 'imprenta', String(numero || ''), Object.assign({ ambiente: _impAmb(), http: (r && r.http) || null,
       codigo: x.codigo != null ? String(x.codigo) : '', mensaje: _impTxt(x.mensaje, 200), validaciones: (x.validaciones || []).slice(0, 10).map(function(v){ return _impTxt(typeof v === 'string' ? v : JSON.stringify(v), 200); }),
       numeroControl: _impTxt(res.numeroControl || x.numeroControl || ''), transaccionId: _impTxt(res.transaccionId || x.transaccionId || '') }, extra || {}));
   } catch(e){}
@@ -431,23 +509,87 @@ function _impRespuestaHtml(x){
   var cod = x && x.respuesta && x.respuesta.codigo, bien = String(cod) === '200';
   return '<div><b style="color:' + (bien ? 'var(--green)' : 'var(--red)') + '">Respuesta de la imprenta: ' + _impEsc(cod != null ? cod : ((x && x.error) || 'sin respuesta')) + (String(cod) === '201' ? ' (ya estaba emitida: no se reenvía; usa Consultar estado)' : '') + '</b></div>' + _impPre((x && x.respuesta) || x);
 }
+// El número de control que devolvió la imprenta (200 = emitida ahora; 201 = ya estaba emitida con ese número)
+function _impControl(x){ var r = (x && x.respuesta) || {}, res = r.resultado || {}; return _impTxt(res.numeroControl || r.numeroControl || ''); }
+function _impEmitidaBien(x){ var cod = String((x && x.respuesta && x.respuesta.codigo) || ''); return (cod === '200' || cod === '201') && !!_impControl(x); }
+// En producción lo emitido queda guardado (número de control, fecha, montos): es lo que muestra la tabla de estado
+function _impRegistrar(r, x){
+  if(!_impProd() || !_impEmitidaBien(x)) return Promise.resolve();
+  var id = r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento;
+  return _impGuardarEmitida(r.resumen.numero, { c: _impControl(x), fe: r.resumen.fechaEmision, bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, pago: String(id.TransaccionId || ''),
+    en: new Date().toISOString(), por: (S.currentUser && (S.currentUser.email || S.currentUser.nombre)) || '' })
+    .catch(function(e){ toast('La factura ' + r.resumen.numero + ' se emitió pero no se pudo guardar su número de control: ' + (e && e.message), 'error'); });
+}
+function _impLog(r, x){ _impBitacora('imprenta_factura', r.resumen.numero, x, { pagoId: String(r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.TransaccionId || ''), bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, fechaEmision: r.resumen.fechaEmision }); }
 function imprentaEnviar(){
+  var prod = _impProd();
   _impArmar().then(function(r){
     if(!r.documento) throw new Error(r.avisos.join(' · '));
-    // Sin correlativo todavía: en PRUEBAS se puede mandar con un número de ensayo (no se guarda en ningún lado)
-    if(r.avisos.some(function(x){ return /correlativo/.test(x); })){
-      var ens = _impTxt(prompt('Este cobro todavía no tiene número de factura correlativo.\n\nPara la imprenta de PRUEBAS escribe un número de ensayo (solo dígitos). No se guarda en el sistema.', ''));
-      if(!/^\d{1,10}$/.test(ens)) return;
-      r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.NumeroDocumento = ens; r.resumen.numero = ens;
+    var sinNro = r.avisos.some(function(x){ return /correlativo/.test(x); });
+    if(prod){
+      if(sinNro) throw new Error('Este cobro todavía no tiene número de factura: en producción solo se emiten facturas numeradas.');
+      var n = parseInt(r.resumen.numero, 10), E = _imp.emitidas || {};
+      if(E[n]) throw new Error('La factura ' + r.resumen.numero + ' ya se emitió (N° de control ' + (E[n].c || '') + '). Una factura emitida no se vuelve a enviar: si cambió, se corrige con nota de crédito.');
+      if(n > 1 && !E[n - 1] && !confirm('La factura anterior (' + _qbNroTxt(n - 1) + ') todavía no se ha emitido. Lo normal es emitir en orden de número.\n\n¿Emitir la ' + r.resumen.numero + ' de todas formas?')) return;
+      if(!confirm('FACTURA REAL\n\nSe emite la factura ' + r.resumen.numero + ' por Bs ' + _imp2(r.resumen.bs) + ' en PRODUCCIÓN, con fecha ' + _impDMY(r.resumen.fechaEmision) + '. Gasta un número de control y no se puede borrar.\n\n¿Emitir?')) return;
+    } else {
+      // Sin correlativo todavía: en PRUEBAS se puede mandar con un número de ensayo (no se guarda en ningún lado)
+      if(sinNro){
+        var ens = _impTxt(prompt('Este cobro todavía no tiene número de factura correlativo.\n\nPara la imprenta de PRUEBAS escribe un número de ensayo (solo dígitos). No se guarda en el sistema.', ''));
+        if(!/^\d{1,10}$/.test(ens)) return;
+        r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.NumeroDocumento = ens; r.resumen.numero = ens;
+      }
+      if(!confirm('Se envía la factura ' + r.resumen.numero + ' por Bs ' + _imp2(r.resumen.bs) + ' a la imprenta de PRUEBAS (sin valor fiscal).\n\n¿Enviar?')) return;
     }
-    if(!confirm('Se envía la factura ' + r.resumen.numero + ' por Bs ' + _imp2(r.resumen.bs) + ' a la imprenta de PRUEBAS (sin valor fiscal).\n\n¿Enviar?')) return;
     _imp.ultimo = r;
     _impSalida(_impResumenHtml(r) + 'Enviando…');
     return _impEmitir(r.documento, function(t){ _impSalida(_impResumenHtml(r) + _impEsc(t)); }).then(function(x){
-      _impBitacora('imprenta_factura', r.resumen.numero, x, { pagoId: String(r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.TransaccionId || ''), bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, fechaEmision: r.resumen.fechaEmision });
-      _impSalida(_impResumenHtml(r) + _impRespuestaHtml(x));
+      _impLog(r, x);
+      return _impRegistrar(r, x).then(function(){ _impRepintar(); _impSalida(_impResumenHtml(r) + _impRespuestaHtml(x)); });
     });
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
+}
+// Los números de factura que faltan por emitir, en orden. En pruebas no hay registro: se parte del número escrito.
+function imprentaPendientes(){
+  var nros = (typeof _qbNros !== 'undefined' && _qbNros) || {}, E = _imp.emitidas || {}, visto = {}, a = [];
+  Object.keys(nros).forEach(function(id){ var n = parseInt(nros[id], 10); if(n > 0 && !visto[n]){ visto[n] = 1; if(!E[n]) a.push(n); } });
+  return a.sort(function(x, y){ return x - y; });
+}
+// Lote: una por una y en orden de número; se detiene en la primera que la imprenta no acepte, para no dejar saltos
+function imprentaLote(){
+  if(_imp.lote){ toast('Ya hay un lote en marcha', 'error'); return; }
+  var prod = _impProd(), pend = imprentaPendientes();
+  if(!prod){ var desde = parseInt(_impTxt((document.getElementById('imp-nro') || {}).value), 10) || 0; pend = pend.filter(function(n){ return n >= desde; }); }
+  if(!pend.length){ toast('No hay facturas numeradas pendientes por emitir', 'success'); return; }
+  var t = prompt((prod ? 'EMITIR EN LOTE · PRODUCCIÓN (facturas reales)' : 'Enviar en lote a PRUEBAS') + '\n\nFaltan ' + pend.length + ' facturas por emitir, desde la ' + _qbNroTxt(pend[0]) + '.\n¿Cuántas se emiten ahora, en orden? (máximo 200)', String(Math.min(20, pend.length)));
+  var k = parseInt(t, 10); if(!(k > 0)) return; k = Math.min(k, 200, pend.length);
+  if(prod && !confirm('Se emiten ' + k + ' facturas REALES en PRODUCCIÓN, de la ' + _qbNroTxt(pend[0]) + ' a la ' + _qbNroTxt(pend[k - 1]) + '. Cada una gasta un número de control y no se puede borrar.\n\n¿Emitir?')) return;
+  var cola = pend.slice(0, k), hechas = [], saltadas = [];
+  _imp.lote = true;
+  var fin = function(msg, mal){
+    _imp.lote = false; _impRepintar();
+    _impSalida('<b style="color:' + (mal ? 'var(--red)' : 'var(--green)') + '">' + _impEsc(msg) + '</b><div>Emitidas en este lote: ' + hechas.length + (hechas.length ? ' (' + _impEsc(hechas[0]) + ' a ' + _impEsc(hechas[hechas.length - 1]) + ')' : '')
+      + (saltadas.length ? ' · solo capital, sin factura fiscal: ' + _impEsc(saltadas.join(', ')) : '') + '</div>');
+  };
+  var paso = function(i){
+    if(i >= cola.length){ fin('Lote terminado.'); return; }
+    var nro = _qbNroTxt(cola[i]);
+    _impSalida('Emitiendo ' + _impEsc(nro) + ' (' + (i + 1) + ' de ' + cola.length + ')…');
+    _impArmar(String(cola[i])).then(function(r){
+      if(!r.documento){
+        // Un número cuyo cobro quedó solo en capital no lleva factura fiscal: se anota y se sigue
+        if(r.avisos.some(function(x){ return /solo amortización/.test(x); })){ saltadas.push(nro); return paso(i + 1); }
+        throw new Error(r.avisos.join(' · '));
+      }
+      if(r.avisos.length) throw new Error(r.avisos.join(' · '));   // en lote, cualquier aviso detiene: se revisa esa factura a mano
+      return _impEmitir(r.documento, function(m){ _impSalida(_impEsc(nro + ': ' + m)); }).then(function(x){
+        _impLog(r, x);
+        if(!_impEmitidaBien(x)){ fin('El lote se detuvo en la ' + nro + ': la imprenta respondió ' + (((x && x.respuesta) || {}).codigo || (x && x.error) || 'sin respuesta') + ' · ' + _impTxt(((x && x.respuesta) || {}).mensaje, 200) + ' ' + _impTxt(JSON.stringify(((x && x.respuesta) || {}).validaciones || ''), 400), true); return; }
+        return _impRegistrar(r, x).then(function(){ hechas.push(nro); return paso(i + 1); });
+      });
+    }).catch(function(e){ fin('El lote se detuvo en la ' + nro + ': ' + ((e && e.message) || e), true); });
+  };
+  paso(0);
 }
 // El número tal como se le mandó a la imprenta: el correlativo con sus ceros, o lo que se escribió
 function _impNumeroEscrito(){
@@ -477,10 +619,11 @@ function imprentaPdf(){
     if(!b64){ _impSalida('<b style="color:var(--red)">La imprenta no devolvió el PDF.</b>' + _impPre((x && x.respuesta) || x)); return; }
     var bin = atob(b64), bytes = new Uint8Array(bin.length); for(var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    _impSalida('<a href="' + url + '" target="_blank" rel="noopener" style="font-weight:800">Abrir el PDF de la factura ' + _impEsc(q) + '</a> (ambiente de pruebas)');
+    _impSalida('<a href="' + url + '" target="_blank" rel="noopener" style="font-weight:800">Abrir el PDF de la factura ' + _impEsc(q) + '</a> (' + (_impProd() ? 'producción' : 'ambiente de pruebas') + ')');
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
 }
 function imprentaNC(){
+  if(_impProd()){ toast('La nota de crédito en producción todavía no está habilitada', 'error'); return; }
   _impArmar().then(function(r){
     if(!r.documento) throw new Error(r.avisos.join(' · '));
     var idF = r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento;
@@ -498,6 +641,7 @@ function imprentaNC(){
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
 }
 function imprentaAnular(){
+  if(_impProd()){ toast('En producción una factura no se anula: se corrige con nota de crédito', 'error'); return; }
   var q = _impNumeroEscrito(); if(!q){ toast('Escribe el número de la factura', 'error'); return; }
   var motivo = _impTxt(prompt('Anular en PRUEBAS la factura ' + q + '.\n\nMotivo:', 'PRUEBA DE ANULACION')); if(!motivo) return;
   _impSalida('Anulando…');
@@ -509,4 +653,4 @@ function imprentaAnular(){
 
 if(typeof module !== 'undefined' && module.exports) module.exports = { imprentaDocumento: imprentaDocumento, imprentaRevisar: imprentaRevisar, imprentaLetras: imprentaLetras,
   imprentaTasaCobro: imprentaTasaCobro, imprentaEsBs: imprentaEsBs, imprentaComprador: imprentaComprador, imprentaHora: imprentaHora, imprentaIgtf: imprentaIgtf,
-  imprentaPrimeraFecha: imprentaPrimeraFecha, imprentaFechaEmision: imprentaFechaEmision, imprentaNotaCredito: imprentaNotaCredito, _impBase64Pdf: _impBase64Pdf };
+  imprentaPrimeraFecha: imprentaPrimeraFecha, imprentaFechaEmision: imprentaFechaEmision, imprentaNotaCredito: imprentaNotaCredito, _impBase64Pdf: _impBase64Pdf, imprentaUsdFiscal: imprentaUsdFiscal, imprentaRequiereNC: imprentaRequiereNC, _impBloque: _impBloque };

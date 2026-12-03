@@ -75,7 +75,14 @@ const HKA_RUTAS = {
   pdf: '/api/DescargaArchivo',
   anular: '/api/Anular',
 };
-let hkaToken = null, hkaTokenHasta = 0;   // el token dura 12 h: se guarda y se reutiliza
+// PRODUCCION (3-dic-2026): la imprenta pidio dejar las pruebas y usar las credenciales de produccion. El panel
+// manda ambiente:'produccion' solo cuando un administrador lo paso a produccion a proposito (config/imprenta);
+// cualquier otro valor va a Demo. En produccion no se anula (la imprenta: se corrige con nota de credito).
+const HKA_AMBIENTES = {
+  demo: { url: HKA_URL, usuario: 'HKA_USUARIO', clave: 'HKA_CLAVE', nombre: HKA_AMBIENTE },
+  produccion: { url: 'https://emisionv2.thefactoryhka.com.ve', usuario: 'HKA_PROD_USUARIO', clave: 'HKA_PROD_CLAVE', nombre: 'PRODUCCION' },
+};
+const hkaTokens = {};   // por ambiente; el token dura 12 h: se guarda y se reutiliza
 
 function b64urlJson(parte) {
   const s = String(parte || '').replace(/-/g, '+').replace(/_/g, '/');
@@ -97,22 +104,24 @@ async function esAdminDelPanel(request) {
   const txt = k => (f[k] && f[k].stringValue) || '';
   return txt('rol') === 'Administrador' && txt('estado') !== 'suspendido' && !(f.suspendido && f.suspendido.booleanValue);
 }
-async function hkaAutenticar(env, forzar) {
-  if (!forzar && hkaToken && Date.now() < hkaTokenHasta) return hkaToken;
-  const r = await fetch(HKA_URL + '/api/Autenticacion', {
+async function hkaAutenticar(env, forzar, amb) {
+  const A = HKA_AMBIENTES[amb] || HKA_AMBIENTES.demo, t = hkaTokens[A.nombre];
+  if (!forzar && t && Date.now() < t.hasta) return t.token;
+  const r = await fetch(A.url + '/api/Autenticacion', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ usuario: env.HKA_USUARIO, clave: env.HKA_CLAVE }),
+    body: JSON.stringify({ usuario: env[A.usuario], clave: env[A.clave] }),
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.token) throw new Error('La imprenta no acepto las claves (HTTP ' + r.status + (j.mensaje ? ': ' + j.mensaje : '') + ')');
-  hkaToken = j.token; hkaTokenHasta = Date.now() + 11 * 3600 * 1000;   // se renueva una hora antes de vencer
-  return hkaToken;
+  if (!r.ok || !j.token) throw new Error('La imprenta (' + A.nombre + ') no acepto las claves (HTTP ' + r.status + (j.mensaje ? ': ' + j.mensaje : '') + ')');
+  hkaTokens[A.nombre] = { token: j.token, hasta: Date.now() + 11 * 3600 * 1000 };   // se renueva una hora antes de vencer
+  return j.token;
 }
-async function hkaLlamar(env, ruta, cuerpo) {
+async function hkaLlamar(env, ruta, cuerpo, amb) {
+  const A = HKA_AMBIENTES[amb] || HKA_AMBIENTES.demo;
   let reintento = false;
   for (;;) {
-    const tok = await hkaAutenticar(env, reintento);
-    const r = await fetch(HKA_URL + ruta, {
+    const tok = await hkaAutenticar(env, reintento, amb);
+    const r = await fetch(A.url + ruta, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
       body: JSON.stringify(cuerpo),
     });
@@ -161,37 +170,39 @@ async function imprenta(request, env) {
     try { return sale({ ok: true, ambiente: 'PRODUCCION (solo consulta)', respuesta: await hkaProduccionConsulta(env) }); }
     catch (e) { return sale({ ok: false, error: String((e && e.message) || e) }, 502); }
   }
-  if (!env.HKA_USUARIO || !env.HKA_CLAVE) return sale({ ok: false, error: 'Faltan las claves de la imprenta en el servidor (HKA_USUARIO y HKA_CLAVE)' }, 503);
   let b; try { b = await request.json(); } catch (e) { return sale({ ok: false, error: 'pedido sin JSON' }, 400); }
   const accion = String((b && b.accion) || ''), datos = (b && b.datos) || {};
+  const amb = (b && b.ambiente) === 'produccion' ? 'produccion' : 'demo', A = HKA_AMBIENTES[amb], HKA_AMBIENTE = A.nombre;
+  if (!env[A.usuario] || !env[A.clave]) return sale({ ok: false, error: 'Faltan las claves de la imprenta en el servidor (' + A.usuario + ' y ' + A.clave + ')' }, 503);
+  if (amb === 'produccion' && accion === 'anular') return sale({ ok: false, error: 'En produccion una factura no se anula: se corrige con nota de credito' }, 400);
   try {
     if (accion === 'probar') {
-      await hkaAutenticar(env, true);
-      const u = await hkaLlamar(env, HKA_RUTAS.ultimo, { serie: '', tipoDocumento: '01' });
+      await hkaAutenticar(env, true, amb);
+      const u = await hkaLlamar(env, HKA_RUTAS.ultimo, { serie: '', tipoDocumento: '01' }, amb);
       // Los rangos de numeración que la imprenta le tiene cargados a la empresa (sin filtro y solo facturas):
       // si emitir responde "No posee rango de numeración disponible", aquí se ve qué hay cargado de verdad.
-      const n1 = await hkaLlamar(env, '/api/ConsultaNumeraciones', {});
-      const n2 = await hkaLlamar(env, '/api/ConsultaNumeraciones', { serie: '', tipoDocumento: '01' });
+      const n1 = await hkaLlamar(env, '/api/ConsultaNumeraciones', {}, amb);
+      const n2 = await hkaLlamar(env, '/api/ConsultaNumeraciones', { serie: '', tipoDocumento: '01' }, amb);
       return sale({ ok: true, ambiente: HKA_AMBIENTE, respuesta: { autenticacion: 'correcta', ultimaFactura: u.respuesta, numeraciones: n1.respuesta, numeracionesFacturaSerieVacia: n2.respuesta } });
     }
     if (accion === 'emitir') {
       const doc = datos.documento && datos.documento.DocumentoElectronico;
       if (!doc || !doc.Encabezado || !Array.isArray(doc.DetallesItems)) return sale({ ok: false, error: 'falta el documento' }, 400);
-      const r = await hkaLlamar(env, HKA_RUTAS.emitir, { documentoElectronico: doc });
+      const r = await hkaLlamar(env, HKA_RUTAS.emitir, { documentoElectronico: doc }, amb);
       return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
     }
     if (accion === 'estado' || accion === 'pdf' || accion === 'ultimo') {
       const cuerpo = { serie: String(datos.serie || '').slice(0, 20), tipoDocumento: String(datos.tipoDocumento || '01') };
       if (accion !== 'ultimo') cuerpo.numeroDocumento = String(datos.numeroDocumento || '');
       if (accion === 'pdf') cuerpo.tipoArchivo = 'PDF';
-      const r = await hkaLlamar(env, HKA_RUTAS[accion], cuerpo);
+      const r = await hkaLlamar(env, HKA_RUTAS[accion], cuerpo, amb);
       return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
     }
     if (accion === 'anular') {
       const motivo = String(datos.motivoAnulacion || '').trim().slice(0, 255);
       if (!datos.numeroDocumento || !motivo) return sale({ ok: false, error: 'faltan el numero o el motivo' }, 400);
       const r = await hkaLlamar(env, HKA_RUTAS.anular, { serie: String(datos.serie || '').slice(0, 20), tipoDocumento: String(datos.tipoDocumento || '01'), numeroDocumento: String(datos.numeroDocumento),
-        motivoAnulacion: motivo, fechaAnulacion: String(datos.fechaAnulacion || ''), horaAnulacion: String(datos.horaAnulacion || '') });
+        motivoAnulacion: motivo, fechaAnulacion: String(datos.fechaAnulacion || ''), horaAnulacion: String(datos.horaAnulacion || '') }, amb);
       return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
     }
     return sale({ ok: false, error: 'accion desconocida' }, 400);

@@ -873,11 +873,19 @@ function confirmarDelPago(id){
       var nro=parseInt((nros||{})[id],10);
       if(!(nro>0)){ _confirmarDelPagoAbrir(id); return; }
       var txt=(typeof _qbNroTxt==='function')?_qbNroTxt(nro):String(nro);
-      if(!(typeof isAdminUser==='function' && isAdminUser())){
-        toast('Este cobro ya tiene la factura N° '+txt+': no se puede eliminar. Si hay un error, avísale a un administrador (se corrige con nota de crédito).','error'); return;
-      }
-      if(!confirm('Este cobro ya tiene la factura N° '+txt+'.\n\nSi lo eliminas, ese número queda sin cobro (un salto en la numeración) y lo que registres en su lugar recibe un número nuevo, fuera de orden. El contador pidió corregir estos casos con nota de crédito, no eliminando.\n\n¿Eliminarlo de todas formas?')) return;
-      _confirmarDelPagoAbrir(id);
+      var seguir=function(){
+        if(!(typeof isAdminUser==='function' && isAdminUser())){
+          toast('Este cobro ya tiene la factura N° '+txt+': no se puede eliminar. Si hay un error, avísale a un administrador (se corrige con nota de crédito).','error'); return;
+        }
+        if(!confirm('Este cobro ya tiene la factura N° '+txt+'.\n\nSi lo eliminas, ese número queda sin cobro (un salto en la numeración) y lo que registres en su lugar recibe un número nuevo, fuera de orden. El contador pidió corregir estos casos con nota de crédito, no eliminando.\n\n¿Eliminarlo de todas formas?')) return;
+        _confirmarDelPagoAbrir(id);
+      };
+      // Ya emitida de verdad en la imprenta (producción): nadie la elimina, ni el administrador; va con nota de crédito
+      if(typeof imprentaEmitida!=='function'){ seguir(); return; }
+      imprentaEmitida(nro).then(function(reg){
+        if(reg){ toast('Este cobro está en la factura N° '+txt+', ya emitida en la imprenta (control '+(reg.c||'')+'): no se puede eliminar. Se corrige con nota de crédito.','error'); return; }
+        seguir();
+      }).catch(function(){ toast('No se pudo comprobar si la factura ya se emitió en la imprenta. Intenta de nuevo.','error'); });
     }).catch(function(){ toast('No se pudo comprobar si este cobro ya tiene número de factura. Intenta de nuevo.','error'); });
     return;
   }
