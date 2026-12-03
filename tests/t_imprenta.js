@@ -100,5 +100,6 @@ ok('lo fiscal de un documento: intereses y Protect con IVA, sin capital', I.impr
 ok('una factura emitida cuyo monto cambió (o cuyo cobro ya no está) requiere nota de crédito; igual, no', I.imprentaRequiereNC({ usd: 33.2 }, { lineas: [{ k: 'intereses', monto: 10 }] }) === true && I.imprentaRequiereNC({ usd: 33.2 }, null) === true && I.imprentaRequiereNC({ usd: 33.2 }, { lineas: [{ k: 'intereses', monto: 10 }, { k: 'protect', monto: 20, iva: 3.2 }] }) === false && I.imprentaRequiereNC(null, null) === false);
 ok('lo emitido se reparte en bloques de mil números', I._impBloque(1) === 0 && I._impBloque(1000) === 0 && I._impBloque(1001) === 1);
 ok('un cobro de una factura ya emitida en la imprenta no lo elimina nadie', (()=>{ const pg=src('logic/pagos.js'); return /imprentaEmitida\(nro\)\.then\(function\(reg\)\{\n        if\(reg\)\{ toast\('Este cobro está en la factura/.test(pg); })());
+ok('el ensayo arma las pendientes y suma por mes sin enviar nada', (()=>{ const a=im.indexOf('function imprentaEnsayo(){'), b=im.indexOf('// Lote: una por una'); const f=im.slice(a,b); return a>0 && b>a && !/imprentaLlamar|_impEmitir|_impGuardarEmitida/.test(f) && /Ensayo: no se envió nada/.test(f); })());
 
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
