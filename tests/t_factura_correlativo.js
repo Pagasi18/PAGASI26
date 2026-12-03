@@ -57,7 +57,7 @@ const nros={}; plan.forEach(x=>{ x.ids.forEach(id=>{ nros[id]=x.nro; }); });
 const D=G.qbDatos(ctx(G,{ nros }));
 const todos=D.facturas.docs.concat(D.facturas.contado);
 ok('los archivos salen con el correlativo de 10 dígitos en la primera columna', D.filas.facturas.concat(D.filas.contado).every(r=>/^\d{10}$/.test(r[0])) && todos.every(d=>!d.sinNumero));
-ok('el 03 y el 04 comparten la serie: no se repite ningún número entre los dos', new Set(todos.map(d=>d.numero)).size===todos.length && D.facturas.docs.length>=1 && D.facturas.contado.length>=1);
+ok('todas las facturas van en el 03, en orden de número, y el 04 queda vacío (el contador, 3-dic-2026)', new Set(todos.map(d=>d.numero)).size===todos.length && D.facturas.docs.length===2 && D.facturas.contado.length===0 && D.facturas.docs.map(d=>Number(d.numero)).join()==='2,3' && G._qbOrden().indexOf('contado')<0);
 ok('el documento conserva el id del cobro por dentro', todos.every(d=>/^PAG-/.test(String(d.pagoId))));
 const Dsin=G.qbDatos(ctx(G,{ nros:{} }));
 ok('un cobro sin número se marca (y sale con el del cobro mientras tanto)', Dsin.facturas.docs.concat(Dsin.facturas.contado).every(d=>d.sinNumero && /^PAG-/.test(d.numero)));

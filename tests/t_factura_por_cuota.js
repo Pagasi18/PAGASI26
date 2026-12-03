@@ -68,7 +68,7 @@ ok('capital de octubre + capital de noviembre + lo facturado = lo cobrado', r2(a
 
 // 4) Un cobro que paga varias cuotas es UNA factura; quien redondea la cuota también la completa
 plan=G.qbNumerarPlan(ctx([P('PAG-1','2026-10-25',122)]));
-ok('un cobro de dos cuotas completas: una factura (de contado, al 04)', plan.length===1 && plan[0].cobros===1 && G.qbFacturas(ctx([P('PAG-1','2026-10-25',122)])).contado.length===1);
+ok('un cobro de dos cuotas completas: una factura, en el 03 (ya no hay 04)', plan.length===1 && plan[0].cobros===1 && G.qbFacturas(ctx([P('PAG-1','2026-10-25',122)])).contado.length===0 && G.qbFacturas(ctx([P('PAG-1','2026-10-25',122)])).docs.length===1);
 plan=G.qbNumerarPlan(ctx([P('PAG-1','2026-10-25',60.5), P('PAG-2','2026-11-09',61)]));
 ok('pagar 60,50 por una cuota de 61 (redondeo de hasta 1 $) cuenta como cuota pagada: cada cobro su factura', plan.length===2 && plan[0].cobros===1 && plan[1].cobros===1);
 
