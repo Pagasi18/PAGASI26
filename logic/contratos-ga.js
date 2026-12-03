@@ -1,7 +1,8 @@
 // ══════════════════════════════════════════════════════════════════════════
 // CONTRATO DE FINANCIAMIENTO CON GARANTÍAS Y GASTO ADMINISTRATIVO
 // (versión del abogado del 17-nov-2026, «Aceptación Anticipada», + anexo «USD únicamente» del 24-nov;
-//  desde el 2-dic-2026, «USD Consolidado»: el anexo de dólares pasa a la 3.14 y la 3.15, ver más abajo)
+//  desde el 2-dic-2026, «USD Consolidado»: el anexo de dólares pasa a la 3.14 y la 3.15;
+//  desde el 3-dic-2026, «Revisión fiscal»: cambia la cuenta. Ver más abajo cada una)
 // ══════════════════════════════════════════════════════════════════════════
 // Es el contrato v3 (contratos-protect.js) revisado por el abogado:
 //   · sale el Programa «Pagasi Protect» y todo lo del GPS (dispositivos, apagado remoto,
@@ -50,6 +51,92 @@ function _gaConsolidado(c){
   var f = String((c && c.fecha) || '').slice(0,10);
   return /^\d{4}-\d{2}-\d{2}$/.test(f) && f >= _CONTRATO_GA_CONSOLIDADO_DESDE;
 }
+// ── «Revisión fiscal» (abogado, 2-dic-2026) ─────────────────────────────
+// Adam: «necesito cambiar el contrato otra vez», con este encargo: «cuando hemos subido contratos se cambian
+// todos los viejos retroactivamente; con este fuera importante que no ocurra eso: que solo cambien hacia
+// adelante». Esta vez cambia la CUENTA, no solo el texto:
+//   · el principal es SOLO el saldo del vehículo (precio − inicial) y solo él paga el 12 % anual;
+//   · el Gasto Administrativo pasa a ser un precio alzado, fuera del monto financiado y sin intereses,
+//     «más IVA» (16 %), repartido en las cuotas;
+//   · la cuota del cliente NO cambia: lo que la cuota trae por encima del principal y su interés es el
+//     Gasto Administrativo con su IVA por dentro (base = resto ÷ 1,16), la misma regla que ya usan
+//     Finanzas, QuickBooks y la factura digital (Adam, 23-sep-2026);
+//   · cambian 1.1, 2, 3.3–3.5, 3.8, 3.12, 3.13, 3.16, 3.18, toda la 3.20 (ajuste del gasto por desfase
+//     entre el INPC y la tasa BCV), la 9.4 y los Anexos A (tabla con principal, interés, gasto e IVA) y B.
+// Lo imprimen los créditos desde _CONTRATO_GA_FISCAL_DESDE. Los anteriores conservan su texto Y SU CUENTA
+// (la de _protectFinanzas, que aquí no se toca).
+//
+// PARA QUE NADA CAMBIE HACIA ATRÁS, tres candados:
+//   1. Cada variante vive entera en este archivo y la decide la fecha del crédito (_gaVarianteDe).
+//   2. EL SELLO: cada crédito nuevo nace con `contratoVersion` y `contratoTexto` grabados (_gaSelloNuevo,
+//      desde logic/creditos.js al crearlo; logic/aprobaciones.js se lo pone, con la fecha DEL CRÉDITO, a
+//      la solicitud que no lo traiga). El sello manda sobre la fecha, y la revisión fiscal solo la imprime
+//      quien lleva su sello: un crédito anterior no puede pasar a la cuenta nueva ni cambiándole la fecha.
+//   3. tests/t_contrato_ga.js guarda la huella del texto de cada variante (y del v3): si una letra de un
+//      contrato viejo cambia, la prueba falla.
+var _CONTRATO_GA_FISCAL_DESDE = '2026-12-03';
+var _GA_TEXTOS = ['anexo', 'consolidado', 'fiscal'];
+var _GA_IVA = 0.16;
+// Qué texto le toca a un crédito: 'anexo' (24-nov, con su hoja de dólares), 'consolidado' (2-dic) o 'fiscal'.
+// La revisión fiscal SOLO la lleva el crédito que nació con ella (su sello lo dice). Un crédito sin sello
+// —todos los anteriores a este cambio, y también uno creado desde una pestaña vieja sin recargar— NUNCA
+// pasa a la cuenta nueva, le pongan la fecha que le pongan: sigue por su fecha, hasta el consolidado.
+function _gaVarianteDe(c){
+  var sello = String((c && c.contratoTexto) || '').trim();
+  if(_GA_TEXTOS.indexOf(sello) > -1) return sello;
+  var f = String((c && c.fecha) || '').slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(f)) return 'anexo';
+  return f >= _CONTRATO_GA_CONSOLIDADO_DESDE ? 'consolidado' : 'anexo';
+}
+// Lo que se graba en un crédito al nacer, según SU fecha. null = no se graba nada (PAGASI 18, una fecha
+// que no se entiende, o anterior al 24-nov): ese crédito sigue las reglas de siempre.
+function _gaSelloNuevo(fecha){
+  var f = String(fecha || '').slice(0,10);
+  if(!_contratoGaLeToca({ fecha: f })) return null;
+  return { contratoVersion: 'ga', contratoTexto: f >= _CONTRATO_GA_FISCAL_DESDE ? 'fiscal' : (f >= _CONTRATO_GA_CONSOLIDADO_DESDE ? 'consolidado' : 'anexo') };
+}
+// Y para un crédito que ya existe y no tiene sello (una solicitud que se aprueba): se le graba lo que YA imprimía,
+// ni más ni menos. Si nació sin sello (antes de este cambio, o desde una pestaña sin recargar) no pasa a la
+// revisión fiscal por aprobarse: se queda con el contrato que se le venía mostrando.
+function _gaSelloDe(c){
+  if(!c || !_contratoGaLeToca(c)) return null;
+  if(_GA_TEXTOS.indexOf(String(c.contratoTexto || '').trim()) > -1) return null;
+  return { contratoVersion: 'ga', contratoTexto: _gaVarianteDe(c) };
+}
+// La cuenta de la «Revisión fiscal». La cuota ya la fijó el sistema (c.cuotaQ) y no se toca: de cada cuota,
+// una parte fija amortiza el principal al 12 % anual (sistema francés) y el resto es el Gasto Administrativo
+// con su IVA por dentro. Cada fila se redondea a centavos y los totales del contrato son la suma de las filas.
+function _gaFiscalFinanzas(c){
+  var r2 = function(x){ return Math.round((Number(x) || 0) * 100) / 100; };
+  var precio  = parseFloat(c.precio||0) || 0;
+  var inicial = r2(parseFloat(c.ini)||0);
+  var cuota   = parseFloat(c.cuotaQ||c.cuota||0) || 0;
+  var n       = parseInt(c.totalCuotas||0,10) || ((parseInt(c.plazo||0,10)||12)*2);
+  var i       = _PROTECT_I;                               // 12 % anual, períodos de 15 días, año de 360
+  var principal = r2(precio - inicial); if(principal < 0) principal = 0;
+  var pago = principal > 0 ? r2(principal * i / (1 - Math.pow(1+i, -n))) : 0;   // principal + interés de cada cuota
+  var filas = [], saldo = principal, ini = c.fecha ? new Date(c.fecha+'T12:00:00') : new Date();
+  var tCap = 0, tInt = 0, tGasto = 0, tIva = 0, tTotal = 0;
+  for(var k=1; k<=n; k++){
+    var interes = r2(saldo * i);
+    var capital = (k===n) ? r2(saldo) : r2(pago - interes);
+    if(capital > saldo) capital = r2(saldo);
+    saldo = (k===n) ? 0 : r2(saldo - capital);
+    var resto = r2(cuota - capital - interes); if(resto < 0) resto = 0;   // por si la cuota fuera menor que el 12 %
+    var gasto = r2(resto / (1 + _GA_IVA)), iva = r2(resto - gasto);
+    var total = r2(capital + interes + gasto + iva);
+    tCap = r2(tCap + capital); tInt = r2(tInt + interes); tGasto = r2(tGasto + gasto); tIva = r2(tIva + iva); tTotal = r2(tTotal + total);
+    filas.push({ n:k, fecha:new Date(ini.getTime() + k*15*24*60*60*1000), capital:capital, interes:interes, gasto:gasto, iva:iva, cuota:total, saldo:saldo, saldoGasto:0 });
+  }
+  var sg = tGasto;
+  filas.forEach(function(f, j){ sg = (j === filas.length - 1) ? 0 : r2(sg - f.gasto); f.saldoGasto = sg; });
+  // Si la cuota no alcanza para el principal y su interés (o no hay cuota), o si no queda principal que financiar
+  // (inicial ≥ precio, o un precio mal guardado), las cifras no pueden cuadrar: el documento lo dice en rojo
+  // arriba, para que nadie lo firme así. `descuadre` dice cuál de las dos cosas ('cuota' | 'principal' | '').
+  var descuadre = !(principal > 0) ? 'principal' : ((!(cuota > 0) || pago > r2(cuota) + 0.004) ? 'cuota' : '');
+  return { precio:precio, inicial:inicial, principal:principal, saldoPrecio:principal, pago:pago, cuota:cuota, n:n,
+           capital:tCap, intereses:tInt, gasto:tGasto, iva:tIva, MTA:tTotal, filas:filas, dias:n*15, descuadre:descuadre };
+}
 // ¿Esta compañía firma el contrato nuevo? Todas menos PAGASI 18.
 function _contratoGaAqui(){
   return !(typeof _esLaBaseDe18==='function' && _esLaBaseDe18());
@@ -74,7 +161,17 @@ function _gaOpcionHtml(c){
 function _gaDatos(credId){
   var D = _protectDatos(credId); if(!D) return null;
   D.gasto = D.protect;            // mismo número, otro nombre: US$ con dos decimales, en negrita
-  D.consolidado = _gaConsolidado(D.c);
+  // Qué texto le toca: el sello del crédito si lo trae, o su fecha. «consolidado» = ya sin la hoja de dólares.
+  D.variante = _gaVarianteDe(D.c);
+  D.consolidado = D.variante !== 'anexo';
+  D.fiscal = D.variante === 'fiscal';
+  if(D.fiscal){
+    // La cuenta nueva: reemplaza las cifras que cambian (gasto, IVA, intereses) y deja las demás como estaban
+    var FF = _gaFiscalFinanzas(D.c);
+    D.FF = FF;
+    D.gasto = D.USD(FF.gasto); D.iva = D.USD(FF.iva); D.intereses = D.USD(FF.intereses); D.MTA = D.USD(FF.MTA);
+    D.mtaLetras = '<strong>' + ((typeof _numALetras === 'function') ? _numALetras(FF.MTA) : D.num(FF.MTA)) + '</strong>';
+  }
   // Lo que la 3.15 consolidada necesita de Configuración → Empresa. Lo que falte sale «N/A» y la
   // pantalla avisa en Vista previa y Descargar PDF (_avisarEmpresaContrato; «Contratos del día» no avisa).
   var _e = _empCtr();
@@ -104,7 +201,9 @@ var _GA_CUERPO = [
 
   // ── 1 ──
   function(D){ return '1. OBJETO DEL CONTRATO'; },
-  function(D){ return '1.1\tOtorgamiento del Financiamiento. Pagasi otorga al Comprador, quien acepta, un financiamiento con destino único y exclusivo al pago del precio de adquisición del Vehículo al Concesionario y del Gasto Administrativo, por el monto, en los términos y bajo las condiciones establecidos en la Cláusula 3 (el “Financiamiento”). El Comprador se obliga a reembolsar a Pagasi el Monto Total Adeudado en la forma, oportunidad y condiciones allí previstas.'; },
+  function(D){ return D.fiscal
+    ? '1.1\tOtorgamiento del Financiamiento. Pagasi otorga al Comprador, quien acepta, un financiamiento con destino único y exclusivo al pago del precio de adquisición del Vehículo al Concesionario, por el monto, en los términos y bajo las condiciones establecidos en la Cláusula 3 (el “Financiamiento”). El Comprador se obliga a reembolsar a Pagasi el Monto Total Adeudado en la forma, oportunidad y condiciones allí previstas.'
+    : '1.1\tOtorgamiento del Financiamiento. Pagasi otorga al Comprador, quien acepta, un financiamiento con destino único y exclusivo al pago del precio de adquisición del Vehículo al Concesionario y del Gasto Administrativo, por el monto, en los términos y bajo las condiciones establecidos en la Cláusula 3 (el “Financiamiento”). El Comprador se obliga a reembolsar a Pagasi el Monto Total Adeudado en la forma, oportunidad y condiciones allí previstas.'; },
   function(D){ return '1.2\tDesembolso; Destino de los Fondos. El desembolso del Financiamiento se realiza en este acto mediante el pago directo por Pagasi al Concesionario de la cantidad de '+D.saldoPrecio+', por cuenta, orden y en descargo del Comprador, quien así lo instruye de manera expresa e irrevocable. El Comprador declara que dicho pago se efectúa exclusivamente con fondos provistos por Pagasi en virtud de este Contrato, y que el Financiamiento no podrá ser destinado a ninguna finalidad distinta.'; },
   function(D){ return '1.3\tRecaudos de la Compraventa. El Comprador se obliga a obtener del Concesionario y a entregar a Pagasi, en este acto o dentro de los '+D.b(4)+' días continuos siguientes: (a) la factura o documento de la Compraventa, en la cual deberá dejarse constancia expresa de que el precio fue pagado con fondos provenientes del financiamiento otorgado por '+_empCtr().nom+' conforme a este Contrato; (b) el recibo o finiquito de pago del precio emitido por el Concesionario, con idéntica mención y con indicación de si la venta se efectuó o no con reserva de dominio; y (c) el certificado de origen o documento de propiedad del Vehículo. Estos recaudos son requisito para la plena eficacia de la subrogación prevista en la Sección 6.1.'; },
   function(D){ return '1.4\tGasto Administrativo. El Comprador acepta el Gasto Administrativo asociado al Financiamiento, en los términos de la Cláusula 2 y del Anexo “B”.'; },
@@ -118,24 +217,40 @@ var _GA_CUERPO = [
   // ── 2 ──
   // ── 2 ── (el Programa «Pagasi Protect» sale del contrato; en su lugar va el Gasto Administrativo)
   function(D){ return '2. GASTO ADMINISTRATIVO'; },
-  function(D){ return '2.1\tConcepto. El Gasto Administrativo corresponde a los costos administrativos asociados a la tramitación y administración del Financiamiento, en la medida en que sean efectivamente causados y legalmente exigibles.'; },
-  function(D){ return '2.2\tMonto. El monto único y total del Gasto Administrativo es la cantidad de '+D.gasto+', incluido dentro del Monto Financiado y pagadero de forma fraccionada como parte de las Cuotas Quincenales, en los términos de la Cláusula 3.'; },
+  function(D){ return D.fiscal
+    ? '2.1\tConcepto. El Gasto Administrativo constituye una contraprestación convenida a precio alzado (forfait) por la estructuración y administración operativa del crédito, independiente del principal y de los intereses, sujeta únicamente a los ajustes de la Sección 3.20 y a la legislación aplicable.'
+    : '2.1\tConcepto. El Gasto Administrativo corresponde a los costos administrativos asociados a la tramitación y administración del Financiamiento, en la medida en que sean efectivamente causados y legalmente exigibles.'; },
+  function(D){ return D.fiscal
+    ? '2.2\tMonto. El Gasto Administrativo inicial asciende a '+D.gasto+', más IVA a la alícuota legal aplicable (16% de referencia). Se paga fraccionadamente según el Anexo A, sin integrar el Monto Financiado ni generar intereses financieros.'
+    : '2.2\tMonto. El monto único y total del Gasto Administrativo es la cantidad de '+D.gasto+', incluido dentro del Monto Financiado y pagadero de forma fraccionada como parte de las Cuotas Quincenales, en los términos de la Cláusula 3.'; },
 
   // ── 3 ──
   function(D){ return '3. MONTO DEL FINANCIAMIENTO, INTERESES Y CUOTAS'; },
   function(D){ return '3.1\tPrecio del Vehículo. El precio de adquisición del Vehículo pagadero al Concesionario, según la factura de la Compraventa, es la cantidad de '+D.precio+' (el “Precio del Vehículo”).'; },
   function(D){ return '3.2\tInicial. El Comprador paga en este acto, a Pagasi, la cantidad de '+D.inicial+' por concepto de cuota inicial (la “Inicial”), la cual se imputa al Precio del Vehículo. Pagasi declara recibir dicho monto a su entera y cabal satisfacción, sirviendo el presente Contrato como suficiente recibo y finiquito de la Inicial.'; },
-  function(D){ return '3.3\tMonto Financiado. El monto total financiado por Pagasi asciende a '+D.MF+' (el “Monto Financiado”), integrado por: (a) el saldo del Precio del Vehículo no cubierto por la Inicial, esto es, '+D.saldoPrecio+', desembolsado conforme a la Sección 1.2; y (b) el Gasto Administrativo, esto es, '+D.gasto+'.'; },
-  function(D){ return '3.4\tIntereses Financieros. El Monto Financiado devengará intereses financieros a una tasa fija del doce por ciento (12%) anual, calculados sobre los saldos deudores de capital, sobre la base de un año de trescientos sesenta (360) días y períodos quincenales de quince (15) días continuos, mediante el sistema de amortización de cuota fija (sistema francés) (los “Intereses Financieros”). El monto total de Intereses Financieros a devengarse durante todo el plazo, calculado conforme al cronograma del Anexo “A”, asciende a '+D.intereses+'.'; },
-  function(D){ return '3.5\tMonto Total Adeudado. La suma del Monto Financiado y de los Intereses Financieros asciende a '+D.MTA+' ('+D.mtaLetras+') (el “Monto Total Adeudado”), sin perjuicio de los intereses moratorios, Impuestos, gastos y demás conceptos que resulten exigibles conforme a este Contrato.'; },
+  function(D){ return D.fiscal
+    ? '3.3\tMonto Financiado. El principal asciende exclusivamente a '+D.saldoPrecio+', equivalente al Precio del Vehículo menos la Inicial y desembolsado al Concesionario conforme a la Sección 1.2. No incluye Gasto Administrativo, IVA ni intereses.'
+    : '3.3\tMonto Financiado. El monto total financiado por Pagasi asciende a '+D.MF+' (el “Monto Financiado”), integrado por: (a) el saldo del Precio del Vehículo no cubierto por la Inicial, esto es, '+D.saldoPrecio+', desembolsado conforme a la Sección 1.2; y (b) el Gasto Administrativo, esto es, '+D.gasto+'.'; },
+  function(D){ return D.fiscal
+    ? '3.4\tIntereses Financieros. El principal insoluto devengará intereses a tasa fija del 12% anual, sobre base de 360 días y períodos de 15 días, mediante amortización francesa. El Gasto Administrativo y sus tributos no devengarán intereses financieros. Total previsto: '+D.intereses+', según Anexo A.'
+    : '3.4\tIntereses Financieros. El Monto Financiado devengará intereses financieros a una tasa fija del doce por ciento (12%) anual, calculados sobre los saldos deudores de capital, sobre la base de un año de trescientos sesenta (360) días y períodos quincenales de quince (15) días continuos, mediante el sistema de amortización de cuota fija (sistema francés) (los “Intereses Financieros”). El monto total de Intereses Financieros a devengarse durante todo el plazo, calculado conforme al cronograma del Anexo “A”, asciende a '+D.intereses+'.'; },
+  function(D){ return D.fiscal
+    ? '3.5\tMonto Total Adeudado. Es la suma del principal, intereses financieros previstos y Gasto Administrativo, más los tributos legalmente aplicables, identificados separadamente: '+D.MTA+' ('+D.mtaLetras+')'+', sin perjuicio de ajustes válidos, mora y demás conceptos legalmente exigibles.'
+    : '3.5\tMonto Total Adeudado. La suma del Monto Financiado y de los Intereses Financieros asciende a '+D.MTA+' ('+D.mtaLetras+') (el “Monto Total Adeudado”), sin perjuicio de los intereses moratorios, Impuestos, gastos y demás conceptos que resulten exigibles conforme a este Contrato.'; },
   function(D){ return '3.6\tReconocimiento de Deuda. El Comprador reconoce y declara adeudar a Pagasi el Monto Total Adeudado, y se obliga a pagarlo en la forma, plazos y condiciones establecidos en esta Cláusula 3 y en el cronograma del Anexo “A”, con expresa renuncia a oponer excepciones derivadas de su relación con el Concesionario, conforme a la Sección 1.5.'; },
   function(D){ return '3.7\tTransparencia del Costo del Financiamiento. El Comprador declara que, previamente a la celebración de este Contrato, le fueron informados y explicados de forma clara, desglosada y comprensible: el Precio del Vehículo, el Gasto Administrativo, la Inicial, el Monto Financiado, la tasa de Intereses Financieros, el monto total de los Intereses Financieros, el número y monto de las Cuotas Quincenales, la Tasa de Intereses Moratorios y el Monto Total Adeudado.'; },
-  function(D){ return '3.8\tCuotas Quincenales. El Monto Total Adeudado será pagado por el Comprador a Pagasi mediante '+D.nCuotas+' ('+D.nCuotasLetras+')'+' cuotas quincenales consecutivas, cada una por el monto de '+D.cuota+' (cada una, una “Cuota Quincenal”), conforme al cronograma de pagos contenido en el Anexo “A”. Cada Cuota Quincenal comprende la amortización de capital, los Intereses Financieros del período y la porción proporcional del Gasto Administrativo, según el desglose del Anexo “A”.'; },
+  function(D){ return D.fiscal
+    ? '3.8\tCuotas Quincenales. El Monto Total Adeudado será pagado por el Comprador a Pagasi mediante '+D.nCuotas+' ('+D.nCuotasLetras+')'+' cuotas quincenales consecutivas, cada una por el monto de '+D.cuota+' (cada una, una “Cuota Quincenal”), conforme al cronograma de pagos contenido en el Anexo “A”. Cada Cuota Quincenal comprende la amortización de capital, los Intereses Financieros del período y la porción del Gasto Administrativo y el IVA aplicable, identificados separadamente en el Anexo “A”.'
+    : '3.8\tCuotas Quincenales. El Monto Total Adeudado será pagado por el Comprador a Pagasi mediante '+D.nCuotas+' ('+D.nCuotasLetras+')'+' cuotas quincenales consecutivas, cada una por el monto de '+D.cuota+' (cada una, una “Cuota Quincenal”), conforme al cronograma de pagos contenido en el Anexo “A”. Cada Cuota Quincenal comprende la amortización de capital, los Intereses Financieros del período y la porción proporcional del Gasto Administrativo, según el desglose del Anexo “A”.'; },
   function(D){ return '3.9\tVencimiento. La primera Cuota Quincenal vencerá a los quince (15) días continuos contados a partir de la Fecha de Celebración, y las sucesivas vencerán cada quince (15) días continuos siguientes, conforme al cronograma del Anexo “A”. Cada Cuota Quincenal podrá ser pagada en cualquier momento dentro del período quincenal que le corresponda, mediante uno o varios pagos parciales o abonos.'; },
   function(D){ return '3.10\tPeríodo de Gracia; Mora. El Comprador dispondrá de un período de gracia de cinco (5) días continuos contados a partir de la fecha de vencimiento de cada Cuota Quincenal, durante el cual no se causarán intereses moratorios ni recargo alguno. Transcurrido íntegramente dicho período de gracia sin que el pago se hubiere completado, el saldo insoluto causará intereses moratorios a partir del sexto (6°) día continuo siguiente a la fecha de vencimiento de la Cuota Quincenal, y hasta la fecha en que el pago se haga efectivo, a la Tasa de Intereses Moratorios indicada en la Sección 3.12.'; },
   function(D){ return '3.11\tExcedentes. Si los pagos efectuados dentro de un período quincenal exceden el monto de la Cuota Quincenal correspondiente, y no existieren montos vencidos e insolutos, el excedente se imputará automáticamente a la Cuota Quincenal inmediatamente siguiente, salvo instrucción escrita del Comprador de aplicarlo como abono a capital conforme a la Sección 3.16.'; },
-  function(D){ return '3.12\tIntereses Moratorios. Los montos debidos e insolutos de cada Cuota Quincenal generarán intereses moratorios a una tasa del tres por ciento (3%) anual de interés simple, o, en su defecto, a la tasa máxima permitida por la legislación venezolana aplicable si ésta resultare menor (la “Tasa de Intereses Moratorios”), calculados en proporción a los días continuos de mora efectivamente transcurridos. Los intereses moratorios se causarán de forma adicional y acumulativa a los Intereses Financieros previstos en la Sección 3.4, los cuales continuarán devengándose sobre el saldo deudor durante todo el período de mora. Los intereses moratorios no serán capitalizables ni generarán a su vez intereses.'; },
-  function(D){ return '3.13\tImputación de los Pagos. Todo pago recibido del Comprador se imputará en el siguiente orden: (i) en primer lugar, a los gastos de cobranza judicial y extrajudicial efectivamente causados y documentados; (ii) en segundo lugar, a los intereses moratorios causados y no pagados; (iii) en tercer lugar, a los Intereses Financieros vencidos y no pagados; (iv) en cuarto lugar, al capital de las Cuotas Quincenales vencidas e insolutas; y (v) en quinto lugar, a la Cuota Quincenal del período en curso. Una vez cubiertos esos conceptos, cualquier excedente se imputará conforme a la Sección 3.11. Esta imputación se conviene expresamente por las Partes a los efectos del artículo 1.302 del Código Civil.'; },
+  function(D){ return D.fiscal
+    ? '3.12\tIntereses Moratorios. Las porciones de principal vencidas e insolutas de cada Cuota Quincenal generarán intereses moratorios a una tasa del tres por ciento (3%) anual de interés simple, o, en su defecto, a la tasa máxima permitida por la legislación venezolana aplicable si ésta resultare menor (la “Tasa de Intereses Moratorios”), calculados en proporción a los días continuos de mora efectivamente transcurridos. Los intereses moratorios se causarán de forma adicional y acumulativa a los Intereses Financieros previstos en la Sección 3.4, los cuales continuarán devengándose sobre el saldo deudor durante todo el período de mora. Los intereses moratorios no serán capitalizables ni generarán a su vez intereses.'
+    : '3.12\tIntereses Moratorios. Los montos debidos e insolutos de cada Cuota Quincenal generarán intereses moratorios a una tasa del tres por ciento (3%) anual de interés simple, o, en su defecto, a la tasa máxima permitida por la legislación venezolana aplicable si ésta resultare menor (la “Tasa de Intereses Moratorios”), calculados en proporción a los días continuos de mora efectivamente transcurridos. Los intereses moratorios se causarán de forma adicional y acumulativa a los Intereses Financieros previstos en la Sección 3.4, los cuales continuarán devengándose sobre el saldo deudor durante todo el período de mora. Los intereses moratorios no serán capitalizables ni generarán a su vez intereses.'; },
+  function(D){ return D.fiscal
+    ? '3.13\tImputación de los Pagos. Todo pago recibido del Comprador se imputará en el siguiente orden: (i) en primer lugar, a los gastos de cobranza judicial y extrajudicial efectivamente causados y documentados; (ii) en segundo lugar, a los intereses moratorios causados y no pagados; (iii) en tercer lugar, a los Intereses Financieros vencidos y no pagados; (iv) en cuarto lugar, al capital de las Cuotas Quincenales vencidas e insolutas; (v) al Gasto Administrativo vencido y sus tributos legalmente exigibles; y (vi) a la Cuota Quincenal del período en curso. Una vez cubiertos esos conceptos, cualquier excedente se imputará conforme a la Sección 3.11. Esta imputación se conviene expresamente por las Partes a los efectos del artículo 1.302 del Código Civil.'
+    : '3.13\tImputación de los Pagos. Todo pago recibido del Comprador se imputará en el siguiente orden: (i) en primer lugar, a los gastos de cobranza judicial y extrajudicial efectivamente causados y documentados; (ii) en segundo lugar, a los intereses moratorios causados y no pagados; (iii) en tercer lugar, a los Intereses Financieros vencidos y no pagados; (iv) en cuarto lugar, al capital de las Cuotas Quincenales vencidas e insolutas; y (v) en quinto lugar, a la Cuota Quincenal del período en curso. Una vez cubiertos esos conceptos, cualquier excedente se imputará conforme a la Sección 3.11. Esta imputación se conviene expresamente por las Partes a los efectos del artículo 1.302 del Código Civil.'; },
   // 22-oct-2026, Adam (lo pidió Alejandro): "quitar del contrato cualquier mención de tipo de cambio
   // que aceptamos; solo se menciona que el préstamo es en dólares". Salieron también el artículo 128
   // del preámbulo y el equivalente en bolívares de la 3.5 (artículo 130).
@@ -145,16 +260,30 @@ var _GA_CUERPO = [
   function(D){ return D.consolidado
     ? '3.15\tMedios de Pago. Los pagos deberán realizarse exclusivamente a favor de '+D.empNom+', RIF '+D.empRif+', mediante transferencia o depósito en USD a su cuenta custodia en '+D.empBancoUsd+', N° '+D.empCuentaUsd+', u otros medios en USD autorizados por escrito por Pagasi. Los depósitos o transferencias en Bolívares, Pago Móvil y pagos mediante billetera digital u otros activos requerirán la autorización específica prevista en la Sección 3.14, salvo norma imperativa aplicable. El Comprador enviará el comprobante por WhatsApp al '+D.empTel+'. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación conforme a la Cláusula 13 y con sujeción a la Sección 3.14. No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios no autorizados, salvo disposición legal imperativa.'
     : '3.15\tMedios de Pago. Los pagos deberán realizarse exclusivamente a favor de Pagasi, a través de los siguientes medios: '+D.medios+'. Pagasi podrá modificar, agregar o suprimir medios de pago, previa notificación al Comprador conforme a la Cláusula 13. No se reputará válido ningún pago realizado a persona distinta de Pagasi —incluyendo al Concesionario— o por medios distintos de los aquí indicados o de los que Pagasi notifique por escrito.'; },
-  function(D){ return '3.16\tPago Anticipado. El Comprador podrá, en cualquier momento y sin penalidad alguna, pagar anticipadamente la totalidad o parte del saldo de capital adeudado. En caso de pago anticipado total, el Comprador quedará liberado del pago de los Intereses Financieros no devengados a la fecha efectiva del pago. En caso de abono parcial a capital, las Partes acordarán por escrito si la reducción se aplicará al monto de las Cuotas Quincenales o al número de éstas, y Pagasi emitirá un cronograma de pagos ajustado. El Gasto Administrativo no será objeto de descuento por pago anticipado, en la medida en que corresponda a gastos efectivamente causados y legalmente exigibles.'; },
+  function(D){ return D.fiscal
+    ? '3.16\tPago Anticipado. El Comprador podrá, en cualquier momento y sin penalidad alguna, pagar anticipadamente la totalidad o parte del saldo de capital adeudado. En caso de pago anticipado total, el Comprador quedará liberado del pago de los Intereses Financieros no devengados a la fecha efectiva del pago. En caso de abono parcial a capital, las Partes acordarán por escrito si la reducción se aplicará al monto de las Cuotas Quincenales o al número de éstas, y Pagasi emitirá un cronograma de pagos ajustado. El Gasto Administrativo no será objeto de descuento por pago anticipado, por tratarse de una contraprestación a precio alzado, sin perjuicio de la Sección 3.20 y los derechos irrenunciables del Comprador.'
+    : '3.16\tPago Anticipado. El Comprador podrá, en cualquier momento y sin penalidad alguna, pagar anticipadamente la totalidad o parte del saldo de capital adeudado. En caso de pago anticipado total, el Comprador quedará liberado del pago de los Intereses Financieros no devengados a la fecha efectiva del pago. En caso de abono parcial a capital, las Partes acordarán por escrito si la reducción se aplicará al monto de las Cuotas Quincenales o al número de éstas, y Pagasi emitirá un cronograma de pagos ajustado. El Gasto Administrativo no será objeto de descuento por pago anticipado, en la medida en que corresponda a gastos efectivamente causados y legalmente exigibles.'; },
   function(D){ return '3.17\tRecibos y Estados de Cuenta. Pagasi emitirá al Comprador un comprobante o recibo por cada pago recibido, dentro de los cinco (5) días hábiles siguientes, y pondrá a su disposición, cuando éste lo solicite y en todo caso al menos una vez al mes, un estado de cuenta que refleje los pagos recibidos, su imputación y el saldo pendiente. El Comprador dispondrá de diez (10) días continuos para formular observaciones a cada estado de cuenta; transcurrido dicho lapso sin observaciones, el estado de cuenta se tendrá por conforme, sin perjuicio de la corrección de errores materiales.'; },
-  function(D){ return '3.18\tImpuestos. Cada Parte tendrá la carga de pagar los impuestos, tasas o tributos (los “Impuestos”) que le correspondan bajo las transacciones previstas en este Contrato, conforme a la legislación aplicable. Cuando así corresponda según el ordenamiento jurídico vigente, a los montos pagados bajo este Contrato por concepto de Cuotas Quincenales, Gasto Administrativo, Intereses Financieros y/o intereses moratorios deberá aplicarse (a) el Impuesto al Valor Agregado (“IVA”) y (b) el Impuesto a las Grandes Transacciones Financieras (“IGTF”), los cuales deberán ser pagados por el Comprador a Pagasi, en la forma prevista legalmente y adicionalmente a los montos aquí estipulados.'; },
+  function(D){ return D.fiscal
+    ? '3.18\tImpuestos. Cada Parte asumirá los tributos que legalmente le correspondan. La recuperación del principal no constituye contraprestación de Pagasi por servicios y se registrará separadamente. El Gasto Administrativo se facturará con IVA a la alícuota legal aplicable (16% de referencia), sin incorporar dicho impuesto al principal. El tratamiento de intereses e IGTF se sujetará a la legislación vigente; los tributos exigibles se identificarán separadamente, sin duplicación.'
+    : '3.18\tImpuestos. Cada Parte tendrá la carga de pagar los impuestos, tasas o tributos (los “Impuestos”) que le correspondan bajo las transacciones previstas en este Contrato, conforme a la legislación aplicable. Cuando así corresponda según el ordenamiento jurídico vigente, a los montos pagados bajo este Contrato por concepto de Cuotas Quincenales, Gasto Administrativo, Intereses Financieros y/o intereses moratorios deberá aplicarse (a) el Impuesto al Valor Agregado (“IVA”) y (b) el Impuesto a las Grandes Transacciones Financieras (“IGTF”), los cuales deberán ser pagados por el Comprador a Pagasi, en la forma prevista legalmente y adicionalmente a los montos aquí estipulados.'; },
   function(D){ return '3.19\tInstrumentos Cambiarios. Las Partes declaran que NO se han emitido letras de cambio ni pagarés para el pago de las Cuotas Quincenales.'; },
   // 3.20: cláusula nueva del abogado (ajuste de cuotas con aceptación anticipada del Comprador)
-  function(D){ return '3.20\tAjuste de Cuotas y Preservación del Equilibrio Económico Contractual. Sin modificar el Precio del Vehículo pagado al Concesionario ni la tasa fija de la Sección 3.4, las Partes acuerdan que las cuotas futuras podrán revisarse ante variaciones económicas, monetarias, cambiarias, inflacionarias, tributarias o regulatorias, en la medida permitida por la legislación aplicable.'; },
-  function(D){ return '(a)\tCriterios objetivos. El ajuste deberá sustentarse en indicadores oficiales, públicos y verificables, o en disposiciones normativas aplicables, y ser proporcional al impacto efectivo acreditado. Para obligaciones en Dólares se tomará como referencia de inflación el índice oficial de precios al consumidor de los Estados Unidos (CPI-U). Los pagos en Bolívares '+(D.consolidado?'autorizados o exigidos por norma imperativa se convertirán conforme a la tasa oficial aplicable y a la Sección 3.14':'se convertirán conforme a la tasa oficial aplicable')+'. No procederá una doble indexación ni un traslado de costos o tributos ya incluidos en la Sección 3.18.'; },
-  function(D){ return '(b)\tProporcionalidad del ajuste. Los ajustes no estarán sujetos a un límite porcentual contractual predeterminado, sino que serán estrictamente proporcionales al impacto económico acreditado, conforme a la letra (a) y a los límites legales. Se reconocerán las disminuciones procedentes. Los tributos obligatorios se regirán por la ley.'; },
-  function(D){ return '(c)\tNotificación, aceptación anticipada y aplicación. Pagasi comunicará al Comprador, antes de aplicar el ajuste y sin plazo mínimo contractual de preaviso, su causa, fuente, cálculo, importe y cronograma actualizado del Anexo “A”. Podrá utilizar los medios de la Cláusula 13, incluido WhatsApp, siempre que conste la recepción efectiva. Mediante la firma del presente Contrato, el Comprador acepta expresamente y de manera anticipada los ajustes objetivamente determinables conforme a los criterios pactados, debidamente sustentados, proporcionales y legalmente admisibles, sin necesidad de consentimiento adicional para cada ajuste. Estos podrán aplicarse desde dicha notificación, incluso el mismo día.'; },
-  function(D){ return '(d)\tRevisión extraordinaria. Ante circunstancias extraordinarias que alteren sustancialmente el equilibrio económico, Pagasi podrá iniciar su revisión inmediata. Si el ajuste no resulta suficientemente determinable conforme a los criterios pactados, requerirá acuerdo expreso y escrito conforme a la Sección 15.7. La falta de acuerdo no constituirá incumplimiento y regirá el cronograma vigente. No se aplicarán ajustes retroactivos, sobre cuotas vencidas o pagadas, ni recargos que excedan los límites legales del Financiamiento. Se mantendrá el derecho de pago anticipado de la Sección 3.16.'; },
+  function(D){ return D.fiscal
+    ? '3.20\tAjuste variable del Gasto Administrativo y preservación del equilibrio económico. El ajuste operará exclusivamente sobre el saldo no vencido e insoluto del Gasto Administrativo, sin alterar el principal ni la tasa de intereses.'
+    : '3.20\tAjuste de Cuotas y Preservación del Equilibrio Económico Contractual. Sin modificar el Precio del Vehículo pagado al Concesionario ni la tasa fija de la Sección 3.4, las Partes acuerdan que las cuotas futuras podrán revisarse ante variaciones económicas, monetarias, cambiarias, inflacionarias, tributarias o regulatorias, en la medida permitida por la legislación aplicable.'; },
+  function(D){ return D.fiscal
+    ? '(a)\tDesfase interno. Se comparará la variación acumulada del INPC de Venezuela publicado por el BCV con la variación acumulada de la tasa oficial Bs/USD del BCV durante el mismo período, desde la fecha de contratación o el último ajuste. El factor de desfase será (INPC final / INPC inicial) / (tasa BCV final / tasa BCV inicial) menos uno. Se utilizarán fechas de referencia coincidentes con los períodos oficiales publicados. Solo procederá ajuste cuando el valor absoluto del desfase sea igual o superior al 5%. No se aplicarán índices extranjeros, tasas paralelas ni doble indexación. Se reconocerán igualmente las disminuciones. Si no existen datos oficiales comparables, no procederá ajuste automático.'
+    : '(a)\tCriterios objetivos. El ajuste deberá sustentarse en indicadores oficiales, públicos y verificables, o en disposiciones normativas aplicables, y ser proporcional al impacto efectivo acreditado. Para obligaciones en Dólares se tomará como referencia de inflación el índice oficial de precios al consumidor de los Estados Unidos (CPI-U). Los pagos en Bolívares '+(D.consolidado?'autorizados o exigidos por norma imperativa se convertirán conforme a la tasa oficial aplicable y a la Sección 3.14':'se convertirán conforme a la tasa oficial aplicable')+'. No procederá una doble indexación ni un traslado de costos o tributos ya incluidos en la Sección 3.18.'; },
+  function(D){ return D.fiscal
+    ? '(b)\tCálculo. El saldo elegible del Gasto Administrativo se multiplicará por uno más el factor de desfase, distribuyendo el resultado entre las cuotas futuras y recalculando el IVA aplicable. El ajuste no tendrá límite porcentual contractual fijo, pero será proporcional, verificable y sujeto a los límites legales. No afectará cuotas vencidas o pagadas ni tendrá efecto retroactivo.'
+    : '(b)\tProporcionalidad del ajuste. Los ajustes no estarán sujetos a un límite porcentual contractual predeterminado, sino que serán estrictamente proporcionales al impacto económico acreditado, conforme a la letra (a) y a los límites legales. Se reconocerán las disminuciones procedentes. Los tributos obligatorios se regirán por la ley.'; },
+  function(D){ return D.fiscal
+    ? '(c)\tNotificación y aceptación. El Comprador acepta anticipadamente los ajustes determinables conforme a esta cláusula, sin consentimiento adicional. Pagasi notificará su causa, fuentes, cálculo, saldo anterior y nuevo cronograma por los medios de la Cláusula 13, incluido WhatsApp con constancia de recepción, al menos cinco (5) días continuos antes del vencimiento de la primera cuota afectada.'
+    : '(c)\tNotificación, aceptación anticipada y aplicación. Pagasi comunicará al Comprador, antes de aplicar el ajuste y sin plazo mínimo contractual de preaviso, su causa, fuente, cálculo, importe y cronograma actualizado del Anexo “A”. Podrá utilizar los medios de la Cláusula 13, incluido WhatsApp, siempre que conste la recepción efectiva. Mediante la firma del presente Contrato, el Comprador acepta expresamente y de manera anticipada los ajustes objetivamente determinables conforme a los criterios pactados, debidamente sustentados, proporcionales y legalmente admisibles, sin necesidad de consentimiento adicional para cada ajuste. Estos podrán aplicarse desde dicha notificación, incluso el mismo día.'; },
+  function(D){ return D.fiscal
+    ? '(d)\tPago anticipado. Dentro de los diez (10) días continuos siguientes a la recepción de la notificación, el Comprador podrá extinguir íntegramente la deuda al saldo anterior al ajuste, sin penalidad ni intereses financieros no devengados. Durante dicho plazo podrá pagar las cuotas al valor anterior sin mora por la diferencia; si no ejerce la opción, el ajuste regirá prospectivamente desde el primer vencimiento posterior al plazo, con el preaviso indicado. Los ajustes no determinables requerirán acuerdo escrito; su rechazo no constituirá incumplimiento. Prevalecerán las normas imperativas y los derechos irrenunciables del consumidor.'
+    : '(d)\tRevisión extraordinaria. Ante circunstancias extraordinarias que alteren sustancialmente el equilibrio económico, Pagasi podrá iniciar su revisión inmediata. Si el ajuste no resulta suficientemente determinable conforme a los criterios pactados, requerirá acuerdo expreso y escrito conforme a la Sección 15.7. La falta de acuerdo no constituirá incumplimiento y regirá el cronograma vigente. No se aplicarán ajustes retroactivos, sobre cuotas vencidas o pagadas, ni recargos que excedan los límites legales del Financiamiento. Se mantendrá el derecho de pago anticipado de la Sección 3.16.'; },
 
   // ── 4 ──
   function(D){ return '4. VIGENCIA DEL CONTRATO'; },
@@ -204,7 +333,9 @@ var _GA_CUERPO = [
   function(D){ return '9.1\tSupuestos de Incumplimiento. Constituirán supuestos de incumplimiento del Comprador bajo este Contrato (cada uno, un “Supuesto de Incumplimiento”), sin que la enunciación sea limitativa: (a) la falta de pago total o parcial de una o más Cuotas Quincenales, una vez transcurrido el período de gracia previsto en la Sección 3.10; (b) la contravención de la Prohibición de Enajenar y Gravar prevista en la Sección 6.3; (d) la falta de contratación, mantenimiento o renovación de la Póliza de Seguro; (e) el traslado del Vehículo fuera del territorio nacional, o su traslado a una dirección distinta de la indicada en la Sección 1.7 sin la notificación allí prevista; (f) el uso del Vehículo para actividades ilícitas, o para un destino distinto del declarado en la Sección 1.10 sin la notificación previa allí prevista; (g) la falsedad, inexactitud u omisión sustancial en las declaraciones de la Cláusula 8; (h) el incumplimiento de las obligaciones de entrega de recaudos, autenticación, registro, nota en el título de propiedad y depósito de documentos previstas en las Secciones 1.3, 6.5, 6.6 y 6.7; (i) la constitución de gravámenes, o el decreto de medidas preventivas o ejecutivas de embargo, secuestro o prohibición sobre el Vehículo por causa imputable al Comprador; (j) la insolvencia manifiesta, cesación de pagos, o el decreto de medidas de ejecución sobre bienes del Comprador que comprometan sustancialmente el cumplimiento; y (k) el incumplimiento de cualquier otra obligación sustancial asumida bajo este Contrato, no subsanado dentro de los diez (10) días continuos siguientes al requerimiento escrito de Pagasi.'; },
   function(D){ return '9.2\tPérdida del Beneficio del Término. Verificado un Supuesto de Incumplimiento, y previa notificación escrita al Comprador conforme a la Cláusula 13, Pagasi podrá tener por decaído el beneficio del término y declarar de plazo vencido la totalidad del saldo insoluto del Monto Total Adeudado, el cual se hará líquido y exigible de inmediato, de conformidad con el artículo 1.215 del Código Civil.'; },
   function(D){ return '9.3\tRemedios de Pagasi. Ante la verificación de un Supuesto de Incumplimiento, Pagasi podrá, a su sola elección y de forma alternativa o acumulativa según proceda en derecho: (a) exigir y demandar el pago inmediato de las sumas vencidas, de la totalidad del saldo insoluto del Monto Total Adeudado, de los Intereses Financieros y moratorios causados, y de los daños y perjuicios; (b) ejecutar las garantías constituidas bajo la Cláusula 6, incluidas, según corresponda, las acciones derivadas de la reserva de dominio subrogada; (c) solicitar y hacer ejecutar medidas cautelares, asegurativas o anticipadas, incluyendo el embargo o secuestro del Vehículo, ante cualquier tribunal competente de la República Bolivariana de Venezuela en el que estuviere ubicado el Vehículo; '+(D.hayFiador?'(d) exigir al Fiador el cumplimiento íntegro de las obligaciones garantizadas conforme a la Cláusula 14; y/o (e)':'y/o (d)')+' dar por terminado anticipadamente el Contrato mediante comunicación escrita dada al Comprador, sin perjuicio de las acciones legales que correspondan.'; },
-  function(D){ return '9.4\tLímite Legal cuando resulte aplicable la Reserva de Dominio Subrogada. En el supuesto de que Pagasi hubiere quedado subrogada en una reserva de dominio conforme a la Sección 6.2, y de conformidad con el artículo 13 de la Ley sobre Ventas con Reserva de Dominio —norma que se aplica no obstante convenio en contrario—, cuando la falta de pago se refiera a Cuotas Quincenales que no excedan en su conjunto de la octava parte (1/8) del precio total del Vehículo, ello no dará lugar a la resolución de la Compraventa ni a la restitución del Vehículo, sino únicamente al cobro de las cuotas insolutas y de los intereses moratorios, conservando el Comprador el beneficio del término respecto de las cuotas sucesivas. Igualmente, si se produjere la resolución y restitución del Vehículo, la liquidación entre las Partes se practicará conforme al artículo 14 de dicha Ley, deduciéndose una justa compensación por el uso del Vehículo, que las Partes estiman convencionalmente en el '+D.b(3)+' por ciento del Precio del Vehículo por cada mes o fracción de mes transcurrido, así como los intereses moratorios, los gastos razonables y documentados de recuperación, traslado, depósito, peritaje, reacondicionamiento y venta, el Gasto Administrativo efectivamente causado y legalmente exigible, y los daños y perjuicios acreditados; todo ello sujeto a la facultad de moderación judicial prevista en el citado artículo 14.'; },
+  function(D){ return D.fiscal
+    ? '9.4\tLímite Legal cuando resulte aplicable la Reserva de Dominio Subrogada. En el supuesto de que Pagasi hubiere quedado subrogada en una reserva de dominio conforme a la Sección 6.2, y de conformidad con el artículo 13 de la Ley sobre Ventas con Reserva de Dominio —norma que se aplica no obstante convenio en contrario—, cuando la falta de pago se refiera a Cuotas Quincenales que no excedan en su conjunto de la octava parte (1/8) del precio total del Vehículo, ello no dará lugar a la resolución de la Compraventa ni a la restitución del Vehículo, sino únicamente al cobro de las cuotas insolutas y de los intereses moratorios, conservando el Comprador el beneficio del término respecto de las cuotas sucesivas. Igualmente, si se produjere la resolución y restitución del Vehículo, la liquidación entre las Partes se practicará conforme al artículo 14 de dicha Ley, deduciéndose una justa compensación por el uso del Vehículo, que las Partes estiman convencionalmente en el '+D.b(3)+' por ciento del Precio del Vehículo por cada mes o fracción de mes transcurrido, así como los intereses moratorios, los gastos razonables y documentados de recuperación, traslado, depósito, peritaje, reacondicionamiento y venta, el Gasto Administrativo legalmente exigible, y los daños y perjuicios acreditados; todo ello sujeto a la facultad de moderación judicial prevista en el citado artículo 14.'
+    : '9.4\tLímite Legal cuando resulte aplicable la Reserva de Dominio Subrogada. En el supuesto de que Pagasi hubiere quedado subrogada en una reserva de dominio conforme a la Sección 6.2, y de conformidad con el artículo 13 de la Ley sobre Ventas con Reserva de Dominio —norma que se aplica no obstante convenio en contrario—, cuando la falta de pago se refiera a Cuotas Quincenales que no excedan en su conjunto de la octava parte (1/8) del precio total del Vehículo, ello no dará lugar a la resolución de la Compraventa ni a la restitución del Vehículo, sino únicamente al cobro de las cuotas insolutas y de los intereses moratorios, conservando el Comprador el beneficio del término respecto de las cuotas sucesivas. Igualmente, si se produjere la resolución y restitución del Vehículo, la liquidación entre las Partes se practicará conforme al artículo 14 de dicha Ley, deduciéndose una justa compensación por el uso del Vehículo, que las Partes estiman convencionalmente en el '+D.b(3)+' por ciento del Precio del Vehículo por cada mes o fracción de mes transcurrido, así como los intereses moratorios, los gastos razonables y documentados de recuperación, traslado, depósito, peritaje, reacondicionamiento y venta, el Gasto Administrativo efectivamente causado y legalmente exigible, y los daños y perjuicios acreditados; todo ello sujeto a la facultad de moderación judicial prevista en el citado artículo 14.'; },
   function(D){ return '9.5\tRestitución o Dación Voluntaria. El Comprador podrá, en cualquier momento, ofrecer a Pagasi la entrega voluntaria del Vehículo en pago o en garantía del saldo adeudado. Si Pagasi la aceptare por escrito, se practicará la liquidación correspondiente, dejándose constancia en acta suscrita por ambas Partes del estado del Vehículo, del saldo adeudado, del valor atribuido al Vehículo y del saldo resultante a favor o en contra del Comprador.'; },
   function(D){ return '9.6\tProhibición de Vías de Hecho. Pagasi se obliga a no recurrir a vías de hecho, intimidación, hostigamiento ni a ninguna forma de autotutela para la cobranza o la recuperación del Vehículo, y a ejercer sus derechos exclusivamente por las vías extrajudiciales lícitas y judiciales previstas en este Contrato y en la ley.'; },
 
@@ -440,6 +571,8 @@ function _gaAnexoD(D, S_){
 // ── Ensamblado ──────────────────────────────────────────────────────────
 function _htmlContratoGA(credId){
   var D = _gaDatos(credId); if(!D) return null;
+  // La revisión fiscal tiene su propio documento (más abajo); de aquí para abajo es el de siempre, intacto.
+  if(D.fiscal) return _gaProDoc(D);
   var S_ = _gaEstilos(), c = D.c;
   var logo = _draLogo();
   var fecha = c.fecha ? new Date(c.fecha+'T12:00:00').toLocaleDateString('es-VE',{day:'2-digit',month:'long',year:'numeric'}) : '';
@@ -494,4 +627,246 @@ function _htmlContratoGA(credId){
     + '<div style="page-break-before:always;break-inside:avoid">' + _gaAnexoD(D, S_) + '</div>'
     + '</div>';
 }
+// ══════════════════════════════════════════════════════════════════════════
+// EL DOCUMENTO DE LA «REVISIÓN FISCAL»
+// ══════════════════════════════════════════════════════════════════════════
+// Adam, 2-dic-2026, al ver la muestra: «hazlo mejor visualmente... tiene que quedar súper profesional».
+// El TEXTO es el del abogado, sin una palabra de más ni de menos (lo vigila la huella de las pruebas);
+// lo que cambia es la presentación: encabezado, un cuadro con los datos de la operación (son las mismas
+// cifras del contrato), títulos y tablas sobrios, firmas limpias y, en cada hoja impresa, un pie con la
+// empresa, el número de contrato y «Página X de Y».
+// Solo lo usa la revisión fiscal: los contratos anteriores siguen saliendo con el documento de siempre.
+// Adam, al ver los dos primeros estilos: «me gustan pero es muy diferente al que teníamos... hazlo parecido pero
+// mejor». Por eso el tema que se usa es «marca»: la barra azul del título, los títulos azules de las cláusulas, las
+// barras de los anexos, las tablas y las firmas son los de siempre; lo nuevo es el cuadro de la operación, la tabla
+// del cronograma y el pie de página. Los otros dos temas quedan disponibles por si se quiere cambiar.
+var _GA_PRO_TEMA = 'marca';
+var _GA_PRO_TEMAS = {
+  marca:   { f:"'Nunito Sans','Segoe UI',Arial,sans-serif", ft:"'Nunito','Nunito Sans','Segoe UI',Arial,sans-serif", ink:'#222', str:'#111827', navy:'#1D4ED8', brand:'#2563EB', mut:'#64748B', line:'#BFDBFE', bg:'#EFF6FF', tam:'8.1px', alto:'1.38', barra:true },
+  moderno: { f:"'Nunito Sans','Segoe UI',Arial,sans-serif", ft:"'Nunito','Nunito Sans','Segoe UI',Arial,sans-serif", ink:'#1E293B', str:'#0F172A', navy:'#0B2559', brand:'#2563EB', mut:'#64748B', line:'#CBD5E1', bg:'#F4F7FC', tam:'8.1px', alto:'1.4' },
+  clasico: { f:"Georgia,'Times New Roman',serif", ft:"Georgia,'Times New Roman',serif", ink:'#1F2937', str:'#111827', navy:'#14213D', brand:'#9A7B4F', mut:'#6B7280', line:'#D4D4D8', bg:'#F7F6F3', tam:'7.9px', alto:'1.42' }
+};
+function _gaProEsc(x){ return String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// Un párrafo del cuerpo. Mismas reglas de siempre: título de cláusula, subcláusula con su titulillo, literal o párrafo.
+function _gaProParrafo(txt){
+  var m = /^(\d{1,2}\.)\s+([A-ZÁÉÍÓÚÑ].*)$/.exec(txt);
+  if(m) return '<div class="cp-cl"><i>'+m[1]+'</i> '+m[2]+'</div>';
+  if(/^\d{1,2}\.\d{1,2}\t?/.test(txt)) return '<p class="cp-sub">'+txt.replace(/^(\d{1,2}\.\d{1,2})\t?\s*([^.]{3,85}\.)/, '<b>$1 $2</b>')+'</p>';
+  if(/^\((?:[a-z]|ii|iii)\)/.test(txt)) return '<p class="cp-sub">'+txt.replace(/^(\((?:[a-z]|ii|iii)\))\t?\s*/, '<b>$1</b> ')+'</p>';
+  return '<p class="cp-p">'+txt.replace(/^CONSIDERANDO QUE/, '<b class="cp-con">CONSIDERANDO QUE</b>')+'</p>';
+}
+// Firmas: la raya, el rol en pequeño, el nombre y su identificación. `lista` = [[rol, nombre, identificación], ...]
+function _gaProFirmas(lista){
+  var T = _GA_PRO_TEMAS[_GA_PRO_TEMA] || _GA_PRO_TEMAS.marca;
+  if(T.barra){
+    // Las mismas firmas de los contratos anteriores (_draFirma); una sola va centrada, no de lado a lado
+    var n = Math.max(2, lista.length);
+    return '<div class="cp-firmas" style="gap:24px;margin-top:12px;align-items:flex-start'+(lista.length === 1 ? ';justify-content:center' : '')+'">'
+      + lista.map(function(x){ return _draFirma(x[0], x[1], x[2], n); }).join('') + '</div>';
+  }
+  return '<div class="cp-firmas'+(lista.length === 1 ? ' una' : '')+'">' + lista.map(function(x){
+    var rep = (x[0] === 'Por Pagasi' && typeof _firmaRepImg === 'function') ? _firmaRepImg('max-height:50px;max-width:88%;object-fit:contain;margin-bottom:-6px') : '';
+    return '<div class="cp-f"><div class="esp">'+rep+'</div><div class="raya"><div class="rol">'+x[0]+'</div><div class="nom">'+x[1]+'</div><div>'+x[2]+'</div><div>Fecha: __________</div></div></div>';
+  }).join('') + '</div>';
+}
+function _gaProQuienes(D, conPagasi, rolPagasi){
+  var f = [['Por el Comprador', D.cliNom, 'C.I. '+(_draCedulaTxt(D.cli.cedula||D.cli.ci) || 'V-________')]];
+  if(D.hayFiador) f.push(['Por el Fiador', D.fiaNom, 'C.I. '+(_draCedulaTxt(D.cli.fiador_ci) || 'V-________')]);
+  if(conPagasi !== false) f.push([rolPagasi || 'Por Pagasi', '<strong>'+_empCtr().nom+'</strong>', 'RIF '+_empCtr().rif]);
+  return f;
+}
+function _gaProTitulo(letra, titulo){
+  return '<div class="cp-anh"><span>ANEXO “'+letra+'”</span> <b class="g">—</b> <b>'+titulo+'</b></div>';
+}
+function _gaProCss(T, pagina, pieIzq, pieCentro){
+  var txt = function(x){ return String(x==null?'':x).replace(/[\\"<>\u0000-\u001f\u007f]/g, ' '); };
+  var pie = 'font-family:Arial,Helvetica,sans-serif;font-size:6.6pt;color:#64748B';
+  return '<style data-ctr-pie="1">'
+    + '@page '+pagina+'{size:Letter;margin:12mm 14mm 16mm;'
+    +   '@bottom-left{content:"'+txt(pieIzq)+'";'+pie+'}'
+    +   '@bottom-center{content:"'+txt(pieCentro)+'";'+pie+'}'
+    +   '@bottom-right{content:"Página " counter(page) " de " counter(pages);'+pie+'}}'
+    + '.ctr-pro{font-family:'+T.f+';color:'+T.ink+';font-size:'+T.tam+';line-height:'+T.alto+';max-width:820px;margin:0 auto;padding:18px 26px;background:#fff}'
+    // Al imprimir: sin márgenes propios (los pone la hoja). Y como cada contrato tiene su «hoja con nombre», el
+    // navegador ya salta de página al empezar y al terminar: los saltos y el renglón suelto que el sistema pone
+    // alrededor sobran, y dejarían una hoja en blanco. Solo donde el navegador tiene hojas con nombre (@supports):
+    // en uno que no las tenga, los saltos de siempre se quedan.
+    + '@media print{.ctr-pro{padding:0;max-width:none}}'
+    + '@supports (page:auto){@media print{.ctr-pro~br{display:none}.ctr-pro+div[style*="break-before"]{display:none}div[style*="break-before"]:has(+.ctr-pro){display:none}}}'
+    + '.ctr-pro strong{color:'+T.str+'}'
+    + '.ctr-pro .cp-aviso{border:1.5px solid #DC2626;background:#FEF2F2;color:#991B1B;font-weight:800;font-size:9.5px;border-radius:5px;padding:8px 12px;margin:0 0 10px;text-align:center}'
+    + '.ctr-pro .cp-top{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:9px;border-bottom:2px solid '+T.navy+'}'
+    + '.ctr-pro .cp-top img{height:34px;object-fit:contain}'
+    + '.ctr-pro .cp-ref{text-align:right;font-size:8.4px;color:'+T.mut+';line-height:1.5}'
+    + '.ctr-pro .cp-ref b{display:block;font-family:'+T.ft+';color:'+T.navy+';font-size:12.5px;font-weight:900;letter-spacing:.8px;line-height:1.25}'
+    + '.ctr-pro .cp-k{font-size:6.5px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;color:'+T.mut+'}'
+    + '.ctr-pro .cp-tit{text-align:center;margin:15px 0 0}'
+    + '.ctr-pro .cp-tit1{font-family:'+T.ft+';font-size:17px;font-weight:900;letter-spacing:2.4px;color:'+T.navy+';line-height:1.2}'
+    + '.ctr-pro .cp-tit2{font-size:8.2px;font-weight:700;letter-spacing:1.1px;color:'+T.mut+';margin-top:4px}'
+    + '.ctr-pro .cp-regla{height:2px;width:48px;background:'+T.brand+';margin:9px auto 12px}'
+    + '.ctr-pro .cp-res{display:grid;grid-template-columns:1.3fr 1.2fr 1.1fr .9fr;border:1px solid '+T.line+';border-radius:6px;overflow:hidden;margin:0 0 12px;break-inside:avoid}'
+    + '.ctr-pro .cp-res>div{padding:7px 10px 8px;border-right:1px solid '+T.line+';background:'+T.bg+'}'
+    + '.ctr-pro .cp-res>div:last-child{border-right:none;background:'+T.navy+'}'
+    + '.ctr-pro .cp-res>div:last-child .cp-k,.ctr-pro .cp-res>div:last-child .cp-s{color:rgba(255,255,255,.72)}'
+    + '.ctr-pro .cp-res>div:last-child .cp-v,.ctr-pro .cp-res>div:last-child .cp-v strong{color:#fff}'
+    + '.ctr-pro .cp-v{font-family:'+T.ft+';font-size:9.8px;font-weight:800;color:'+T.str+';margin-top:2px;line-height:1.25}'
+    + '.ctr-pro .cp-s{font-size:7.4px;color:'+T.mut+';margin-top:1px}'
+    + '.ctr-pro .cp-p{margin:0 0 3.2px;text-align:justify}'
+    + '.ctr-pro .cp-sub{margin:0 0 3.2px 9px;text-align:justify}'
+    + '.ctr-pro .cp-sub>b:first-child{color:'+T.navy+'}'
+    + '.ctr-pro .cp-con{color:'+T.navy+';letter-spacing:.3px}'
+    + '.ctr-pro .cp-cl{font-family:'+T.ft+';font-size:9.3px;font-weight:900;letter-spacing:.7px;color:'+T.navy+';margin:9px 0 4px;padding-bottom:2.5px;border-bottom:1px solid '+T.line+';break-after:avoid;page-break-after:avoid}'
+    + '.ctr-pro .cp-cl i{font-style:normal;color:'+T.brand+'}'
+    + '.ctr-pro .cp-an{margin-top:16px}'
+    + '.ctr-pro .cp-entero{break-inside:avoid;page-break-inside:avoid}'
+    + '.ctr-pro .cp-anh{border-top:2px solid '+T.navy+';border-bottom:1px solid '+T.line+';padding:7px 0 6px;margin:0 0 8px;break-after:avoid;page-break-after:avoid}'
+    + '.ctr-pro .cp-anh span{font-family:'+T.ft+';font-size:7.8px;font-weight:900;letter-spacing:1.5px;color:#fff;background:'+T.navy+';border-radius:3px;padding:2.5px 7px}'
+    + '.ctr-pro .cp-anh b{font-family:'+T.ft+';font-size:11px;font-weight:900;letter-spacing:.9px;color:'+T.navy+'}'
+    + '.ctr-pro .cp-anh b.g{color:'+T.line+';font-weight:400}'
+    + '.ctr-pro .cp-box{background:'+T.bg+';border:1px solid '+T.line+';border-left:3px solid '+T.brand+';border-radius:4px;padding:7px 11px;font-size:8.6px;line-height:1.6;margin:0 0 8px}'
+    + '.ctr-pro .cp-t{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:0 0 6px}'
+    + '.ctr-pro .cp-t thead{display:table-header-group}'
+    + '.ctr-pro .cp-t th{font-family:'+T.ft+';font-size:7px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:'+T.navy+';text-align:right;padding:4.5px 6px;border-top:1px solid '+T.line+';border-bottom:1.5px solid '+T.navy+';background:'+T.bg+';white-space:nowrap}'
+    + '.ctr-pro .cp-t td{font-size:8.3px;text-align:right;padding:2.5px 6px;border-bottom:1px solid #E5E9F0;white-space:nowrap}'
+    + '.ctr-pro .cp-t th:first-child,.ctr-pro .cp-t td:first-child{text-align:left}'
+    + '.ctr-pro .cp-t tr{break-inside:avoid;page-break-inside:avoid}'
+    + '.ctr-pro .cp-t tr.tot td{font-weight:800;color:'+T.str+';border-top:1.5px solid '+T.navy+';border-bottom:none;background:'+T.bg+'}'
+    + '.ctr-pro .cp-t td.fuerte{font-weight:800;color:'+T.navy+'}'
+    + '.ctr-pro .cp-kv td{text-align:left;white-space:normal;padding:3.2px 8px}'
+    + '.ctr-pro .cp-kv td:first-child{width:44%;font-weight:700;color:'+T.navy+';background:'+T.bg+'}'
+    + '.ctr-pro .cp-kv td.si{width:24%;white-space:nowrap}'
+    + '.ctr-pro .cp-h{font-family:'+T.ft+';font-weight:800;color:'+T.navy+';font-size:9.2px;margin:7px 0 2px}'
+    + '.ctr-pro .cp-raya{border-bottom:1px solid #94a3b8;height:15px;margin:0 0 3px}'
+    + '.ctr-pro .cp-firmas{display:flex;gap:28px;margin-top:8px;break-inside:avoid;page-break-inside:avoid;break-before:avoid;page-break-before:avoid}'
+    + '.ctr-pro .cp-f{flex:1;text-align:center;font-size:8.6px;line-height:1.5}'
+    + '.ctr-pro .cp-firmas.una{justify-content:center}.ctr-pro .cp-firmas.una .cp-f{flex:0 0 46%}'
+    + (T.barra ? ''
+      // «Parecido al de siempre»: barra azul para el título y los anexos, títulos de cláusula azules con su raya,
+      // tablas con encabezado azul y celdas celestes. Colores y medidas de los contratos anteriores.
+      + '.ctr-pro .cp-top{border-bottom:none;padding-bottom:0;align-items:center}.ctr-pro .cp-top img{height:40px}'
+      + '.ctr-pro .cp-ref{font-size:9.4px;color:#555;line-height:1.55}.ctr-pro .cp-ref b{color:#111827;font-size:12.5px}'
+      + '.ctr-pro .cp-bar{background:'+T.brand+';color:#fff;text-align:center;padding:9px 14px 8px;border-radius:5px;border-bottom:3px solid '+T.navy+';margin:12px 0 9px}'
+      + '.ctr-pro .cp-bar .t1{font-family:'+T.ft+';font-size:14px;font-weight:900;letter-spacing:1.4px;line-height:1.25}'
+      + '.ctr-pro .cp-bar .t2{font-size:8.2px;font-weight:700;letter-spacing:.7px;opacity:.93;margin-top:2px}'
+      + '.ctr-pro .cp-res{border-color:'+T.line+';border-radius:5px}.ctr-pro .cp-res>div{border-right-color:'+T.line+'}.ctr-pro .cp-res>div:last-child{background:'+T.brand+'}'
+      + '.ctr-pro .cp-cl{color:'+T.brand+';text-transform:uppercase;letter-spacing:.2px;font-size:9.2px;margin:7px 0 3px;padding-bottom:2px;border-bottom:1.5px solid '+T.brand+'}.ctr-pro .cp-cl i{color:'+T.brand+'}'
+      + '.ctr-pro .cp-anh{background:'+T.brand+';border:none;border-bottom:3px solid '+T.navy+';border-radius:5px;padding:8px 12px;text-align:center;color:#fff}'
+      + '.ctr-pro .cp-anh span,.ctr-pro .cp-anh b,.ctr-pro .cp-anh b.g{background:none;color:#fff;padding:0;font-family:'+T.ft+';font-size:12px;font-weight:900;letter-spacing:.3px}'
+      + '.ctr-pro .cp-box{border-left:1px solid '+T.line+';border-radius:5px}'
+      + '.ctr-pro .cp-t{border:1px solid '+T.line+'}'
+      + '.ctr-pro .cp-t th{background:'+T.brand+';color:#fff;border-top:none;border-bottom:none;text-transform:none;letter-spacing:.2px;font-size:7.9px;padding:4px 6px}'
+      + '.ctr-pro .cp-t td{border-bottom:1px solid #DBEAFE}'
+      + '.ctr-pro .cp-t tbody tr:nth-child(even) td{background:#F8FAFF}'
+      + '.ctr-pro .cp-t tr.tot td{border-top:none;background:'+T.bg+'}'
+      + '.ctr-pro .cp-t td.fuerte{color:'+T.navy+'}'
+      + '.ctr-pro .cp-kv tbody tr td{background:none}.ctr-pro .cp-kv td:first-child{background:'+T.bg+';color:'+T.navy+'}'
+      : '')
+    + '.ctr-pro .cp-f .esp{height:44px;display:flex;align-items:flex-end;justify-content:center}'
+    + '.ctr-pro .cp-f .raya{border-top:1px solid '+T.str+';margin:0 8px;padding-top:4px}'
+    + '.ctr-pro .cp-f .rol{font-size:6.6px;font-weight:800;letter-spacing:1.3px;text-transform:uppercase;color:'+T.mut+'}'
+    + '.ctr-pro .cp-f .nom{font-family:'+T.ft+';font-weight:800;color:'+T.str+';font-size:9px}'
+    + '</style>';
+}
+function _gaProDoc(D){
+  var T = _GA_PRO_TEMAS[_GA_PRO_TEMA] || _GA_PRO_TEMAS.marca, c = D.c, F = D.FF, num = D.num, emp = _empCtr(), E = _gaProEsc;
+  var M = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  var fecha = c.fecha ? new Date(c.fecha+'T12:00:00').toLocaleDateString('es-VE',{day:'2-digit',month:'long',year:'numeric'}) : '';
+  var logo = _draLogo();
+  var pagina = 'ctr' + (String(c.id == null ? '' : c.id).replace(/[^A-Za-z0-9]/g, function(ch){ return '_' + ch.charCodeAt(0).toString(16); }) || 'x');
+  var p = function(t){ return '<p class="cp-p">'+t+'</p>'; }, h = function(t){ return '<div class="cp-h">'+t+'</div>'; };
+  var anexo = function(letra, titulo, html, entero, hojaNueva){
+    return '<div class="cp-an'+(entero ? ' cp-entero' : '')+'"'+(hojaNueva ? ' style="page-break-before:always;break-before:page"' : '')+'>'+_gaProTitulo(letra, titulo)+html+'</div>';
+  };
+  // ── El cuerpo: el mismo de _GA_CUERPO; la última cláusula va con el cierre y las firmas ──
+  var parrafos = _GA_CUERPO.map(function(fn){ var t = fn(D); return (t && String(t).trim()) ? _gaProParrafo(String(t)) : ''; }).filter(Boolean);
+  var ultima = parrafos.pop() || '';
+  // ── Anexo A ──
+  var filasA = F.filas.map(function(r){
+    return '<tr><td><strong>'+r.n+'</strong> · '+r.fecha.getDate()+' '+M[r.fecha.getMonth()]+' '+String(r.fecha.getFullYear()).slice(-2)+'</td>'
+      + '<td>'+num(r.capital)+'</td><td>'+num(r.interes)+'</td><td>'+num(r.gasto)+'</td><td>'+num(r.iva)+'</td><td class="fuerte">'+num(r.cuota)+'</td><td>'+num(r.saldo)+'</td><td>'+num(r.saldoGasto)+'</td></tr>';
+  }).join('');
+  var anexoA = '<div class="cp-box">Precio del Vehículo: <strong>US$ '+num(F.precio)+'</strong> · Inicial: <strong>US$ '+num(F.inicial)+'</strong> · Principal: <strong>US$ '+num(F.principal)+'</strong> · '
+    + 'Intereses financieros (12% anual): <strong>US$ '+num(F.intereses)+'</strong> · Gasto Administrativo: <strong>US$ '+num(F.gasto)+'</strong> · IVA aplicable: <strong>US$ '+num(F.iva)+'</strong> · '
+    + 'Total: <strong>US$ '+num(F.MTA)+'</strong>. Mora: <strong>3% anual</strong> conforme a la Sección 3.12. Número de cuotas: <strong>'+F.n+'</strong>.</div>'
+    + '<table class="cp-t"><thead><tr><th>Cuota / fecha</th><th>Principal</th><th>Interés</th><th>Gasto adm.</th><th>IVA</th><th>Total</th><th>Saldo principal</th><th>Saldo gasto</th></tr></thead>'
+    + '<tbody>'+filasA+'<tr class="tot"><td>Totales</td><td>'+num(F.capital)+'</td><td>'+num(F.intereses)+'</td><td>'+num(F.gasto)+'</td><td>'+num(F.iva)+'</td><td>'+num(F.MTA)+'</td><td></td><td></td></tr></tbody></table>'
+    + '<div class="cp-entero">'
+    +   p('La amortización del principal (recuperación de capital, no sujeta a IVA como servicio de Pagasi), los intereses y el Gasto Administrativo se registran independientemente. El IVA del Gasto Administrativo se desglosa a la alícuota legal aplicable. Otros tributos, si proceden, se detallarán separadamente. El Comprador'+(D.hayFiador?' y el Fiador declaran':' declara')+' conocer y aceptar el cronograma.')
+    +   _gaProFirmas(_gaProQuienes(D, false))
+    + '</div>';
+  // ── Anexo B: tal cual lo numeró el abogado. El detalle de los servicios (B.2) sale de la ficha de la empresa
+  //    (`gastoAdmServicios`, un texto) si está cargado; si no, quedan dos renglones para escribirlo. ──
+  var ficha = (typeof _empresa==='object' && _empresa) ? _empresa : {};
+  var serv = String(ficha.gastoAdmServicios == null ? '' : ficha.gastoAdmServicios).trim();
+  var anexoB = p('<b>B.1</b> Contraprestación a precio alzado: '+D.gasto+', independiente del principal, más IVA aplicable: '+D.iva+'.')
+    + p('<b>B.2</b> Servicios de estructuración y administración operativa del crédito: '+(serv ? E(serv)+'.' : ''))
+    + (serv ? '' : '<div class="cp-raya"></div><div class="cp-raya"></div>')
+    + p('<b>B.3</b> El Comprador acepta el monto y su pago fraccionado conforme al Anexo A y los ajustes de la Sección 3.20.')
+    + _gaProFirmas([['Por el Comprador', D.cliNom, 'C.I. '+(_draCedulaTxt(D.cli.cedula||D.cli.ci) || 'V-________')], ['Por Pagasi', '<strong>'+emp.nom+'</strong>', 'RIF '+emp.rif]]);
+  // ── Anexo C: lo mismo que el de siempre (una moto nueva sale igual del concesionario) ──
+  var S = function(t){ return '<strong>'+t+'</strong>'; };
+  var filasC = [
+    ['Concesionario que entrega', D.concNom], ['Factura de la Compraventa N° / fecha', D.facturaNum+' / '+D.facturaFecha],
+    ['Kilometraje al momento de la recepción', S('0 km (vehículo nuevo)')], ['Estado de carrocería y pintura', S('Nuevo, sin detalles')],
+    ['Estado mecánico y de funcionamiento', S('Nuevo, en funcionamiento')], ['Estado eléctrico y de luces', S('Nuevo, operativo')],
+    ['Estado de neumáticos', S('Nuevos')], ['Nivel de combustible', S('10 litros')],
+    ['Llaves recibidas (cantidad)', S('1')],
+    ['Manuales y documentos recibidos', S('Manual del propietario y documentos del Vehículo')], ['Accesorios recibidos', S('Los de fábrica')],
+    ['Certificado de origen (N° / entregado a Pagasi en depósito)', D.certOrigenNum+' · '+S('original entregado a Pagasi en depósito')], ['Póliza de Seguro (compañía y N°)', D.poliza],
+    ['Observaciones', S('Sin observaciones')]
+  ];
+  var anexoC = p('En <strong>Caracas</strong>, a los '+D.diaNum+' días del mes de '+D.mesNom+' de '+D.anioNum+', siendo las '+D.hora+', el Comprador deja constancia de que ha recibido del Concesionario el Vehículo identificado en los Considerandos del Contrato, previa inspección directa y personal, a su entera y cabal satisfacción, en las condiciones que a continuación se detallan.')
+    + '<table class="cp-t cp-kv"><tbody>'+filasC.map(function(r){ return '<tr><td>'+r[0]+'</td><td>'+r[1]+'</td></tr>'; }).join('')+'</tbody></table>'
+    + p('El Comprador declara que Pagasi no es vendedora del Vehículo y que no asume responsabilidad alguna por su estado, entrega, documentación o garantía, conforme a la Sección 1.5 del Contrato.')
+    + _gaProFirmas([['Por el Comprador', D.cliNom, 'C.I. '+(_draCedulaTxt(D.cli.cedula||D.cli.ci) || 'V-________')], ['Recibido por Pagasi (a los solos efectos de constancia)', '<strong>'+emp.nom+'</strong>', 'RIF '+emp.rif]]);
+  // ── Anexo D ──
+  var recaudos = _docsRecaudosLista(D.hayFiador);
+  var quien = D.hayFiador ? 'El Comprador y el Fiador declaran' : 'El Comprador declara';
+  var anexoD = p('El presente Anexo forma parte integrante del Contrato y documenta los recaudos y la debida diligencia realizada respecto del Comprador'+(D.hayFiador?' y del Fiador':'')+', a los efectos de las declaraciones de la Cláusula 8 y de la normativa aplicable en materia de prevención de legitimación de capitales y financiamiento al terrorismo.')
+    + h('D.1 Recaudos Consignados')
+    + '<table class="cp-t cp-kv"><thead><tr><th>Recaudo</th><th style="text-align:left">Consignado</th></tr></thead><tbody>'
+    + recaudos.map(function(r){ return '<tr><td style="font-weight:400;background:none;width:auto;color:inherit">'+r[1]+'</td><td class="si">'+D.recaudo(r[0])+'</td></tr>'; }).join('')
+    + '<tr><td style="font-weight:400;background:none;width:auto;color:inherit">Otros: '+D.otrosTexto+'</td><td class="si">'+D.recaudo('otros')+'</td></tr></tbody></table>'
+    + h('D.2 Declaración sobre el Origen de los Fondos')
+    + p('El Comprador declara que la actividad económica de la cual provienen los fondos destinados al pago de la Inicial y de las Cuotas Quincenales es: '+D.actividad+', con un ingreso mensual aproximado de '+D.ingresoMensual+'. El Comprador declara que dichos fondos provienen de actividades lícitas y se obliga a suministrar a Pagasi, cuando ésta lo requiera razonablemente, los soportes que lo acrediten.')
+    + h('D.3 Declaración PEP')
+    + p(quien+' que: NO ostenta'+(D.hayFiador?'n':'')+' '+D.pepNo+' / SÍ ostenta'+(D.hayFiador?'n':'')+' '+D.pepSi+' la condición de Persona Expuesta Políticamente, ni son cónyuge, pariente dentro del segundo grado de afinidad o cuarto de consanguinidad, ni asociado cercano de una PEP. En caso afirmativo, especificar: '+D.pepDetalle+'.')
+    + h('D.4 Verificaciones Realizadas por Pagasi')
+    + p('Consulta en listas restrictivas: fecha '+D.verFecha+' · resultado '+D.verRes+'. Verificación de identidad: fecha '+D.verFecha+' · medio '+(D.docs.verificado?'<strong>cédula y RIF</strong>':'<strong>N/A</strong>')+'. Verificación de domicilio: fecha '+D.verFecha+' · medio '+(D.docs.verificado?'<strong>comprobante de domicilio</strong>':'<strong>N/A</strong>')+'. Verificación del Vehículo ante el INTT: fecha '+D.verFecha+' · resultado '+D.verRes+'. Analista responsable: '+D.analista+'. Aprobación del financiamiento: fecha '+D.fechaLarga+' · hora '+D.hora+' · aprobado por '+D.aprobadoPor+'.')
+    + _gaProFirmas(_gaProQuienes(D));
+  // ── El cuadro de la operación: las mismas cifras del contrato, a la vista ──
+  var moto = [D.marca, D.modelo].join(' ');
+  var cuadro = '<div class="cp-res">'
+    + '<div><div class="cp-k">Comprador</div><div class="cp-v">'+D.cliNom+'</div><div class="cp-s">C.I. '+D.cliCi+'</div></div>'
+    + '<div><div class="cp-k">Vehículo</div><div class="cp-v">'+moto+'</div><div class="cp-s">Año '+D.anio+' · Placa '+D.placa+'</div></div>'
+    + '<div><div class="cp-k">Cuotas quincenales</div><div class="cp-v">'+D.nCuotas+' de '+D.cuota+'</div><div class="cp-s">Precio '+D.precio+' · Inicial '+D.inicial+'</div></div>'
+    + '<div><div class="cp-k">Monto total adeudado</div><div class="cp-v">'+D.MTA+'</div><div class="cp-s">Principal US$ '+num(F.principal)+'</div></div>'
+    + '</div>';
+  var aviso = F.descuadre === 'principal'
+    ? '<div class="cp-aviso">REVISAR ANTES DE FIRMAR: con el precio (US$ '+num(F.precio)+') y la inicial (US$ '+num(F.inicial)+') de este crédito no queda saldo que financiar. Corrige el precio o la inicial del crédito.</div>'
+    : (F.descuadre ? '<div class="cp-aviso">REVISAR ANTES DE FIRMAR: la cuota de este crédito (US$ '+num(F.cuota)+') no alcanza para el principal y su interés al 12 % (US$ '+num(F.pago)+' por cuota). Corrige el precio, la inicial o la cuota del crédito.</div>' : '');
+  // El nombre de la hoja va en el propio contrato (style="page:…"): en «Contratos del día» cada uno trae su
+  // <style>, y si el nombre fuera en una regla común ganaría el del último: todos saldrían con su pie y pegados.
+  return '<div class="ctr-pro cdoc" style="page:'+pagina+'">'
+    + _gaProCss(T, pagina, emp.nom + ' · RIF ' + emp.rif, 'Contrato N° ' + c.id)
+    + aviso
+    + '<div class="cp-top">'+(logo ? '<img src="'+logo+'" alt="">' : '<div></div>')
+    +   '<div class="cp-ref"><div class="cp-k">N° de Contrato</div><b>'+E(c.id)+'</b><div>Fecha: '+fecha+'</div></div></div>'
+    + (T.barra
+      ? '<div class="cp-bar"><div class="t1">CONTRATO DE FINANCIAMIENTO</div><div class="t2">PARA LA ADQUISICIÓN DE VEHÍCULO AUTOMOTOR, CON GARANTÍAS'+(D.hayFiador?', FIANZA':'')+' Y GASTO ADMINISTRATIVO</div></div>'
+      : '<div class="cp-tit"><div class="cp-tit1">CONTRATO DE FINANCIAMIENTO</div><div class="cp-tit2">PARA LA ADQUISICIÓN DE VEHÍCULO AUTOMOTOR, CON GARANTÍAS'+(D.hayFiador?', FIANZA':'')+' Y GASTO ADMINISTRATIVO</div><div class="cp-regla"></div></div>')
+    + cuadro
+    + parrafos.join('')
+    + '<div class="cp-entero">' + ultima + '<div style="margin-top:10px">' + _gaProParrafo(_GA_CIERRE) + '</div>' + _gaProFirmas(_gaProQuienes(D)) + '</div>'
+    + anexo('A', 'CRONOGRAMA DE PAGOS', anexoA, F.n <= 30)
+    + anexo('B', 'DETALLE DEL GASTO ADMINISTRATIVO', anexoB, true)
+    + anexo('C', 'CONSTANCIA DE RECEPCIÓN DEL VEHÍCULO', anexoC, true)
+    + anexo('D', 'RECAUDOS Y DECLARACIÓN DE CONOCIMIENTO DEL CLIENTE', anexoD, true, true)
+    // Si se imprimen varios contratos juntos («Contratos del día») el total de páginas sería el de todos: ahí el pie
+    // se queda con la empresa y el número de contrato, sin «Página X de Y». Se cuentan TODOS los contratos (.cdoc, los
+    // de siempre también) y se mira otra vez cuando el documento ya está completo y justo antes de imprimir.
+    + '<script>(function(){function f(){try{if(document.querySelectorAll(".cdoc").length<2)return;var s=document.querySelectorAll("style[data-ctr-pie]");for(var i=0;i<s.length;i++)s[i].textContent=s[i].textContent.replace(/@bottom-right\\{[^}]*\\}/g,"");}catch(e){}}f();setTimeout(f,0);if(window.addEventListener)window.addEventListener("beforeprint",f);})();<\/script>'
+    + '</div>';
+}
+
 function _renderContratoGA(){ _pintarDoc(_htmlContratoGA()); }
