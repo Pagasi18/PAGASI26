@@ -2704,7 +2704,13 @@ DB.numerarFacturas = function(ids){
       var nros = {}, n = (ds[0].exists && typeof ds[0].data().ultimo === 'number') ? ds[0].data().ultimo : 0, nuevos = {}, cuantos = 0;
       ds.slice(1).forEach(function(d){ if(d.exists) Object.assign(nros, d.data().nros || {}); });
       Object.keys(nros).forEach(function(k){ if(nros[k] > n) n = nros[k]; });
-      (ids || []).forEach(function(id){ id = String(id || ''); if(!id || nros[id] > 0 || nuevos[id]) return; nuevos[id] = ++n; cuantos++; });
+      // Cada elemento es un cobro o, con factura por cuota (3-dic-2026), la lista de cobros de UNA factura: todos
+      // reciben el mismo número.
+      (ids || []).forEach(function(g){
+        var grupo = (Array.isArray(g) ? g : [g]).map(function(id){ return String(id || ''); }).filter(function(id){ return id && !(nros[id] > 0) && !nuevos[id]; });
+        if(!grupo.length) return;
+        n++; grupo.forEach(function(id){ nuevos[id] = n; }); cuantos++;
+      });
       if(!cuantos) return nros;
       var ahora = new Date().toISOString(), por = (S.currentUser && S.currentUser.nombre) || '';
       tx.set(cRef, { ultimo: n, actualizado: ahora, por: por }, { merge: true });

@@ -33,8 +33,13 @@ function _qbcDMY(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')
 function qbControlAmortizacion(docs, metodoDe, trujilloDe){
   return (docs || []).map(function(d){
     var cap = (typeof qbCapitalDe === 'function') ? qbCapitalDe(d) : 0; if(!(cap > 0.004)) return null;
-    var banco = qbcCuentaBanco(metodoDe ? metodoDe(d.pagoId) : '', trujilloDe ? trujilloDe(d) : false), desc = 'AMORTIZACION FINANCIAMIENTO PAGASI FACTURA ' + d.numero;
-    return { tipo: 'amortizacion', fecha: d.fecha, nro: 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: d.cliente || '',
+    // Con factura por cuota (3-dic-2026) el asiento sigue siendo uno por cobro. El cobro que dispara la factura lleva
+    // AM- y su número; un abono (va en la factura de otro cobro, o todavía espera su cuota) lleva AB- y el número del
+    // cobro, que no cambia nunca: así reimportar el mes no duplica el asiento cuando el abono reciba su factura.
+    var abono = d.rol === 'abono' || d.rol === 'pendiente';
+    var banco = qbcCuentaBanco(metodoDe ? metodoDe(d.pagoId) : '', trujilloDe ? trujilloDe(d) : false);
+    var desc = abono ? 'ABONO A CUOTA - AMORTIZACION FINANCIAMIENTO PAGASI' + (d.conNumero ? ' FACTURA ' + d.numero : '') : 'AMORTIZACION FINANCIAMIENTO PAGASI FACTURA ' + d.numero;
+    return { tipo: 'amortizacion', fecha: d.fecha, nro: abono ? 'AB-' + String(d.pagoId).replace(/[^0-9A-Za-z]/g, '').replace(/^PAG/i, '') : 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: d.cliente || '',
       lineas: [{ cuenta: banco.cuenta, debe: cap, haber: '', desc: desc, nombre: '' }, { cuenta: QBC_CUENTA_CARTERA, debe: '', haber: cap, desc: desc, nombre: d.cliente || '' }] };
   }).filter(Boolean).sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.nro).localeCompare(String(b.nro)); });
 }
@@ -94,7 +99,7 @@ function _qbcDatos(D){
   D = D || (typeof _qbCalcular === 'function' ? _qbCalcular() : null); if(!D) return null;
   var porId = {}; ((typeof S !== 'undefined' && S.pagos) || []).forEach(function(p){ porId[String(p.id)] = p; });
   var credPorId = {}; ((typeof S !== 'undefined' && S.creds) || []).forEach(function(c){ credPorId[String(c.id)] = c; });
-  var am = qbControlAmortizacion(D.facturas.docs.concat(D.facturas.contado), function(id){ var p = porId[String(id)] || {}; return p.metodo || p.cuenta || ''; }, function(d){ return typeof qbEsTrujillo === 'function' && qbEsTrujillo(credPorId[String(d.cred)]); });
+  var am = qbControlAmortizacion(D.facturas.porCuota ? D.facturas.cobros : D.facturas.docs.concat(D.facturas.contado), function(id){ var p = porId[String(id)] || {}; return p.metodo || p.cuenta || ''; }, function(d){ return typeof qbEsTrujillo === 'function' && qbEsTrujillo(credPorId[String(d.cred)]); });
   var co = qbControlConcesionarios((typeof S !== 'undefined' && S.movimientos) || [], D.st.periodo, _qbcConcDe, (typeof CUENTA_ANTICIPOS !== 'undefined') ? CUENTA_ANTICIPOS : '');
   var todos = am.concat(co);
   return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };

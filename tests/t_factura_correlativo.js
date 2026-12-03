@@ -50,10 +50,10 @@ const G=entorno('26');
 ok('PAGASI 26 sí', G.qbCorrelativoActivo()===true);
 ok('10 dígitos con ceros a la izquierda', G._qbNroTxt(1)==='0000000001' && G._qbNroTxt(510)==='0000000510' && G._qbNroTxt(0)==='' && G._qbNroTxt(undefined)==='');
 let plan=G.qbNumerarPlan({ creds:[cred], pagos, nros:{} });
-ok('se numeran solo los cobros que salen en el 03 o el 04: ni la inicial, ni el eliminado, ni el pendiente, ni el huérfano', plan.length===4 && plan.every(x=>!/INI|ELIM|PEND|HUERF/.test(x.id)));
+ok('se numeran solo los cobros que salen en el 03 o el 04: ni la inicial, ni el eliminado, ni el pendiente, ni el huérfano; y el abono de 40 no lleva factura propia: va con el cobro del mismo día (3-dic-2026)', plan.length===3 && plan.every(x=>!/INI|ELIM|PEND|HUERF/.test(x.id)));
 ok('el del ejemplo del contador (29-sep) es la 0000000001', plan[0].id==='PAG-1790710635282' && plan[0].nro===1);
-ok('por fecha y, el mismo día, por orden de registro; una sola serie para abonos (03) y contado (04)', plan.map(x=>x.id).join()==='PAG-1790710635282,PAG-1790956612583,PAG-1790975177960,PAG-1791208925563' && plan.map(x=>x.nro).join()==='1,2,3,4');
-const nros={}; plan.forEach(x=>{ nros[x.id]=x.nro; });
+ok('por fecha y, el mismo día, por orden de registro; una sola serie para abonos (03) y contado (04)', plan.map(x=>x.id).join()==='PAG-1790710635282,PAG-1790975177960,PAG-1791208925563' && plan.map(x=>x.nro).join()==='1,2,3' && plan[1].ids.join()==='PAG-1790956612583,PAG-1790975177960' && plan[1].monto===115);
+const nros={}; plan.forEach(x=>{ x.ids.forEach(id=>{ nros[id]=x.nro; }); });
 const D=G.qbDatos(ctx(G,{ nros }));
 const todos=D.facturas.docs.concat(D.facturas.contado);
 ok('los archivos salen con el correlativo de 10 dígitos en la primera columna', D.filas.facturas.concat(D.filas.contado).every(r=>/^\d{10}$/.test(r[0])) && todos.every(d=>!d.sinNumero));
@@ -65,7 +65,7 @@ ok('un cobro sin número se marca (y sale con el del cobro mientras tanto)', Dsi
 // Lo que viene después: el atrasado toma el siguiente libre; el eliminado deja su hueco
 const despues=pagos.map(p=>p.id==='PAG-1790956612583' ? Object.assign({}, p, { eliminado:true }) : p).concat([P('PAG-1795000000000','2026-09-30',75), P('PAG-1795000000001','2026-11-16',75)]);
 plan=G.qbNumerarPlan({ creds:[cred], pagos:despues, nros });
-ok('un cobro anotado después con fecha atrasada toma el siguiente número libre (5), no se mete en medio', plan.length===2 && plan[0].id==='PAG-1795000000000' && plan[0].nro===5 && plan[1].nro===6);
+ok('un cobro anotado después con fecha atrasada toma el siguiente número libre (4), no se mete en medio', plan.length===2 && plan[0].id==='PAG-1795000000000' && plan[0].nro===4 && plan[1].nro===5);
 ok('el número de un cobro eliminado no se reutiliza: queda como hueco', !plan.some(x=>x.nro===2));
 ok('lo ya numerado no vuelve a salir en la lista', G.qbSinNumerar({ creds:[cred], pagos, nros }).length===0);
 

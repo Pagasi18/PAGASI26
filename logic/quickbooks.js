@@ -352,7 +352,17 @@ function _qbVencimientos(c, pagos){
       if(cu.fechaVence && (!x.fechaVence || cu.fechaVence < x.fechaVence)) x.fechaVence = cu.fechaVence;
     });
   });
-  return { pagos: m, cuota: _qbR2(est.cuotaBase) };
+  // Qué cobro completa cada cuota (para la factura por cuota, 3-dic-2026): el primero con el que lo aplicado a la
+  // cuota llega a su monto, con la misma tolerancia del contado (quien paga 58 por una cuota de 58,33 pagó la cuota).
+  var completa = {};
+  est.cuotas.forEach(function(cu){
+    var acum = 0, hecho = false;
+    (cu.aplicaciones || []).forEach(function(a){
+      acum = _qbR2(acum + (parseFloat(a.monto) || 0));
+      if(!hecho && acum >= _qbR2(cu.monto - QB_TOLERANCIA_CONTADO) - 0.0001){ hecho = true; completa[a.pagoId] = true; }
+    });
+  });
+  return { pagos: m, cuota: _qbR2(est.cuotaBase), completa: completa };
 }
 // Contado o crédito (el contador, 29-oct-2026): contado es "un solo pago por el total de la cuota". Se mira el MONTO del
 // cobro contra la cuota del crédito: es de contado si paga una o varias cuotas completas (k × cuota, con hasta
@@ -408,6 +418,11 @@ function qbPagosFacturables(ctx){
 }
 // Los cobros que van al 03 o al 04 (de cualquier mes) y todavía no tienen número, en el orden en que se numeran
 function qbSinNumerar(ctx){
+  // Con factura por cuota (PAGASI 26) lo que se numera son facturas: devuelve el cobro que dispara cada una
+  if(typeof qbPorCuotaActivo === 'function' && qbPorCuotaActivo()){
+    var porId = {}; (ctx.pagos || []).forEach(function(p){ if(p) porId[String(p.id)] = p; });
+    return qbFacturasSinNumerar(ctx).map(function(g){ return porId[String(g.id)]; }).filter(Boolean);
+  }
   var credPorId = {}, nros = ctx.nros || {};
   (ctx.creds || []).forEach(function(c){ if(c) credPorId[String(c.id)] = c; });
   var fact = (typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo()) ? qbPagosFacturables(ctx) : null;
@@ -417,6 +432,7 @@ function qbSinNumerar(ctx){
 // Qué número le tocaría a cada uno (para mostrarlo antes de guardar; el definitivo lo da la base, en una transacción)
 function qbNumerarPlan(ctx){
   var u = _qbNroUltimo(ctx.nros);
+  if(typeof qbPorCuotaActivo === 'function' && qbPorCuotaActivo()) return qbFacturasSinNumerar(ctx).map(function(g, i){ return { id: g.id, ids: g.ids, fecha: g.fecha, cred: g.cred, cli: g.cli, monto: _qbR2(g.monto), cobros: g.cobros, nro: u + i + 1 }; });
   return qbSinNumerar(ctx).map(function(p, i){ return { id: p.id, fecha: _qbISO(p.fecha), cred: p.cred || p.creditoId, cli: p.cli || '', monto: _qbR2(p.monto), nro: u + i + 1 }; });
 }
 function _qbCtxNros(){ return { creds: S.creds || [], pagos: S.pagos || [], facturas: S.facturas || [], nros: _qbNros || {} }; }
@@ -432,8 +448,8 @@ function _qbNrosAvisoHtml(D){
   var caja = function(color, html){ return '<div style="margin:0 0 8px;padding:9px 11px;border-radius:8px;background:rgba(' + color + ',.10);border:1px solid rgba(' + color + ',.35);font-size:11.5px;color:var(--ink2);display:flex;gap:10px;align-items:center;flex-wrap:wrap">' + html + '</div>'; };
   if(!_qbNros) return caja('245,158,11', _qbNrosError ? '<b>No se pudieron leer los números de factura</b> (¿sin conexión?). <a href="javascript:void(0)" onclick="_qbNrosError=false;_qbCargarNros()" style="font-weight:700">Reintentar</a>' : 'Leyendo los números de factura…');
   var pend = qbSinNumerar(_qbCtxNros()), u = _qbNroUltimo(_qbNros), admin = typeof isAdminUser === 'function' && isAdminUser();
-  if(!pend.length) return '<div style="margin:0 0 8px;font-size:11px;color:var(--ink3)">N° de factura correlativo: todos los cobros están numerados' + (u ? ', hasta la ' + _qbNroTxt(u) : '') + '.</div>';
-  return caja('245,158,11', '<div style="flex:1;min-width:220px"><b>' + pend.length + ' cobro' + (pend.length === 1 ? '' : 's') + ' sin N° de factura.</b> El 03 y el 04 no se pueden bajar para QuickBooks hasta numerarlos' + (u ? ' (siguen desde la ' + _qbNroTxt(u + 1) + ')' : ' (empiezan en la ' + _qbNroTxt(1) + ')') + '. El número queda fijo: no se puede cambiar después.</div>'
+  if(!pend.length) return '<div style="margin:0 0 8px;font-size:11px;color:var(--ink3)">N° de factura correlativo: todas las facturas están numeradas' + (u ? ', hasta la ' + _qbNroTxt(u) : '') + '.</div>';
+  return caja('245,158,11', '<div style="flex:1;min-width:220px"><b>' + pend.length + ' factura' + (pend.length === 1 ? '' : 's') + ' sin N°.</b> Una factura por cuota completada: los abonos van en la factura del cobro que completa la cuota. El 03 y el 04 no se pueden bajar para QuickBooks hasta numerarlos' + (u ? ' (siguen desde la ' + _qbNroTxt(u + 1) + ')' : ' (empiezan en la ' + _qbNroTxt(1) + ')') + '. El número queda fijo: no se puede cambiar después.</div>'
     + (admin ? '<button class="btn btn-p btn-sm" onclick="qbNumerarAbrir()">Numerar facturas</button>' : '<span style="font-weight:700">Lo hace un administrador.</span>'));
 }
 function qbNumerarAbrir(){
@@ -444,19 +460,19 @@ function qbNumerarAbrir(){
   var td = 'padding:4px 7px;border-bottom:1px solid var(--rim2);font-size:11px;white-space:nowrap';
   if(typeof setMicon === 'function') setMicon('factura');
   $('mtt').textContent = 'Numerar facturas';
-  $('msb').textContent = plan.length + ' cobro' + (plan.length === 1 ? '' : 's') + ' · de la ' + _qbNroTxt(plan[0].nro) + ' a la ' + _qbNroTxt(plan[plan.length - 1].nro);
+  $('msb').textContent = plan.length + ' factura' + (plan.length === 1 ? '' : 's') + ' · de la ' + _qbNroTxt(plan[0].nro) + ' a la ' + _qbNroTxt(plan[plan.length - 1].nro);
   $('modal-box').className = 'modal';
-  $('mbd').innerHTML = '<div style="background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.35);border-radius:9px;padding:11px;margin-bottom:12px;font-size:11.5px;color:var(--ink2);line-height:1.55"><b>El número queda fijo.</b> Una vez guardado no se puede cambiar ni reutilizar: si después se elimina un cobro, su número queda como hueco. Se numeran por fecha del cobro y, el mismo día, por orden de registro.</div>'
+  $('mbd').innerHTML = '<div style="background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.35);border-radius:9px;padding:11px;margin-bottom:12px;font-size:11.5px;color:var(--ink2);line-height:1.55"><b>El número queda fijo.</b> Una vez guardado no se puede cambiar ni reutilizar: si después se elimina un cobro, su número queda como hueco. <b>Una factura por cuota completada:</b> los abonos se juntan en la factura del cobro que completa la cuota; un abono que todavía no la completa espera. Se numeran por la fecha del cobro que completa y, el mismo día, por orden de registro.</div>'
     + '<div style="max-height:340px;overflow:auto;border:1px solid var(--rim);border-radius:9px"><table style="border-collapse:collapse;width:100%"><thead><tr>'
-    + ['N° de factura', 'Fecha', 'Contrato', 'Cliente', 'Monto'].map(function(h){ return '<th style="position:sticky;top:0;background:var(--gs);padding:6px 7px;font-size:10px;text-align:left">' + h + '</th>'; }).join('') + '</tr></thead><tbody>'
-    + plan.map(function(x){ return '<tr><td style="' + td + ';font-family:var(--fd);font-weight:700">' + _qbNroTxt(x.nro) + '</td><td style="' + td + '">' + _qbDMY(x.fecha) + '</td><td style="' + td + '">' + _lbEsc(x.cred) + '</td><td style="' + td + '">' + _lbEsc(x.cli) + '</td><td style="' + td + ';text-align:right">' + fmt(x.monto) + '</td></tr>'; }).join('')
+    + ['N° de factura', 'Fecha', 'Contrato', 'Cliente', 'Cobros', 'Monto'].map(function(h){ return '<th style="position:sticky;top:0;background:var(--gs);padding:6px 7px;font-size:10px;text-align:left">' + h + '</th>'; }).join('') + '</tr></thead><tbody>'
+    + plan.map(function(x){ return '<tr><td style="' + td + ';font-family:var(--fd);font-weight:700">' + _qbNroTxt(x.nro) + '</td><td style="' + td + '">' + _qbDMY(x.fecha) + '</td><td style="' + td + '">' + _lbEsc(x.cred) + '</td><td style="' + td + '">' + _lbEsc(x.cli) + '</td><td style="' + td + ';text-align:center">' + (x.cobros || 1) + '</td><td style="' + td + ';text-align:right">' + fmt(x.monto) + '</td></tr>'; }).join('')
     + '</tbody></table></div>';
   $('mft').innerHTML = '<button class="btn btn-g" onclick="closeM()">Cancelar</button><button class="btn btn-p" id="qb-numerar-btn" onclick="qbNumerarGuardar()">Numerar ' + plan.length + ' factura' + (plan.length === 1 ? '' : 's') + '</button>';
   $('ov').style.display = 'flex';
 }
 function qbNumerarGuardar(){
   if(!(typeof isAdminUser === 'function' && isAdminUser()) || !_qbNros) return;
-  var ids = qbNumerarPlan(_qbCtxNros()).map(function(x){ return x.id; }), b = document.getElementById('qb-numerar-btn');
+  var ids = qbNumerarPlan(_qbCtxNros()).map(function(x){ return x.ids || x.id; }), b = document.getElementById('qb-numerar-btn');
   if(!ids.length){ closeM(); return; }
   if(b){ if(b.disabled) return; b.disabled = true; b.textContent = 'Guardando…'; }
   DB.numerarFacturas(ids).then(function(nros){
@@ -469,45 +485,188 @@ function qbNumerarGuardar(){
   });
 }
 
+// La factura de UN cobro (el reparto de siempre). venc = caché de _qbVencimientos por crédito.
+function _qbDocCobro(ctx, p, c, venc, facPorPago){
+  if(!venc[c.id]) venc[c.id] = _qbVencimientos(c, _qbPagosDe(ctx, c.id));
+  var fac = facPorPago[String(p.id)], cobrado = _qbR2(p.monto), igtf = fac ? _qbR2(fac.igtf) : 0;
+  if(!(igtf > 0 && igtf < cobrado)) igtf = 0;
+  // Lo que este cobro pagó de un cargo extra (aceite, cauchos…) es capital que vuelve: va entero a amortización y
+  // no entra en el reparto de intereses, servicios ni Protect (revisión del 23-nov-2026)
+  var cgP = (typeof cargoDePago === 'function') ? _qbR2(cargoDePago(c, p, _qbPagosDe(ctx, c.id))) : 0;
+  if(!(cgP > 0 && cgP <= cobrado - igtf)) cgP = 0;
+  var partes = qbPartirPago(c, _qbR2(cobrado - igtf - cgP));
+  if(cgP) partes.amortizacion = _qbR2(partes.amortizacion + cgP);
+  if(igtf) partes.igtf = igtf;
+  var lineas = qbLineas(partes), v = venc[c.id].pagos[p.id] || {}, fecha = _qbISO(p.fecha), edi = [p.editadoEn, p.restauradoEn].filter(Boolean).sort().pop() || '';
+  var tipo = _qbTipoCobro(p, _qbR2(cobrado - cgP), venc[c.id].cuota, (v.cuotas || []).length);   // contra la cuota pactada, sin el cargo
+  var nro = _qbNroTxt((ctx.nros || {})[p.id]);
+  // Un cobro que es solo capital no lleva factura (2-dic-2026): no cuenta como "sin número"
+  var sinFactura = (typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo()) && !(_qbIngresoDe(lineas) > 0.004);
+  return { numero: nro || String(p.id), sinNumero: !nro && !sinFactura, sinFactura: sinFactura, pagoId: p.id, factura: fac ? String(fac.numero) : '', cred: c.id, fecha: fecha, vence: _qbMasDias(fecha, QB_DIAS_TERMINOS),
+    servicio: v.fechaVence || fecha, cuotas: v.cuotas || [], nota: 'CONTRATO Nº ' + c.id + (fac ? ' · FACTURA FISCAL Nº ' + fac.numero : ''),
+    cobrado: cobrado, igtf: igtf, como: partes.como, partes: partes, lineas: lineas,
+    monto: _qbR2(lineas.reduce(function(a, l){ return a + l.monto; }, 0)), iva: _qbR2(lineas.reduce(function(a, l){ return a + l.iva; }, 0)),
+    contado: tipo.contado, mixto: tipo.mixto, liquidacion: tipo.liquidacion, sinAplicar: tipo.sinAplicar, cuotasPagadas: tipo.cuotasPagadas, redondeo: tipo.redondeo,
+    deposito: _qbCuentaDeposito(p.metodo || p.cuenta, qbEsTrujillo(c)),
+    registrado: _qbISO(p.creadoEn), editado: _qbISO(edi),   // cuándo se anotó o se editó/restauró (la fecha de arriba es la del cliente)
+    registradoEn: p.creadoEn || '', editadoEn: edi };        // con hora, para "solo lo nuevo desde la última descarga"
+}
+// Lo que una factura lleva de ingreso (todo menos el capital y el IGTF), con su IVA
+function _qbIngresoDe(lineas){ return _qbR2((lineas || []).filter(function(l){ return l.k !== 'cartera' && l.k !== 'igtf'; }).reduce(function(a, l){ return a + l.monto + (l.iva || 0); }, 0)); }
+
+// ══════════════ UNA FACTURA POR CUOTA (el contador, 3-dic-2026) ══════════════
+// "Emitir una factura por cobro genera movimientos que no son muy coherentes… vamos a emitir la factura 151 por un
+// valor de 0,55 $… el costo de la imprenta por cada número de control sería 0,18 $ más IVA… emito una factura por
+// cuota y la compensación y diferencial cambiario queda en la cobranza… podríamos activar la factura cuando el estatus
+// de la cuota pase de próxima a pagada."
+// Cómo quedó (solo PAGASI 26, donde hay correlativo):
+//  · El cobro que COMPLETA una cuota dispara la factura. Esa factura junta ese cobro y los abonos anteriores del mismo
+//    crédito que todavía no estaban facturados. Fecha, tasa y N° son los del cobro que completa.
+//  · Un cobro que paga varias cuotas de una vez sigue siendo UNA factura (no una por cuota: gastaría números).
+//  · Los cobros del mismo día de un crédito van juntos. Una cuota cuenta como pagada con hasta 1 $ de diferencia
+//    (QB_TOLERANCIA_CONTADO: quien paga 58 por una cuota de 58,33 pagó la cuota), como ya se hacía para el contado.
+//  · Un abono que no completa la cuota no se factura todavía: espera al cobro que la complete. Si el crédito se cierra
+//    (ya no está activo ni en mora) con abonos sueltos, se facturan con la fecha del último.
+//  · El número se guarda en TODOS los cobros de la factura (el mismo número): así una factura ya numerada no cambia
+//    aunque después se registre un cobro con fecha atrasada (ese entra en la factura siguiente).
+//  · El capital sigue saliendo cobro por cobro en el 07, en el mes en que entró la plata. No cambia el reparto.
+function qbPorCuotaActivo(){ return typeof qbCorrelativoActivo === 'function' && qbCorrelativoActivo(); }
+function _qbPagoVivo(p){ return !!p && !p.eliminado && p.estado === 'confirmado'; }
+function _qbOrdenPago(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.pagoId || a.id).localeCompare(String(b.pagoId || b.id)); }
+function _qbCredAbierto(c){ return !!c && (c.estado === 'activo' || c.estado === 'mora'); }
+// Los cobros de cuotas de un crédito (de todos los meses), en orden, con su reparto
+function _qbCobrosDeCredito(ctx, c, venc, facPorPago){
+  if(!ctx._cuotasPorCred){
+    ctx._cuotasPorCred = {};
+    (ctx.pagos || []).forEach(function(p){ if(_qbPagoVivo(p) && !_qbEsInicial(p)){ var k = String(p.cred || p.creditoId); (ctx._cuotasPorCred[k] = ctx._cuotasPorCred[k] || []).push(p); } });
+  }
+  return (ctx._cuotasPorCred[String(c.id)] || []).map(function(p){ return _qbDocCobro(ctx, p, c, venc, facPorPago); }).sort(_qbOrdenPago);
+}
+// Agrupa los cobros de un crédito en facturas. cobros = los de _qbCobrosDeCredito; completa = { idDelPago: true }.
+// Devuelve { grupos: [{ nro, docs }], pendientes: [docs] } (pendientes = abonos que esperan su cuota).
+function qbAgruparCobros(cobros, nros, completa, abierto){
+  var porNro = {}, grupos = [], pend = [], dispara = false;
+  nros = nros || {}; completa = completa || {};
+  var libres = cobros.filter(function(d){ return !(parseInt(nros[d.pagoId], 10) > 0); });
+  cobros.forEach(function(d){
+    var n = parseInt(nros[d.pagoId], 10);
+    if(n > 0){ if(!porNro[n]){ porNro[n] = { nro: n, docs: [] }; grupos.push(porNro[n]); } porNro[n].docs.push(d); }
+  });
+  // Los cobros del mismo día van en la misma factura: 60,45 y 0,55 el mismo día son una factura de 61 (el ejemplo
+  // del contador), aunque el primero ya alcance la cuota por la tolerancia del redondeo.
+  libres.forEach(function(d, i){
+    pend.push(d);
+    if(completa[d.pagoId] || d.sinAplicar || d.liquidacion) dispara = true;
+    var sig = libres[i + 1];
+    if(dispara && !(sig && sig.fecha === d.fecha)){ grupos.push({ nro: 0, docs: pend }); pend = []; dispara = false; }
+  });
+  if(pend.length && !abierto){ grupos.push({ nro: 0, docs: pend }); pend = []; }
+  return { grupos: grupos, pendientes: pend };
+}
+// La factura de un grupo: con un solo cobro es la de siempre; con varios, suma los repartos y arma las líneas una vez.
+// El capital de la factura es exactamente la suma del capital de sus cobros (lo que va al 07): el céntimo de
+// diferencia, si lo hay, queda en la línea de ingreso sin IVA.
+function _qbDocGrupo(g){
+  var docs = g.docs, t = docs[docs.length - 1], nro = g.nro ? _qbNroTxt(g.nro) : '';
+  if(docs.length === 1){ var u = Object.assign({}, t); u.pagoIds = [t.pagoId]; u.abonos = []; return u; }
+  var partes = {}, cuotas = [], max = function(k){ return docs.map(function(d){ return d[k] || ''; }).sort().pop() || ''; };
+  docs.forEach(function(d){
+    Object.keys(d.partes || {}).forEach(function(k){ if(typeof d.partes[k] === 'number') partes[k] = _qbR2((partes[k] || 0) + d.partes[k]); });
+    (d.cuotas || []).forEach(function(n){ if(cuotas.indexOf(n) === -1) cuotas.push(n); });
+  });
+  var lineas = qbLineas(partes), capCobros = _qbR2(docs.reduce(function(a, d){ return a + qbCapitalDe(d); }, 0));
+  var lc = lineas.filter(function(l){ return l.k === 'cartera'; })[0], dif = _qbR2((lc ? lc.monto : 0) - capCobros);
+  if(lc && Math.abs(dif) > 0.004){
+    var dest = lineas.filter(function(l){ return l.k !== 'cartera' && l.k !== 'igtf' && !l.iva && l.monto + dif >= 0; })[0];
+    if(dest){ dest.monto = _qbR2(dest.monto + dif); lc.monto = capCobros; }
+  }
+  var sinFactura = (typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo()) && !(_qbIngresoDe(lineas) > 0.004);
+  var abonos = docs.map(function(d){ return { pagoId: d.pagoId, fecha: d.fecha, monto: d.cobrado }; });
+  return Object.assign({}, t, { numero: nro || String(t.pagoId), sinNumero: !nro && !sinFactura, sinFactura: sinFactura,
+    pagoIds: docs.map(function(d){ return d.pagoId; }), abonos: abonos, cuotas: cuotas.sort(function(a, b){ return a - b; }),
+    servicio: docs.map(function(d){ return d.servicio; }).sort()[0] || t.servicio,
+    nota: t.nota + ' · ' + docs.length + ' COBROS: ' + abonos.map(function(a){ return _qbDMY(a.fecha) + ' ' + a.monto.toFixed(2); }).join(' + '),
+    cobrado: _qbR2(docs.reduce(function(a, d){ return a + d.cobrado; }, 0)), igtf: _qbR2(docs.reduce(function(a, d){ return a + d.igtf; }, 0)),
+    partes: partes, lineas: lineas,
+    monto: _qbR2(lineas.reduce(function(a, l){ return a + l.monto; }, 0)), iva: _qbR2(lineas.reduce(function(a, l){ return a + l.iva; }, 0)),
+    contado: false, mixto: false, liquidacion: docs.some(function(d){ return d.liquidacion; }), sinAplicar: false, cuotasPagadas: 0, redondeo: 0,
+    registrado: max('registrado'), editado: max('editado'), registradoEn: max('registradoEn'), editadoEn: max('editadoEn') });
+}
+// Todo lo de un crédito: sus facturas (por cuota), sus cobros uno por uno (con el papel de cada uno) y los abonos en espera
+function _qbCreditoPorCuota(ctx, c, venc, facPorPago){
+  var cobros = _qbCobrosDeCredito(ctx, c, venc, facPorPago);
+  var A = qbAgruparCobros(cobros, ctx.nros, (venc[c.id] || {}).completa, _qbCredAbierto(c));
+  var facturas = A.grupos.map(_qbDocGrupo), rol = {};
+  A.grupos.forEach(function(g, i){
+    var f = facturas[i];
+    g.docs.forEach(function(d){ rol[d.pagoId] = { rol: (d.pagoId === f.pagoId) ? 'factura' : 'abono', numero: g.nro ? f.numero : '', sinNumero: (d.pagoId === f.pagoId) && f.sinNumero, disparador: f.pagoId }; });
+  });
+  A.pendientes.forEach(function(d){ rol[d.pagoId] = { rol: 'pendiente', numero: '', sinNumero: false, disparador: '' }; });
+  // Cobro por cobro (para el 07): cada uno con el N° de su factura, si ya la tiene
+  var porCobro = cobros.map(function(d){ var r = rol[d.pagoId]; return Object.assign({}, d, { rol: r.rol, numero: r.numero || String(d.pagoId), conNumero: !!r.numero, sinNumero: r.sinNumero, disparador: r.disparador }); });
+  return { facturas: facturas, cobros: porCobro, pendientes: porCobro.filter(function(d){ return d.rol === 'pendiente'; }) };
+}
+// ¿Con qué cobro se factura este? Devuelve el id del cobro que dispara su factura; '' si es un abono que todavía
+// espera su cuota; null donde no hay factura por cuota (o no se encuentra el cobro).
+function qbCobroQueFactura(ctx, pagoId){
+  if(!qbPorCuotaActivo()) return null;
+  var p = (ctx.pagos || []).filter(function(x){ return x && String(x.id) === String(pagoId); })[0]; if(!p) return null;
+  var c = (ctx.creds || []).filter(function(x){ return x && String(x.id) === String(p.cred || p.creditoId); })[0]; if(!c) return null;
+  var facPorPago = {}; (ctx.facturas || []).forEach(function(f){ if(f && f.pagoId && !f.anulada) facPorPago[String(f.pagoId)] = f; });
+  var R = _qbCreditoPorCuota(ctx, c, {}, facPorPago), d = R.cobros.filter(function(x){ return String(x.pagoId) === String(pagoId); })[0];
+  return d ? d.disparador : null;
+}
+// Las facturas (de cualquier mes) que todavía no tienen número, en el orden en que se numeran: por la fecha del cobro
+// que completa la cuota. Cada una: { ids: [cobros de la factura], id: el que la dispara, fecha, cred, cli, monto, cobros }.
+var _qbGruposCache = { firma: '', lista: null };
+function qbFacturasSinNumerar(ctx){
+  var pagos = ctx.pagos || [], nros = ctx.nros || {};
+  var firma = pagos.length + '|' + _qbR2(pagos.reduce(function(a, p){ return a + (p && !p.eliminado && p.estado === 'confirmado' ? (parseFloat(p.monto) || 0) : 0); }, 0)) + '|' + Object.keys(nros).length + '|' + (ctx.creds || []).length + '|' + (ctx.facturas || []).length;
+  if(_qbGruposCache.pagos === pagos && _qbGruposCache.nros === nros && _qbGruposCache.firma === firma && _qbGruposCache.lista) return _qbGruposCache.lista;
+  var facPorPago = {}, venc = {}, lista = [], x = { creds: ctx.creds || [], pagos: pagos, facturas: ctx.facturas || [], nros: nros };
+  (ctx.facturas || []).forEach(function(f){ if(f && f.pagoId && !f.anulada) facPorPago[String(f.pagoId)] = f; });
+  (ctx.creds || []).forEach(function(c){
+    if(!c) return;
+    _qbCreditoPorCuota(x, c, venc, facPorPago).facturas.forEach(function(f){
+      if(f.sinNumero) lista.push({ id: f.pagoId, ids: f.pagoIds.slice(), fecha: f.fecha, cred: f.cred, cli: c.cli || '', monto: f.cobrado, cobros: f.pagoIds.length });
+    });
+  });
+  lista.sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.id).localeCompare(String(b.id)); });
+  _qbGruposCache = { pagos: pagos, nros: nros, firma: firma, lista: lista };
+  return lista;
+}
+
 function qbFacturas(ctx){
   var credPorId = {}, facPorPago = {}, venc = {};
   (ctx.creds || []).forEach(function(c){ if(c) credPorId[String(c.id)] = c; });
   (ctx.facturas || []).forEach(function(f){ if(f && f.pagoId && !f.anulada) facPorPago[String(f.pagoId)] = f; });
-  var delMes = (ctx.pagos || []).filter(function(p){ return p && !p.eliminado && p.estado === 'confirmado' && _lbEnPeriodo(p.fecha, ctx.periodo); });
+  var delMes = (ctx.pagos || []).filter(function(p){ return _qbPagoVivo(p) && _lbEnPeriodo(p.fecha, ctx.periodo); });
   var iniciales = delMes.filter(_qbEsInicial);
   var cuotas = delMes.filter(function(p){ return !_qbEsInicial(p); })
     .sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.id).localeCompare(String(b.id)); });
-  var docs = [], contado = [], sinCredito = [], credsFacturados = [];
+  var docs = [], contado = [], sinCredito = [], credsFacturados = [], cobros = [], abonos = [];
   cuotas.forEach(function(p){
     var c = credPorId[String(p.cred || p.creditoId)];
     if(!c){ sinCredito.push(p); return; }
     if(credsFacturados.indexOf(c) === -1) credsFacturados.push(c);
-    if(!venc[c.id]) venc[c.id] = _qbVencimientos(c, _qbPagosDe(ctx, c.id));
-    var fac = facPorPago[String(p.id)], cobrado = _qbR2(p.monto), igtf = fac ? _qbR2(fac.igtf) : 0;
-    if(!(igtf > 0 && igtf < cobrado)) igtf = 0;
-    // Lo que este cobro pagó de un cargo extra (aceite, cauchos…) es capital que vuelve: va entero a amortización y
-    // no entra en el reparto de intereses, servicios ni Protect (revisión del 23-nov-2026)
-    var cgP = (typeof cargoDePago === 'function') ? _qbR2(cargoDePago(c, p, _qbPagosDe(ctx, c.id))) : 0;
-    if(!(cgP > 0 && cgP <= cobrado - igtf)) cgP = 0;
-    var partes = qbPartirPago(c, _qbR2(cobrado - igtf - cgP));
-    if(cgP) partes.amortizacion = _qbR2(partes.amortizacion + cgP);
-    if(igtf) partes.igtf = igtf;
-    var lineas = qbLineas(partes), v = venc[c.id].pagos[p.id] || {}, fecha = _qbISO(p.fecha), edi = [p.editadoEn, p.restauradoEn].filter(Boolean).sort().pop() || '';
-    var tipo = _qbTipoCobro(p, _qbR2(cobrado - cgP), venc[c.id].cuota, (v.cuotas || []).length);   // contra la cuota pactada, sin el cargo
-    var nro = _qbNroTxt((ctx.nros || {})[p.id]);
-    // Un cobro que es solo capital no lleva factura (2-dic-2026): no cuenta como "sin número"
-    var sinFactura = (typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo()) && !(lineas.filter(function(l){ return l.k !== 'cartera' && l.k !== 'igtf'; }).reduce(function(a, l){ return a + l.monto + (l.iva || 0); }, 0) > 0.004);
-    var d = { numero: nro || String(p.id), sinNumero: !nro && !sinFactura, sinFactura: sinFactura, pagoId: p.id, factura: fac ? String(fac.numero) : '', cred: c.id, fecha: fecha, vence: _qbMasDias(fecha, QB_DIAS_TERMINOS),
-      servicio: v.fechaVence || fecha, cuotas: v.cuotas || [], nota: 'CONTRATO Nº ' + c.id + (fac ? ' · FACTURA FISCAL Nº ' + fac.numero : ''),
-      cobrado: cobrado, igtf: igtf, como: partes.como, lineas: lineas,
-      monto: _qbR2(lineas.reduce(function(a, l){ return a + l.monto; }, 0)), iva: _qbR2(lineas.reduce(function(a, l){ return a + l.iva; }, 0)),
-      contado: tipo.contado, mixto: tipo.mixto, liquidacion: tipo.liquidacion, sinAplicar: tipo.sinAplicar, cuotasPagadas: tipo.cuotasPagadas, redondeo: tipo.redondeo,
-      deposito: _qbCuentaDeposito(p.metodo || p.cuenta, qbEsTrujillo(c)),
-      registrado: _qbISO(p.creadoEn), editado: _qbISO(edi),   // cuándo se anotó o se editó/restauró (la fecha de arriba es la del cliente)
-      registradoEn: p.creadoEn || '', editadoEn: edi };        // con hora, para "solo lo nuevo desde la última descarga"
-    (tipo.contado ? contado : docs).push(d);
   });
-  return { docs: docs, contado: contado, iniciales: iniciales, sinCredito: sinCredito, credsFacturados: credsFacturados };
+  if(!qbPorCuotaActivo()){
+    // Una factura por cobro (PAGASI 18)
+    cuotas.forEach(function(p){
+      var c = credPorId[String(p.cred || p.creditoId)]; if(!c) return;
+      var d = _qbDocCobro(ctx, p, c, venc, facPorPago);
+      (d.contado ? contado : docs).push(d);
+    });
+    return { docs: docs, contado: contado, iniciales: iniciales, sinCredito: sinCredito, credsFacturados: credsFacturados, cobros: docs.concat(contado).sort(_qbOrdenPago), abonos: [], porCuota: false };
+  }
+  // Una factura por cuota completada (PAGASI 26): la factura cae en el mes del cobro que completa la cuota
+  credsFacturados.forEach(function(c){
+    var R = _qbCreditoPorCuota(ctx, c, venc, facPorPago);
+    R.facturas.forEach(function(f){ if(_lbEnPeriodo(f.fecha, ctx.periodo)) (f.contado ? contado : docs).push(f); });
+    R.cobros.forEach(function(d){ if(_lbEnPeriodo(d.fecha, ctx.periodo)){ cobros.push(d); if(d.rol === 'pendiente') abonos.push(d); } });
+  });
+  docs.sort(_qbOrdenPago); contado.sort(_qbOrdenPago); cobros.sort(_qbOrdenPago); abonos.sort(_qbOrdenPago);
+  return { docs: docs, contado: contado, iniciales: iniciales, sinCredito: sinCredito, credsFacturados: credsFacturados, cobros: cobros, abonos: abonos, porCuota: true };
 }
 
 // CÓMO SALEN LAS LÍNEAS EN LOS ARCHIVOS 03 Y 04 (el contador, 13-nov-2026, "Quickbooks cambios para factura de
@@ -680,7 +839,13 @@ function qbDatos(ctx){
   _qbPagosDe(ctx, '');   // el índice de pagos por crédito, una sola vez para todo
   var F = qbFacturas(ctx);
   var C = qbClientes(Object.assign({}, ctx, { credsFacturados: F.credsFacturados }));
-  F.docs.concat(F.contado).forEach(function(d){ var x = C.porCred[String(d.cred)]; d.cliente = x ? x.nombreQB : ''; });
+  F.docs.concat(F.contado, F.porCuota ? F.cobros : []).forEach(function(d){ var x = C.porCred[String(d.cred)]; d.cliente = x ? x.nombreQB : ''; });
+  var varios = F.docs.filter(function(d){ return (d.pagoIds || []).length > 1; }), viejos = F.abonos.filter(function(d){ return d.fecha < _qbMasDias(ctx.hoy || new Date().toISOString().slice(0, 10), -30); });
+  var filasPorCuota = F.porCuota ? [
+    { concepto: 'Una factura por cuota completada (el contador, 3-dic-2026): facturas de este mes que juntan varios cobros', estado: varios.length + ' · ' + varios.reduce(function(a, d){ return a + d.pagoIds.length; }, 0) + ' cobros' },
+    { concepto: 'Abonos de este mes que todavía no completan su cuota (sin factura: van en la del cobro que la complete; su capital sí va al 07)', estado: F.abonos.length + ' · ' + fmt(_qbR2(F.abonos.reduce(function(a, d){ return a + d.cobrado; }, 0))) },
+    { concepto: 'De esos, abonos con más de 30 días esperando', estado: viejos.length ? 'REVISAR: ' + viejos.length : 'OK' }
+  ] : [];
   var docsCompra = lbComprasDocumentos(ctx.egresos || []);
   var P = qbProveedores(docsCompra, ctx.concesionarios);
   // En QuickBooks un nombre no puede ser a la vez cliente y proveedor: el proveedor lleva su RIF
@@ -731,9 +896,9 @@ function qbDatos(ctx){
     servicios: [{ concepto: 'El catálogo del contador tal cual (01.Crear Servicios.xlsx del 10-nov-2026): ' + (typeof QB_PLAN_SERVICIOS !== 'undefined' ? QB_PLAN_SERVICIOS.length : 0) + ' servicios y categorías de gasto con su cuenta', estado: 'OK' }]
       .concat(extras.map(function(s){ return { concepto: s.fila[0] + ': ' + s.cambio, estado: 'AVISO' }; })),
     facturas: [
-      { concepto: 'Abonos del mes: cobros que no pagan cuotas completas (una factura por cada abono)', estado: F.docs.length + ' · ' + fmt(cobrado) },
+      { concepto: F.porCuota ? 'Facturas a crédito del mes: cuotas completadas con varios cobros, o con un cobro que no es la cuota exacta' : 'Abonos del mes: cobros que no pagan cuotas completas (una factura por cada abono)', estado: F.docs.length + ' · ' + fmt(cobrado) },
       { concepto: 'Cobros de contado del mes (van en el 04, no aquí)', estado: F.contado.length + ' · ' + fmt(cobradoCont) },
-      { concepto: 'Crédito (03) + Contado (04) = todos los cobros de cuotas del mes', estado: (F.docs.length + F.contado.length) + ' · ' + fmt(_qbR2(cobrado + cobradoCont)) },
+      { concepto: F.porCuota ? 'Crédito (03) + Contado (04) = todas las facturas del mes' : 'Crédito (03) + Contado (04) = todos los cobros de cuotas del mes', estado: (F.docs.length + F.contado.length) + ' · ' + fmt(_qbR2(cobrado + cobradoCont)) }].concat(filasPorCuota).concat([
       (qbSinCapitalActivo()
         ? { concepto: 'Lo facturado (ingresos + IVA) más el capital (va al 07, Control de financiamiento) es igual a lo cobrado', estado: ok(Math.abs(cobrado - facturado) < 0.005) + ' · facturado ' + fmt(_qbR2(facturado - suma(F.docs.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c'))) + ' + capital ' + fmt(suma(F.docs.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c')) }
         : { concepto: 'Lo facturado (montos + IVA) es igual a lo cobrado', estado: ok(Math.abs(cobrado - facturado) < 0.005) }),
@@ -748,10 +913,10 @@ function qbDatos(ctx){
       { concepto: 'Iniciales del mes (no van: no las financia Pagasi ni llevan Protect)', estado: F.iniciales.length + ' · ' + fmt(suma(F.iniciales, 'monto')) },
       { concepto: 'Cobros sin su crédito en el sistema (no se pueden facturar)', estado: cuantos(F.sinCredito.length, true) },
       { concepto: 'Repartidas sin la Nueva metodología (sin cuota, cuota bajo el 12 % o precio menor que la inicial)', estado: String(F.docs.filter(function(d){ return d.como === 'sin-protect'; }).length) }
-    ],
+    ]),
     contado: [
       { concepto: 'Cobros de contado del mes: cuotas completas pagadas de una sola vez (un recibo de venta por cobro)', estado: F.contado.length + ' · ' + fmt(cobradoCont) },
-      { concepto: 'Abonos del mes (van en el 03, a crédito)', estado: F.docs.length + ' · ' + fmt(cobrado) },
+      { concepto: F.porCuota ? 'Facturas a crédito del mes (van en el 03)' : 'Abonos del mes (van en el 03, a crédito)', estado: F.docs.length + ' · ' + fmt(cobrado) },
       (qbSinCapitalActivo()
         ? { concepto: 'Lo facturado (ingresos + IVA) más el capital (va al 07, Control de financiamiento) es igual a lo cobrado', estado: ok(Math.abs(cobradoCont - facturadoCont) < 0.005) + ' · facturado ' + fmt(_qbR2(facturadoCont - suma(F.contado.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c'))) + ' + capital ' + fmt(suma(F.contado.map(function(d){ return { c: qbCapitalDe(d) }; }), 'c')) }
         : { concepto: 'Lo facturado (montos + IVA) es igual a lo cobrado', estado: ok(Math.abs(cobradoCont - facturadoCont) < 0.005) }),
@@ -1337,4 +1502,4 @@ function qbDescargarTodo(){
 
 if(typeof module !== 'undefined' && module.exports) module.exports = { qbPartirPago: qbPartirPago, qbLineas: qbLineas, qbSaldoCredito: qbSaldoCredito, qbClientes: qbClientes, qbFacturas: qbFacturas,
   qbProveedores: qbProveedores, qbCompras: qbCompras, qbDatos: qbDatos, qbCsvTexto: qbCsvTexto, qbWin1252: qbWin1252, qbHoja: qbHoja, QB_ARCHIVOS: QB_ARCHIVOS, QB_SERVICIOS: QB_SERVICIOS,
-  qbDescargaRegistro: qbDescargaRegistro, qbNuevosDesde: qbNuevosDesde, qbLineasArchivo: qbLineasArchivo, qbSinNumerar: qbSinNumerar, qbNumerarPlan: qbNumerarPlan, _qbNroTxt: _qbNroTxt, _qbNroUltimo: _qbNroUltimo, qbCorrelativoActivo: qbCorrelativoActivo, qbPdfFactura: qbPdfFactura, qbPdfFilasFactura: qbPdfFilasFactura, qbPdfsCompras: qbPdfsCompras, _qbMonto: _qbMonto };
+  qbDescargaRegistro: qbDescargaRegistro, qbNuevosDesde: qbNuevosDesde, qbLineasArchivo: qbLineasArchivo, qbSinNumerar: qbSinNumerar, qbAgruparCobros: qbAgruparCobros, qbFacturasSinNumerar: qbFacturasSinNumerar, qbCobroQueFactura: qbCobroQueFactura, qbPorCuotaActivo: qbPorCuotaActivo, qbNumerarPlan: qbNumerarPlan, _qbNroTxt: _qbNroTxt, _qbNroUltimo: _qbNroUltimo, qbCorrelativoActivo: qbCorrelativoActivo, qbPdfFactura: qbPdfFactura, qbPdfFilasFactura: qbPdfFilasFactura, qbPdfsCompras: qbPdfsCompras, _qbMonto: _qbMonto };

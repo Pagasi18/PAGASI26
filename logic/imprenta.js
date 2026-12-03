@@ -363,6 +363,12 @@ function _impArmar(){
   var n = parseInt(q, 10);
   (S.pagos || []).some(function(p){ if(p && !p.eliminado && (String(p.id) === q || (n > 0 && /^\d+$/.test(q) && parseInt(nros[p.id], 10) === n))){ pago = p; return true; } return false; });
   if(!pago) return Promise.reject(new Error('No hay un cobro con ese número'));
+  // Una factura por cuota (3-dic-2026): la factura es la del cobro que completa la cuota, y junta los abonos anteriores
+  if(typeof qbCobroQueFactura === 'function'){
+    var disp = qbCobroQueFactura({ creds: S.creds || [], pagos: S.pagos || [], facturas: S.facturas || [], nros: nros }, pago.id);
+    if(disp === '') return Promise.reject(new Error('Ese cobro es un abono que todavía no completa su cuota: se factura junto con el cobro que la complete'));
+    if(disp && String(disp) !== String(pago.id)) pago = (S.pagos || []).filter(function(p){ return p && String(p.id) === String(disp); })[0] || pago;
+  }
   var periodo = String(pago.fecha || '').slice(0, 7);
   // IGTF: hoy no aplica (ver imprentaIgtf). Cuando haya fecha de designación: pago en dólares, el IGTF sale del total. Se le pasa a qbFacturas igual que cuando el cobro ya trae su factura
   // fiscal con IGTF: así el reparto (Cartera, Intereses, Protect) lo hace el mismo cálculo de siempre sobre lo que
