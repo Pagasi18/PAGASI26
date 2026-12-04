@@ -22,6 +22,9 @@ var IMPRENTA_AMBIENTE = 'DEMO';            // el servidor también lo fija: aqu�
 // El servidor de la imprenta (Worker de Cloudflare en la cuenta de Pagasi, creado el 1-dic-2026). La dirección no es
 // un secreto: sin la sesión de un administrador responde 403. Se puede cambiar en config/imprenta.workerUrl.
 var IMPRENTA_SERVIDOR = 'https://pagasi26-bot.pagasi-bot.workers.dev';
+// Clientes sin correo: la factura va al área de cobranza, que es la que tiene el contacto con el cliente (el contador,
+// 4-dic-2026). Se puede cambiar en la casilla de la caja (config/imprenta.correoRespaldo).
+var IMPRENTA_CORREO_RESPALDO = 'pagos@pagasi.io';
 var IMPRENTA_IVA = 0.16;
 var IMPRENTA_MONEDA_BS = 'BSD', IMPRENTA_MONEDA_USD = 'USD';
 var IMPRENTA_CIIU = '0000', IMPRENTA_UNIDAD = 'ZZ';   // la imprenta (Jheferson Peña): CIIU 0000; unidad genérica del catálogo
@@ -346,7 +349,7 @@ function imprentaCajaHtml(docs){
       ? '<div class="fgr" style="gap:8px;align-items:end"><div class="fg" style="flex:1;min-width:240px"><label>Dirección del servidor (Worker de Cloudflare de PAGASI 26)</label><input class="fi" id="imp-url" placeholder="https://pagasi26-bot.….workers.dev"></div><button class="btn btn-p btn-sm" onclick="imprentaGuardarCfg()">Guardar</button></div>'
       : '<div class="fgr" style="gap:8px;align-items:end;flex-wrap:wrap">'
         + '<div class="fg" style="min-width:170px"><label>N° de factura o del cobro</label><input class="fi" id="imp-nro" placeholder="0000000001"></div>'
-        + '<div class="fg" style="min-width:210px"><label>Correo para clientes sin correo</label><input class="fi" id="imp-correo" value="' + _impEsc(c.correoRespaldo || '') + '" placeholder="cobranza@…" onchange="imprentaGuardarCfg(true)"></div>'
+        + '<div class="fg" style="min-width:210px"><label>Correo para clientes sin correo</label><input class="fi" id="imp-correo" value="' + _impEsc(c.correoRespaldo || IMPRENTA_CORREO_RESPALDO) + '" placeholder="cobranza@…" onchange="imprentaGuardarCfg(true)"></div>'
         + (prod ? '' : '<div class="fg" style="min-width:90px;max-width:120px"><label>Serie</label><input class="fi" id="imp-serie" value="' + _impEsc(c.serie || '') + '" placeholder="(vacía)" onchange="imprentaGuardarCfg(true)"></div>')
         + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + bt('btn-g', 'imprentaProbar()', 'Probar conexión')
         + bt('btn-g', 'imprentaVer()', 'Ver la factura')
@@ -468,7 +471,7 @@ function _impArmar(q0){
     if(!t) throw new Error('No hay tasa BCV para el ' + _impDMY(pago.fecha));
     var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: esBsPago,
       fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy()),   // la del cobro, o la primera que acepta la imprenta
-      correoRespaldo: (_imp.cfg || {}).correoRespaldo, serie: _impSerie() });
+      correoRespaldo: (_imp.cfg || {}).correoRespaldo || IMPRENTA_CORREO_RESPALDO, serie: _impSerie() });
     r.tasaInfo = t; return r;
   });
 }
