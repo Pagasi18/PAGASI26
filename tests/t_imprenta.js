@@ -101,5 +101,6 @@ ok('una factura emitida cuyo monto cambió (o cuyo cobro ya no está) requiere n
 ok('lo emitido se reparte en bloques de mil números', I._impBloque(1) === 0 && I._impBloque(1000) === 0 && I._impBloque(1001) === 1);
 ok('un cobro de una factura ya emitida en la imprenta no lo elimina nadie', (()=>{ const pg=src('logic/pagos.js'); return /imprentaEmitida\(nro\)\.then\(function\(reg\)\{\n        if\(reg\)\{ toast\('Este cobro está en la factura/.test(pg); })());
 ok('el ensayo arma las pendientes y suma por mes sin enviar nada', (()=>{ const a=im.indexOf('function imprentaEnsayo(){'), b=im.indexOf('// Lote: una por una'); const f=im.slice(a,b); return a>0 && b>a && !/imprentaLlamar|_impEmitir|_impGuardarEmitida/.test(f) && /Ensayo: no se envió nada/.test(f); })());
+ok('el PDF se guarda como CONTRATO-FECHA-NOMBRE-FACTURA', I.imprentaNombrePdf({ documento:{ DocumentoElectronico:{ InfoAdicional:[{Campo:'Contrato',Valor:'M-001'}], Encabezado:{ Comprador:{ RazonSocial:'José Peña, C.A.' } } } }, resumen:{ fechaCobro:'2026-12-02', numero:'0000000855' } }, '0000000855') === 'M-001-2026-12-02-JOSE PENA C A-0000000855.pdf');
 
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;

@@ -519,7 +519,7 @@ function _impEmitidaBien(x){ var cod = String((x && x.respuesta && x.respuesta.c
 function _impRegistrar(r, x){
   if(!_impProd() || !_impEmitidaBien(x)) return Promise.resolve();
   var id = r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento;
-  return _impGuardarEmitida(r.resumen.numero, { c: _impControl(x), fe: r.resumen.fechaEmision, bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, pago: String(id.TransaccionId || ''),
+  return _impGuardarEmitida(r.resumen.numero, { c: _impControl(x), fe: r.resumen.fechaEmision, bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, ex: r.resumen.exentoBs, gr: r.resumen.gravadoBs, iva: r.resumen.ivaBs, pago: String(id.TransaccionId || ''),
     en: new Date().toISOString(), por: (S.currentUser && (S.currentUser.email || S.currentUser.nombre)) || '' })
     .catch(function(e){ toast('La factura ' + r.resumen.numero + ' se emitió pero no se pudo guardar su número de control: ' + (e && e.message), 'error'); });
 }
@@ -653,8 +653,19 @@ function imprentaPdf(){
     if(!b64){ _impSalida('<b style="color:var(--red)">La imprenta no devolvió el PDF.</b>' + _impPre((x && x.respuesta) || x)); return; }
     var bin = atob(b64), bytes = new Uint8Array(bin.length); for(var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    _impSalida('<a href="' + url + '" target="_blank" rel="noopener" style="font-weight:800">Abrir el PDF de la factura ' + _impEsc(q) + '</a> (' + (_impProd() ? 'producción' : 'ambiente de pruebas') + ')');
+    // El archivo se guarda como CONTRATO-FECHA-NOMBRE-FACTURA (el contador, 4-dic-2026: cobranza busca por contrato)
+    _impArmar(q).then(function(r){ return imprentaNombrePdf(r, q); }).catch(function(){ return 'FACTURA-' + q + '.pdf'; }).then(function(nombre){
+      _impSalida('<a href="' + url + '" download="' + _impEsc(nombre) + '" style="font-weight:800">⬇ Descargar ' + _impEsc(nombre) + '</a> · <a href="' + url + '" target="_blank" rel="noopener">abrir en otra pestaña</a> (' + (_impProd() ? 'producción' : 'ambiente de pruebas') + ')');
+    });
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">' + _impEsc(e && e.message) + '</b>'); });
+}
+// CONTRATO-FECHA-NOMBRE-FACTURA.pdf, sin caracteres que un nombre de archivo no acepta
+function imprentaNombrePdf(r, numero){
+  var e = ((r && r.documento && r.documento.DocumentoElectronico) || {}), info = e.InfoAdicional || [], contrato = '';
+  info.forEach(function(x){ if(x && x.Campo === 'Contrato') contrato = x.Valor; });
+  var nombre = (((e.Encabezado || {}).Comprador || {}).RazonSocial) || '', fecha = (r && r.resumen && r.resumen.fechaCobro) || '';
+  var limpio = function(t){ return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase(); };
+  return [String(contrato || '').replace(/[^A-Za-z0-9-]/g, ''), fecha, limpio(nombre).slice(0, 60), String(numero || (r && r.resumen && r.resumen.numero) || '')].filter(Boolean).join('-') + '.pdf';
 }
 function imprentaNC(){
   if(_impProd()){ toast('La nota de crédito en producción todavía no está habilitada', 'error'); return; }
@@ -687,4 +698,4 @@ function imprentaAnular(){
 
 if(typeof module !== 'undefined' && module.exports) module.exports = { imprentaDocumento: imprentaDocumento, imprentaRevisar: imprentaRevisar, imprentaLetras: imprentaLetras,
   imprentaTasaCobro: imprentaTasaCobro, imprentaEsBs: imprentaEsBs, imprentaComprador: imprentaComprador, imprentaHora: imprentaHora, imprentaIgtf: imprentaIgtf,
-  imprentaPrimeraFecha: imprentaPrimeraFecha, imprentaFechaEmision: imprentaFechaEmision, imprentaNotaCredito: imprentaNotaCredito, _impBase64Pdf: _impBase64Pdf, imprentaUsdFiscal: imprentaUsdFiscal, imprentaRequiereNC: imprentaRequiereNC, _impBloque: _impBloque };
+  imprentaPrimeraFecha: imprentaPrimeraFecha, imprentaFechaEmision: imprentaFechaEmision, imprentaNotaCredito: imprentaNotaCredito, _impBase64Pdf: _impBase64Pdf, imprentaUsdFiscal: imprentaUsdFiscal, imprentaNombrePdf: imprentaNombrePdf, imprentaRequiereNC: imprentaRequiereNC, _impBloque: _impBloque };
