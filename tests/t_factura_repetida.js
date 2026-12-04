@@ -50,7 +50,7 @@ ok('con nada escrito no avisa', rep({}).length===0 && rep({numero:'', fecha:'202
 
 // ── En el formulario ───────────────────────────────────────────────────────────────────────────────────────
 ok('el bloque fiscal tiene el aviso y los campos lo disparan', /id="lbf_rep"/.test(G.lbCamposFiscalesHtml('lbf',{},0)) && (G.lbCamposFiscalesHtml('lbf',{},0).match(/lbRepetidaCheck\('lbf'\)/g)||[]).length===3);
-G.openAddEgreso();
+G.openAddEgreso(); G._dom.el('eg_cat').value='operativo';
 const html=G.$('mbd').innerHTML;
 ok('Registrar Egreso lo muestra a la vista (no dentro del bloque plegado); solo el N°, el RIF y el proveedor lo disparan', /id="eg_rep_gasto"/.test(html) && (html.match(/lbRepetidaCheck\('egf'\)/g)||[]).length===3);
 G._dom.el('egf_num').value='00001234'; G._dom.el('egf_rif').value='J-11111111-1'; G.lbRepetidaCheck('egf');
@@ -70,10 +70,10 @@ G._dom.el('egf_num').value='00001234'; G._dom.el('egf_rif').value='J-11111111-1'
   G.respuesta=true; const r2=await G.S.saveFn();
   ok('...y si dice que sí, la guarda (avisa, no bloquea)', r2===true && G.DB.guardados.some(x=>x[0]==='egreso'));
   // Un gasto igual a otro del mismo día pero sin N° de factura: no pregunta nada (ya no es criterio)
-  const G2=entorno(EG); G2.openAddEgreso(); G2._dom.el('eg_conc').value='Nómina octubre'; G2._dom.el('eg_monto').value='900'; G2._dom.el('eg_fecha').value='2026-10-15'; G2._dom.el('eg_cat').value='nomina'; G2._dom.el('eg_forma').value='Binance';
+  const G2=entorno(EG); G2.openAddEgreso(); G2._dom.el('eg_cat').value='operativo'; G2._dom.el('eg_conc').value='Nómina octubre'; G2._dom.el('eg_monto').value='900'; G2._dom.el('eg_fecha').value='2026-10-15'; G2._dom.el('eg_cat').value='nomina'; G2._dom.el('eg_forma').value='Binance';
   G2.respuesta=false; const r3=await G2.S.saveFn();
   ok('un gasto igual a otro del mismo día, sin N° de factura, se guarda sin preguntar', r3===true && G2.preguntas.length===0);
-  ok('elegir solo el proveedor no dispara la alarma', (()=>{ const G4=entorno(EG); G4.openAddEgreso(); G4._dom.el('egf_prov').value='PAPELERIA SOL, C.A.'; G4._dom.el('egf_rif').value='J-11111111-1'; G4.lbRepetidaCheck('egf'); return new Promise(r=>setTimeout(()=>r(G4.alarmas.length===0 && G4.$('eg_rep_gasto').innerHTML===''),200)); })());
+  ok('elegir solo el proveedor no dispara la alarma', (()=>{ const G4=entorno(EG); G4.openAddEgreso(); G4._dom.el('eg_cat').value='operativo'; G4._dom.el('egf_prov').value='PAPELERIA SOL, C.A.'; G4._dom.el('egf_rif').value='J-11111111-1'; G4.lbRepetidaCheck('egf'); return new Promise(r=>setTimeout(()=>r(G4.alarmas.length===0 && G4.$('eg_rep_gasto').innerHTML===''),200)); })());
   // El ✎ del libro no se avisa a sí mismo
   const G3=entorno(EG); G3.lbCompletar('eg:6'); await new Promise(r=>setTimeout(r,200));
   ok('abrir con ✎ una factura no la marca como repetida consigo misma', G3.$('lbf_rep').innerHTML==='' && JSON.stringify(G3._lbRepExcluir.lbf)==='[6]');
@@ -85,7 +85,7 @@ G._dom.el('egf_num').value='00001234'; G._dom.el('egf_rif').value='J-11111111-1'
   ok('el aviso escapa lo que viene de la base', !/<img/.test(G3._lbRepTextoDe({ egreso:{ id:1, fecha:'2026-10-03', monto:1, concepto:'<img src=x onerror=alert(1)>', fiscal:{} }, motivo:'x' })));
   // ── "Guardar y registrar otro" (el contador, 27-oct-2026): guarda y deja el modal abierto y limpio ──
   const G5=entorno(EG); G5.cerrados=0; G5.abiertos=0; G5.navegados=0; G5.closeM=()=>{ G5.cerrados++; }; G5.setMicon=()=>{ G5.abiertos++; }; G5.nav=()=>{ G5.navegados++; };
-  G5.openAddEgreso();
+  G5.openAddEgreso(); G5._dom.el('eg_cat').value='operativo';
   ok('el modal tiene los dos botones: "Guardar y registrar otro" y "Guardar Egreso y Cerrar"', /onclick="_egGuardarOtro=true;saveM\(\)">Guardar y registrar otro</.test(G5.$('mft').innerHTML) && /onclick="saveM\(\)">Guardar Egreso y Cerrar</.test(G5.$('mft').innerHTML));
   G5._dom.el('eg_conc').value='TONER'; G5._dom.el('eg_monto').value='20'; G5._dom.el('eg_forma').value='Binance';
   G5._egGuardarOtro=true; const r5=await G5.S.saveFn();
@@ -160,12 +160,14 @@ G._dom.el('egf_num').value='00001234'; G._dom.el('egf_rif').value='J-11111111-1'
   ok('el pie dice "3 veces", no "vezces"', /Corregido 3 veces/.test(G16.$('mbd').innerHTML));
   // Gasto pagado de varias cuentas (el contador, 2-nov-2026): una factura, un movimiento por cuenta
   const G17=entorno([]); G17._cuentasBanc=[{nombre:'Binance'},{nombre:'Efectivo'}]; G17.closeM=()=>{};
-  G17.openAddEgreso(); G17._egPartesIds=[7]; G17._dom.el('eg_parte_cta_7').value='Efectivo'; G17._dom.el('eg_parte_monto_7').value='200';
+  G17.openAddEgreso(); G17._dom.el('eg_cat').value='operativo'; G17._egPartesIds=[7]; G17._dom.el('eg_parte_cta_7').value='Efectivo'; G17._dom.el('eg_parte_monto_7').value='200';
   G17._dom.el('eg_conc').value='ESCRITORIOS'; G17._dom.el('eg_monto').value='500'; G17._dom.el('eg_forma').value='Binance'; G17._dom.el('eg_fecha').value='2026-11-02'; G17._dom.el('eg_cat').value='otros';
   const r17=await G17.S.saveFn(); const e17=G17.S.egresos[0], m17=G17.S.movimientos.filter(m=>m.tipo==='retiro');
   ok('pagado de dos cuentas: un solo gasto de $500 con sus partes y "Binance + Efectivo" como forma', r17===true && e17.monto===500 && e17.forma==='Binance + Efectivo' && e17.partes.length===2 && e17.partes[0].forma==='Binance' && e17.partes[0].monto===300 && e17.partes[1].monto===200);
   ok('...y dos retiros en Cuentas, uno por cuenta, enlazados al gasto', m17.length===2 && m17[0].cuentaOrigen==='Binance' && m17[0].monto===300 && m17[1].cuentaOrigen==='Efectivo' && m17[1].monto===200 && m17.every(m=>m.egresoId===900) && G17.DB.guardados.filter(x=>x[0]==='mov').length===2);
-  const G18=entorno([]); G18._cuentasBanc=[{nombre:'Binance'},{nombre:'Efectivo'}]; G18.openAddEgreso(); G18._egPartesIds=[1]; G18._dom.el('eg_parte_cta_1').value='Efectivo'; G18._dom.el('eg_parte_monto_1').value='500';
+  { const GC=entorno([]); GC.openAddEgreso(); GC._dom.el('eg_conc').value='SIN CATEGORIA'; GC._dom.el('eg_monto').value='10'; GC._dom.el('eg_forma').value='Binance';
+    ok('un gasto nuevo sin categoría elegida no se guarda y avisa (ya no cae solo en "Oficina y servicios")', GC.S.saveFn()===false && GC.avisos.some(a=>/Elige la categoría/.test(a[1])) && !GC.DB.guardados.some(x=>x[0]==='egreso')); }
+  const G18=entorno([]); G18._cuentasBanc=[{nombre:'Binance'},{nombre:'Efectivo'}]; G18.openAddEgreso(); G18._dom.el('eg_cat').value='operativo'; G18._egPartesIds=[1]; G18._dom.el('eg_parte_cta_1').value='Efectivo'; G18._dom.el('eg_parte_monto_1').value='500';
   G18._dom.el('eg_conc').value='X'; G18._dom.el('eg_monto').value='500'; G18._dom.el('eg_forma').value='Binance';
   ok('...si las otras cuentas suman el total o más, no guarda y avisa', G18.S.saveFn()===false && G18.avisos.some(a=>/suman igual o más/.test(a[1])));
   console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;

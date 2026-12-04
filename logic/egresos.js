@@ -61,14 +61,17 @@ function openAddEgreso(eg){
   // Las categorías son las del contador (logic/categorias-egreso.js, 28-oct-2026), por grupos. Al corregir, una
   // categoría que ya no está en la lista se agrega tal cual: si no, el navegador dejaba la primera y el gasto cambiaba
   // de categoría solo por abrir y guardar
-  var _catOpts = (typeof egresoCategoriasOpciones==='function' ? egresoCategoriasOpciones(editar?(eg.categoria||'otros'):'operativo')
+  var _catOpts = (typeof egresoCategoriasOpciones==='function' ? egresoCategoriasOpciones(editar?(eg.categoria||'otros'):'')
       : '<option value="inventario">Inventario / Motos</option><option value="equipos">Equipos (GPS)</option><option value="operativo" selected>Oficina y servicios</option><option value="nomina">Salarios / Nómina</option><option value="otros">Otros</option>');
+  // 4-dic-2026 (Jesús): un gasto nuevo ya no trae «Oficina y servicios» puesta. Quien no tocaba el selector lo dejaba ahí
+  // y la factura salía en el 06 con la cuenta 1201008 MOBILIARIO Y EQUIPOS DE OFICINA. Ahora hay que elegirla
+  if(!editar && typeof egresoCategoriasOpciones==='function') _catOpts = '<option value="" selected disabled>— Elige la categoría —</option>' + _catOpts;
   if(editar && eg.categoria && typeof egresoCategoria==='function' && !egresoCategoria(eg.categoria)) _catOpts = '<option value="'+esc(eg.categoria)+'" selected>'+esc(typeof egresoCategoriaNombre==='function' ? egresoCategoriaNombre(eg.categoria) : eg.categoria)+'</option>' + _catOpts;
   $('mbd').innerHTML = '<div class="fgr c1" style="gap:9px">'
     +(editar && !puedeDinero ? '<div style="padding:8px 11px;border-radius:8px;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.35);font-size:11.5px;color:var(--ink2)">'+((eg.partes||[]).length ? 'Este gasto se pagó de varias cuentas: el monto y las cuentas no se corrigen aquí (elimínalo y regístralo de nuevo).' : 'El monto, la moneda, la fecha y la cuenta de un gasto ya registrado los cambia solo un administrador.')+' Lo demás (concepto, categoría, referencia y factura) sí lo puedes corregir aquí.</div>' : '')
     +'<div class="fg"><label>Concepto *</label><input class="fi" id="eg_conc" value="'+(editar?esc(eg.concepto):'')+'" placeholder="Ej: Compra de motos, GPS..."></div>'
     +'<div class="fgr" style="gap:8px">'
-    +'<div class="fg"><label>Categoría</label><select class="fs" id="eg_cat">'+_catOpts+'</select></div>'
+    +'<div class="fg"><label>Categoría *</label><select class="fs" id="eg_cat">'+_catOpts+'</select></div>'
     +'<div class="fg"><label>Monto (<span id="egf_lblmonto">'+(enBsEg?'Bs':'$')+'</span>) *</label><input class="fi" id="eg_monto" type="number" step="0.01" placeholder="0.00" value="'+(editar?esc(enBsEg?eg.montoBs:eg.monto):'')+'"'+dis+' oninput="if(typeof lbFiscalCalc===\'function\')lbFiscalCalc(\'egf\')"><div id="eg_monto_eq" style="font-size:10.5px;color:var(--ink3);min-height:13px;margin-top:2px"></div></div>'
     +'</div>'
     // Una factura con gastos de varias categorías (el contador, 10-nov-2026): la categoría de arriba lleva el resto
@@ -117,6 +120,7 @@ function openAddEgreso(eg){
     var conc=(($('eg_conc')&&$('eg_conc').value)||'').trim();
     var montoIn=parseFloat(($('eg_monto')&&$('eg_monto').value))||0;
     if(!conc||montoIn<=0){toast('Concepto y monto son obligatorios','error');return false;}
+    if(!editar && typeof egresoCategoriasOpciones==='function' && !(($('eg_cat')&&$('eg_cat').value)||'')){ toast('Elige la categoría del gasto: de ella sale la cuenta de QuickBooks','error'); return false; }
     // En bolívares: el monto se guarda en dólares a la tasa BCV de la fecha; el original queda de constancia
     var enBs = typeof lbMonedaEs==='function' && lbMonedaEs('egf');
     var tasaEg = enBs ? lbTasaDe('egf') : 0;

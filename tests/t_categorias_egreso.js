@@ -24,7 +24,7 @@ ok('...los ingresos de financiamiento, mora y Protect con sus cuentas 4101001, 4
 // ── Dónde se usa ──────────────────────────────────────────────────────────────────────────────────────
 const html2=src('admin.html');
 ok('carga antes que todo logic/ (la usan egresos, cuentas, coromoto, reportes y quickbooks)', html2.indexOf('logic/categorias-egreso.js')>html2.indexOf('assets/pagasi-app.js') && html2.indexOf('logic/categorias-egreso.js')<html2.indexOf('logic/financiero.js'));
-ok('Registrar Egreso usa el selector por grupos', /egresoCategoriasOpciones\([\s\S]{0,80}'operativo'\)/.test(src('logic/egresos.js')));
+ok('Registrar Egreso usa el selector por grupos', /egresoCategoriasOpciones\([\s\S]{0,80}''\)/.test(src('logic/egresos.js')));
 ok('Finanzas, Cuentas y el reporte del contador muestran el nombre, no el id', (src('modules/reportes.js').match(/egresoCategoriaNombre/g)||[]).length>=5 && /egresoCategoriaNombre\(g\.cat\)/.test(src('logic/cuentas.js')));
 ok('Coromoto deja mapear todas las categorías a su plan de cuentas', /EGRESO_CATEGORIAS\.map\(function\(c\)\{ return \[c\.id, c\.nombre\]; \}\)/.test(src('logic/coromoto.js')));
 ok('QuickBooks saca la cuenta del gasto de la categoría y avisa si no la tiene', /egresoCuentaQB\(categoria\)/.test(src('logic/quickbooks.js')) && /sin cuenta de QuickBooks/.test(src('logic/quickbooks.js')));
@@ -39,6 +39,6 @@ G.$=id=>el(id); G.window=G; vm.createContext(G);
 ['logic/categorias-egreso.js','logic/tasas.js','logic/exportar.js','logic/libros-iva.js','logic/egresos.js'].forEach(f=>vm.runInContext(src(f),G));
 G.openAddEgreso();
 const sel=G.$('mbd').innerHTML;
-ok('Registrar Egreso ofrece las 41 categorías, por grupos, con "Oficina y servicios" como antes por defecto', (sel.match(/<option value="/g)||[]).length>=41 && /<optgroup label="Oficina y generales">/.test(sel) && /value="operativo" selected/.test(sel) && /value="servicios-de-telefonia"/.test(sel));
+ok('Registrar Egreso ofrece las 41 categorías, por grupos, sin ninguna puesta por defecto: hay que elegirla', (sel.match(/<option value="/g)||[]).length>=41 && /<optgroup label="Oficina y generales">/.test(sel) && !/value="operativo" selected/.test(sel) && /<option value="" selected disabled>/.test(sel) && /value="servicios-de-telefonia"/.test(sel));
 
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
