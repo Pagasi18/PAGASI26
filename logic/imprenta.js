@@ -353,12 +353,13 @@ function imprentaCajaHtml(docs){
   if(!imprentaActiva()) return '';
   if(docs) _imp.docs = docs;
   _impCargarCfg();
-  var c = _imp.cfg || {}, listo = !!_imp.url, prod = _impProd();
+  var c = _imp.cfg || {}, listo = !!_imp.url, prod = _impProd(), min = _impMin();
   var bt = function(cls, fn, txt, tit){ return '<button class="btn ' + cls + ' btn-sm" onclick="' + fn + '"' + (tit ? ' title="' + _impEsc(tit) + '"' : '') + '>' + txt + '</button>'; };
   return '<div id="imp-caja" data-noi18n style="margin:0 0 12px;padding:11px 13px;border:1px solid var(--rim);border-radius:10px;background:var(--gs)">'
-    + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:12.5px">Imprenta digital · The Factory HKA</b>'
+    + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><a href="javascript:void(0)" id="imp-min" onclick="imprentaMinimizar()" title="Minimizar o abrir este cuadro" style="font-size:12.5px;font-weight:700;color:inherit;text-decoration:none">' + (min ? '▸' : '▾') + ' Imprenta digital · The Factory HKA</a>'
     + (prod ? '<span class="bdg b-r">PRODUCCIÓN · facturas reales ante el SENIAT</span>' : '<span class="bdg b-a">Ambiente de pruebas (' + IMPRENTA_AMBIENTE + ') · sin valor fiscal</span>')
     + (_imp.cfg ? '<span style="margin-left:auto">' + (prod ? bt('btn-g', 'imprentaAmbiente(false)', 'Volver a pruebas') : bt('btn-g', 'imprentaAmbiente(true)', 'Pasar a PRODUCCIÓN', 'Desde ese momento cada envío es una factura real')) + '</span>' : '') + '</div>'
+    + '<div id="imp-cuerpo"' + (min ? ' style="display:none"' : '') + '>'
     + '<div style="font-size:11px;color:var(--ink3);margin:4px 0 8px;line-height:1.45">' + (prod
       ? 'Cada envío es una <b>factura fiscal real</b>: gasta un número de control y no se puede borrar (se corrige con nota de crédito). Solo intereses y Pagasi Protect, en bolívares, a la tasa del día del pago.'
       : 'Envía la factura de un cobro a la imprenta de pruebas, con los mismos montos del archivo 03. En bolívares, a la tasa del día del pago. Nada de esto llega al SENIAT: el PDF sale con la marca «sin valor comercial».') + '</div>'
@@ -378,7 +379,16 @@ function imprentaCajaHtml(docs){
         + (prod ? '' : bt('btn-g', 'imprentaAnular()', 'Anular')
           + bt('btn-g', 'imprentaProbarProduccion()', 'Probar PRODUCCIÓN (solo consulta)', 'Solo se autentica y consulta la numeración cargada. No emite nada.')) + '</div></div>'))
     + '<div id="imp-salida" style="margin-top:8px;font-size:11.5px;line-height:1.5">' + (_imp.salida || '') + '</div>'
-    + _impEstadoHtml() + '</div>';
+    + _impEstadoHtml() + '</div></div>';
+}
+// 4-dic-2026 (Adam): el cuadro se puede minimizar para llegar rápido a la tabla de abajo. Queda recordado en este navegador
+function _impMin(){ try{ return localStorage.getItem('pg_imp_min') === '1'; }catch(e){ return false; } }
+function imprentaMinimizar(){
+  var min = !_impMin();
+  try{ localStorage.setItem('pg_imp_min', min ? '1' : '0'); }catch(e){}
+  var c = document.getElementById('imp-cuerpo'), a = document.getElementById('imp-min');
+  if(c) c.style.display = min ? 'none' : '';
+  if(a) a.textContent = (min ? '▸' : '▾') + ' Imprenta digital · The Factory HKA';
 }
 // Estado en la imprenta de las facturas del mes que se está viendo: cuáles ya tienen número de control, cuáles
 // faltan y cuáles cambiaron después de emitidas (esas llevan nota de crédito). Solo cuenta lo emitido en PRODUCCIÓN.
