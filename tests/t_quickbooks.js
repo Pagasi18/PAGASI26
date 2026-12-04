@@ -495,5 +495,19 @@ ok('cada archivo lleva el rótulo verde "YA DESCARGADO A QUICKBOOKS" o gris "NO 
   ok('...el reparto y el IVA se calculan igual que siempre: qbLineas no cambió (el Protect sigue con su IVA de 16%)', L[2].codigo==='16.0% S (16%)' && cerca(L[2].iva, 3.42) && D.controles.facturas.concat(D.controles.contado).some(c=>/IVA/.test(c.concepto)));
 }
 
+// La tabla de facturas se puede plegar sin esconder los controles ni cambiar lo exportado.
+{
+  const datos=Object.assign({}, DD, { st:Object.assign({}, DD.st, { vista:'facturas' }) });
+  const antes=JSON.stringify(datos), vista=G._qbVer(datos, 'facturas'), tabla=G._qbTablaHtml(datos, 'facturas', vista);
+  const html=G._qbCuerpoHtml(datos), inicio=html.indexOf('<details id="qb-detalle-facturas">');
+  const fin=html.indexOf('</details>', inicio);
+  ok('03: la tabla de facturas empieza plegada con un resumen accesible y el número de facturas', inicio>=0 && html.includes('Ver / ocultar tabla de facturas ('+vista.docs+')</summary>'));
+  ok('03: el desplegable contiene la tabla completa, sin recortar filas ni totales', html.slice(inicio, fin).includes(tabla));
+  ok('03: los controles quedan fuera del desplegable, después de la tabla', fin>=0 && html.indexOf('>CONTROLES</div>', fin)>fin);
+  ok('plegar la tabla no modifica los datos ni las filas de exportación', JSON.stringify(datos)===antes);
+  const compras=G._qbCuerpoHtml(Object.assign({}, D, { st:Object.assign({}, D.st, { vista:'compras' }) }));
+  ok('las demás tablas no cambian: el 06 no recibe el desplegable de facturas', !compras.includes('qb-detalle-facturas'));
+}
+
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas');
 if(fail) process.exitCode=1;

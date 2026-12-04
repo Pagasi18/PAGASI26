@@ -1339,7 +1339,9 @@ function _qbCuerpoHtml(D){
     +     '<button class="btn btn-g btn-sm" onclick="qbExportar(\'' + tipo + '\',\'pdf\')">📄 PDF</button></div></div>'
     + ((tipo === 'facturas' || tipo === 'contado' || tipo === 'compras') && typeof cierreBarraHtml === 'function' ? cierreBarraHtml(D.st.periodo) : '')
     + ((tipo === 'facturas' || tipo === 'contado') && typeof imprentaCajaHtml === 'function' ? imprentaCajaHtml((D.facturas.docs || []).concat(D.facturas.contado || [])) : '')
+    + (tipo === 'facturas' ? '<details id="qb-detalle-facturas"><summary style="cursor:pointer;font-size:12px;font-weight:800;padding:8px 0">Ver / ocultar tabla de facturas (' + V.docs + ')</summary>' : '')
     + _qbTablaHtml(D, tipo, V)
+    + (tipo === 'facturas' ? '</details>' : '')
     + '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:6px">CONTROLES</div>' + controles + listas + '</div>'
     + ((tipo === 'facturas' || tipo === 'contado') && typeof qbControlHtml === 'function' ? '<div style="margin-top:16px">' + qbControlHtml(D) + '</div>' : '');   // 07, Control de financiamiento (solo PAGASI 26)
 }
