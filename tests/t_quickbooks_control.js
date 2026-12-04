@@ -60,4 +60,16 @@ ok('no calcula el reparto; lo único que guarda es la anotación de lo descargad
 })();
 ok('admin.html carga quickbooks-control.js después de quickbooks.js', (()=>{ const a=h.indexOf('logic/quickbooks.js'), b=h.indexOf('logic/quickbooks-control.js'); return a>0 && b>a; })());
 
+// ── 4-dic-2026: máximo 1.000 líneas por archivo ──
+(function(){
+  const QB=require('../logic/quickbooks.js');
+  const filas=[]; for(let d=1; d<=400; d++) for(let l=0; l<3; l++) filas.push(['F'+d, l]);   // 400 facturas de 3 líneas = 1.200 líneas
+  const P=QB.qbPartes(filas, r=>r[0]);
+  ok('más de 1.000 líneas salen en varios archivos, cada uno con máximo 1.000 contando el encabezado', P.length===2 && P.every(p=>p.length+1<=1000) && P[0].length+P[1].length===1200);
+  ok('ninguna factura queda partida entre dos archivos', P[0][P[0].length-1][0]!==P[1][0][0] && P[0].length===999 && P[0].filter(r=>r[0]==='F333').length===3);
+  ok('si cabe en uno, sale uno solo y completo', QB.qbPartes(filas.slice(0,999), r=>r[0]).length===1 && QB.qbPartes([], null).length===1);
+  ok('sin documento (clientes, proveedores) corta en la línea 999', QB.qbPartes(filas, null)[0].length===999);
+  ok('el 07 también se parte por asiento', /qbPartes\(filas, function\(r\)\{ return r\[1\]; \}\)/.test(cc));
+})();
+
 console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;

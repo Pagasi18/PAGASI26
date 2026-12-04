@@ -999,6 +999,30 @@ function _qbNombreArchivo(tipo, st){
   if(tipo === 'servicios' || tipo === 'proveedores') return A.archivo;
   return A.archivo + ' ' + st.periodo;
 }
+// QuickBooks no importa archivos de más de 1.000 líneas (el contador, 4-dic-2026): contando el encabezado, cada
+// archivo lleva como mucho 1.000, y lo que pase sale solo en "… Parte 2", "… Parte 3". Un documento (una factura con
+// sus líneas, un asiento con su debe y su haber) nunca se parte entre dos archivos: si no cabe entero, pasa al siguiente.
+var QB_MAX_LINEAS = 1000;
+function qbPartes(filas, claveDe, max){
+  var tope = Math.max(1, (max || QB_MAX_LINEAS) - 1), grupos = [], ult = null;   // -1: la línea del encabezado
+  (filas || []).forEach(function(r, i){
+    var k = claveDe ? String(claveDe(r)) : 'f' + i;
+    if(grupos.length && k === ult) grupos[grupos.length - 1].push(r); else { grupos.push([r]); ult = k; }
+  });
+  var partes = [[]];
+  grupos.forEach(function(g){
+    var p = partes[partes.length - 1];
+    if(p.length && p.length + g.length > tope){ p = []; partes.push(p); }
+    g.forEach(function(r){ p.push(r); });
+  });
+  return partes;
+}
+function _qbClaveDoc(tipo){
+  if(tipo === 'facturas' || tipo === 'contado') return function(r){ return r[0]; };          // N° de factura, en todas sus líneas
+  if(tipo === 'compras') return function(r){ return r[0] + '|' + r[1]; };                    // N° de factura + proveedor
+  return null;                                                                               // una fila = un registro
+}
+function _qbNombreParte(nombre, i, n){ return n > 1 ? nombre + '. Parte ' + (i + 1) : nombre; }
 function _qbDescargar(nombre, bytes, tipoMime){
   var blob = new Blob([bytes], { type: tipoMime }), url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = nombre;
@@ -1498,8 +1522,18 @@ function qbExportar(tipo, formato, D){
     if(sinN){ toast(sinN < 0 ? 'Todavía no se leyeron los números de factura: espera un momento y vuelve a bajar el ' + A.n : 'El ' + A.n + ' tiene ' + sinN + ' cobro' + (sinN === 1 ? '' : 's') + ' sin N° de factura: numéralos primero (botón "Numerar facturas")', 'error'); return; }
   }
   // Los archivos que le entran a QuickBooks (CSV y Excel) quedan anotados como descarga; el PDF es para leer
-  if(formato === 'csv'){ _qbDescargar(nombre + '.csv', qbWin1252(qbCsvTexto(A.enc, V.filas)), 'text/csv;charset=windows-1252'); _qbAnotarDescarga(tipo, formato, D, V); return; }
-  if(formato === 'excel'){ xlsxEscribir(nombre + '.xlsx', [qbHoja(tipo, V.filas)]); _qbAnotarDescarga(tipo, formato, D, V); return; }
+  if(formato === 'csv' || formato === 'excel'){
+    var partes = qbPartes(V.filas, _qbClaveDoc(tipo));
+    partes.forEach(function(filas, i){
+      setTimeout(function(){
+        var nom = _qbNombreParte(nombre, i, partes.length);
+        if(formato === 'csv') _qbDescargar(nom + '.csv', qbWin1252(qbCsvTexto(A.enc, filas)), 'text/csv;charset=windows-1252');
+        else xlsxEscribir(nom + '.xlsx', [qbHoja(tipo, filas)]);
+      }, i * 500);
+    });
+    if(partes.length > 1 && typeof toast === 'function') toast('El ' + A.n + ' tiene ' + V.filas.length + ' líneas: sale en ' + partes.length + ' archivos de máximo ' + QB_MAX_LINEAS + ' (el navegador puede pedir permiso para bajar varios)', 'success');
+    _qbAnotarDescarga(tipo, formato, D, V); return;
+  }
   _abrirVentanaImpresion('QuickBooks · ' + A.n + '. ' + A.titulo + (_qbPorMes(tipo) ? ' ' + _lbPeriodoVE(D.st.periodo) : ''), qbHtmlPdf(D, tipo, V), { horizontal: true });
 }
 // Los 6 en el formato de cada plantilla (el navegador puede pedir permiso para bajar varios archivos)
@@ -1511,5 +1545,5 @@ function qbDescargarTodo(){
 }
 
 if(typeof module !== 'undefined' && module.exports) module.exports = { qbPartirPago: qbPartirPago, qbLineas: qbLineas, qbSaldoCredito: qbSaldoCredito, qbClientes: qbClientes, qbFacturas: qbFacturas,
-  qbProveedores: qbProveedores, qbCompras: qbCompras, qbDatos: qbDatos, qbCsvTexto: qbCsvTexto, qbWin1252: qbWin1252, qbHoja: qbHoja, QB_ARCHIVOS: QB_ARCHIVOS, QB_SERVICIOS: QB_SERVICIOS,
+  qbProveedores: qbProveedores, qbCompras: qbCompras, qbDatos: qbDatos, qbPartes: qbPartes, qbCsvTexto: qbCsvTexto, qbWin1252: qbWin1252, qbHoja: qbHoja, QB_ARCHIVOS: QB_ARCHIVOS, QB_SERVICIOS: QB_SERVICIOS,
   qbDescargaRegistro: qbDescargaRegistro, qbNuevosDesde: qbNuevosDesde, qbLineasArchivo: qbLineasArchivo, qbSinNumerar: qbSinNumerar, qbAgruparCobros: qbAgruparCobros, qbFacturasSinNumerar: qbFacturasSinNumerar, qbCobroQueFactura: qbCobroQueFactura, qbPorCuotaActivo: qbPorCuotaActivo, qbNumerarPlan: qbNumerarPlan, _qbNroTxt: _qbNroTxt, _qbNroUltimo: _qbNroUltimo, qbCorrelativoActivo: qbCorrelativoActivo, qbPdfFactura: qbPdfFactura, qbPdfFilasFactura: qbPdfFilasFactura, qbPdfsCompras: qbPdfsCompras, _qbMonto: _qbMonto };

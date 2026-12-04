@@ -170,7 +170,10 @@ function qbControlDescargar(cual, soloNuevo){
   if(t.sinNumero && !confirm(t.sinNumero + ' cobro(s) de este mes todavía no tienen N° de factura: su asiento saldría con el número del cobro.\n\n¿Bajar el archivo de todas formas?')) return;
   var filas = qbControlFilas(as).map(function(r){ return r.map(function(c, i){ return ((i === 3 || i === 4) && c !== '') ? (+c).toFixed(2) : c; }); });
   var hoy = new Date(), sello = soloNuevo ? ' nuevo ' + hoy.getFullYear() + '-' + ('0' + (hoy.getMonth() + 1)).slice(-2) + '-' + ('0' + hoy.getDate()).slice(-2) + ' ' + ('0' + hoy.getHours()).slice(-2) + ('0' + hoy.getMinutes()).slice(-2) : '';
-  _qbDescargar(QBC_ARCHIVOS[cual] + ' ' + X.periodo + sello + '.csv', qbWin1252(qbCsvTexto(QBC_ENC, filas)), 'text/csv');
+  // Máximo 1.000 líneas por archivo (el contador, 4-dic-2026); un asiento nunca queda partido entre dos archivos
+  var partes = (typeof qbPartes === 'function') ? qbPartes(filas, function(r){ return r[1]; }) : [filas], base = QBC_ARCHIVOS[cual] + ' ' + X.periodo + sello;
+  partes.forEach(function(fp, i){ setTimeout(function(){ _qbDescargar((partes.length > 1 ? base + '. Parte ' + (i + 1) : base) + '.csv', qbWin1252(qbCsvTexto(QBC_ENC, fp)), 'text/csv'); }, i * 500); });
+  if(partes.length > 1) toast('Son ' + filas.length + ' líneas: salen en ' + partes.length + ' archivos de máximo 1.000', 'success');
   // Se anota lo que se llevó (los que ya estaban conservan su monto anotado: así se sigue viendo si cambiaron)
   var nuevos = {}; as.forEach(function(a){ if(ya[a.nro] == null){ nuevos[a.nro] = a.monto; ya[a.nro] = a.monto; } });
   if(Object.keys(nuevos).length && typeof db !== 'undefined' && db){
