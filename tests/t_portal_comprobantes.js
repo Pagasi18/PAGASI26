@@ -10,70 +10,40 @@ const datos = [
   { id: 'duda', origen: 'whatsapp', clienteNombre: 'Foto dudosa', fotoUrl: 'https://storage.example/archivo', fotoPath: 'archivo.jpg', leido: null },
   { id: 'antiguo', origen: 'whatsapp', clienteNombre: 'Adjunto previo', fotoPath: 'archivo.pdf' },
   { id: 'cedula', origen: 'whatsapp', clienteNombre: 'Cédula', fotoPath: 'cedula.jpg', leido: { esComprobante: false } },
-  { id: 'excel', origen: 'whatsapp', clienteNombre: 'Hoja Excel', fotoPath: 'archivo.xlsx' },
-  { id: 'otro', origen: 'whatsapp', clienteNombre: 'Otro documento', fotoPath: 'archivo.jpg', clasificacionEquipo: 'otro' }
-].map(x => ({ estado: 'pendiente', credId: 'M-001', ...x }));
+  { id: 'excel', origen: 'whatsapp', clienteNombre: 'Hoja Excel', fotoPath: 'archivo.xlsx', leido: { esComprobante: true } },
+  { id: 'otro', origen: 'whatsapp', clienteNombre: 'Otro documento', fotoPath: 'archivo.jpg', clasificacionEquipo: 'otro' },
+  { id: 'identificado', origen: 'whatsapp', clienteNombre: 'Recibo identificado por el equipo', fotoPath: 'recibo.pdf', clasificacionEquipo: 'comprobante' },
+  { id: 'aprobado', origen: 'whatsapp', clienteNombre: 'Recibo ya aprobado', estado: 'aprobado', leido: { esComprobante: true } }
+].map(x => Object.freeze({ estado: 'pendiente', credId: 'M-001', ...x }));
 
 let abrePago = 0;
-let permitir = true;
-let cambios = [];
-const avisos = [];
-const registros = new Map(datos.map(d => [d.id, { ...d }]));
 const G = {
-  S: { creds: [{ id: 'M-001' }], pagos: [{ id: 'original', monto: 25 }], currentUser: { nombre: 'Equipo' } },
-  confirm: () => permitir,
-  toast: t => avisos.push(t),
+  S: { creds: [{ id: 'M-001' }], pagos: [{ id: 'original', monto: 25 }] },
   openAddPago: () => { abrePago++; },
   fmt: () => '$0',
-  db: {
-    collection: nombre => {
-      assert.equal(nombre, 'comprobantes');
-      return {
-        doc: id => id,
-        get: async () => ({ docs: Array.from(registros.values(), d => ({ id: d.id, data: () => ({ ...d }) })) })
-      };
-    },
-    runTransaction: callback => callback({
-      get: async id => ({ exists: registros.has(id), data: () => registros.get(id) }),
-      update: (id, upd) => { cambios.push(upd); Object.assign(registros.get(id), upd); }
-    })
-  }
+  get db(){ assert.fail('Mostrar la bandeja o ignorar un adjunto no debe acceder a Firebase'); }
 };
 vm.createContext(G);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../logic/portal.js'), 'utf8'), G);
 G._PORTAL_COMPS = datos;
 G._PORTAL_COMPS_CARGADO = true;
 
-(async () => {
-  const html = G.portalComprobantesCard();
-  const corte = html.indexOf('<details');
-  assert.ok(corte > 0);
-  assert.match(html.slice(0, corte), /Recibo leído/);
-  assert.match(html.slice(0, corte), /Mi Cuenta/);
-  assert.doesNotMatch(html.slice(0, corte), /Foto dudosa|Adjunto previo/);
-  assert.match(html.slice(corte), /Sin clasificar · WhatsApp \(2\)/);
-  assert.match(html.slice(corte), /Foto dudosa[\s\S]*Adjunto previo/);
-  assert.doesNotMatch(html.slice(corte), /<details[^>]+open|Registrar pago|Rechazar/);
-  assert.doesNotMatch(html, /Cédula|Hoja Excel|Otro documento/);
+const html = G.portalComprobantesCard();
+assert.match(html, /Recibo leído/);
+assert.match(html, /Mi Cuenta/);
+assert.match(html, /Recibo identificado por el equipo/);
+assert.doesNotMatch(html, /Sin clasificar|Foto dudosa|Adjunto previo|Cédula|Hoja Excel|Otro documento|Recibo ya aprobado/);
+assert.equal((html.match(/>Registrar pago<\/button>/g) || []).length, 3);
 
-  G.portalCompRegistrar('duda');
-  assert.equal(abrePago, 0);
-  permitir = false;
-  await G.portalClasificarAdjunto('duda', true);
-  assert.equal(cambios.length, 0);
-  permitir = true;
-  await G.portalClasificarAdjunto('duda', true);
-  assert.equal(cambios[0].clasificacionEquipo, 'comprobante');
-  assert.deepEqual(Object.keys(cambios[0]).sort(), ['clasificacionEquipo', 'clasificadoEn', 'clasificadoPor']);
-  assert.match(G.portalComprobantesCard().split('<details')[0], /Foto dudosa/);
-  assert.equal(registros.get('duda').fotoUrl, 'https://storage.example/archivo');
+G.portalCompRegistrar('duda');
+G.portalCompRechazar('duda');
+assert.equal(abrePago, 0);
+assert.deepEqual(G.S.pagos, [{ id: 'original', monto: 25 }]);
+assert.equal(datos.find(x => x.id === 'duda').fotoUrl, 'https://storage.example/archivo');
 
-  // Si otro operador ya resolvió el registro, la transacción conserva su decisión.
-  registros.get('antiguo').estado = 'aprobado';
-  await G.portalClasificarAdjunto('antiguo', false);
-  assert.equal(cambios.length, 1);
-  assert.equal(registros.get('antiguo').estado, 'aprobado');
-  assert.equal(abrePago, 0);
-  assert.deepEqual(G.S.pagos, [{ id: 'original', monto: 25 }]);
-  console.log('OK   Separación, reclasificación y conservación de adjuntos de WhatsApp');
-})().catch(e => { console.error(e); process.exitCode = 1; });
+G._PORTAL_COMPS = Array.from({ length: 7 }, (_, i) => ({
+  id: 'wa-' + i, origen: 'whatsapp', estado: 'pendiente', credId: '', leido: null, fotoPath: 'archivo.jpg'
+}));
+assert.equal(G.portalComprobantesCard(), '');
+assert.equal(G._PORTAL_COMPS.length, 7);
+console.log('OK   Cobranza muestra solo comprobantes pendientes y oculta la bandeja si solo hay adjuntos dudosos');
