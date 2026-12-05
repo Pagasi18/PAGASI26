@@ -1,5 +1,5 @@
 // Libros de Compras y de Ventas del IVA (Adam, 21-oct-2026): las mismas columnas, resumen y controles de sus Excel,
-// con los datos del sistema, en dólares. Y el Excel que se descarga (estilos, celdas combinadas, anchos).
+// con los datos del sistema. Compras se presenta en Bs; Ventas y el cálculo base de QuickBooks siguen en USD.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.join(__dirname, '..');
 let pass = 0, fail = 0;
@@ -77,7 +77,7 @@ const hoja = r("lbHojaExcel('compras', _lbDatos('compras'))");
 ok('Excel de compras: título, RIF y "LIBRO DE COMPRAS (Art. 70, 72 y 75…)" como el original', hoja.rows[0][0].v === 'PAGASI 18 C.A' && /J-50829589-7/.test(hoja.rows[1][0].v) && /^LIBRO DE COMPRAS \(Art\. 70, 72 y 75/.test(hoja.rows[2][0].v));
 const fGr = hoja.rows.findIndex(x => x[0] && x[0].v === 'DATOS DEL DOCUMENTO');
 ok('Excel: grupos de columnas combinados (A:I, J:N, O:P, Q) y los 17 encabezados', fGr > 0 && hoja.merges.includes('A' + (fGr + 1) + ':I' + (fGr + 1)) && hoja.merges.includes('J' + (fGr + 1) + ':N' + (fGr + 1)) && hoja.rows[fGr + 1].length === 17 && hoja.rows[fGr + 1][9].v === '10. Total Compras (Con IVA)');
-ok('Excel: TOTALES, RESUMEN, CONTROLES y NOTAS', hoja.rows.some(x => x[8] && x[8].v === 'TOTALES') && hoja.rows.some(x => x[3] && /^RESUMEN – Período 10\/2026/.test(x[3].v)) && hoja.rows.some(x => x[3] && x[3].v === 'CONTROLES') && hoja.rows.some(x => x[0] && x[0].v === 'NOTAS (base legal):'));
+ok('Excel: TOTALES PARCIALES, RESUMEN, CONTROLES y NOTAS', hoja.rows.some(x => x[7] && x[7].v === 'TOTALES PARCIALES') && hoja.rows.some(x => x[3] && /^RESUMEN – Período 10\/2026/.test(x[3].v)) && hoja.rows.some(x => x[3] && x[3].v === 'CONTROLES') && hoja.rows.some(x => x[0] && x[0].v === 'NOTAS (base legal):'));
 ok('Excel: anchos de columna del original (D = 46)', hoja.cols[3] === 46 && hoja.cols.length === 17);
 const arch = r("xlsxArchivos([lbHojaExcel('ventas', _lbDatos('ventas'))])");
 const hojaXml = arch.find(a => a.name === 'xl/worksheets/sheet1.xml').data;
@@ -90,5 +90,66 @@ ok('el zip empieza con la firma PK y cierra con el directorio central', zip[0][0
 // ════════ "$1.234,56" → número, al exportar cualquier tabla ════════
 ok('exportar tablas: "$1.234,56" → 1234.56, "-$5,00" → -5, "—" → vacío, "Texto" queda', r("_pgCeldaValor('$1.234,56')") === 1234.56 && r("_pgCeldaValor('-$5,00')") === -5 && r("_pgCeldaValor('—')") === '' && r("_pgCeldaValor('Texto')") === 'Texto' && r("_pgCeldaValor('12')") === 12);
 
-console.log('\n' + pass + ' pruebas OK, ' + fail + ' fallas');
-if (fail) process.exit(1);
+async function verificarBolivares(){
+  await new Promise(setImmediate); // Termina la consulta del primer caso de Excel antes de instalar el historial de prueba.
+  const bs = { id: 'bs', monto: 1, fecha: '2026-10-06', fiscal: { proveedor: 'Original en Bs', rif: 'J-2', numero: 'BS-1', control: '00-09', fecha: '2026-10-06', moneda: 'BS', tasa: 920,
+    exentoBs: 12.34, baseBs: 521.99, ivaBs: 83.51, retenidoBs: 62.6, exento: 0.01, base: 0.57, retenido: 0.07, alicuota: 0.16 } };
+  const casoUsd = (id, fecha) => ({ id, monto: 116, fecha: '2026-10-22', fiscal: { ...egresos[0].fiscal, numero: id, fecha } });
+  const credito = { ...egresos[5], fiscal: { ...egresos[5].fiscal, fecha: '2026-10-18', base: -50 } };
+  ctx.S.egresos = [egresos[0], bs, credito, casoUsd('USD-APROX', '2026-10-19'), casoUsd('USD-MANUAL', '2026-10-20'), casoUsd('USD-SIN-TASA', '2026-10-21'), casoUsd('USD-SIN-FECHA', '')];
+  r("_lbTasasCompras = Object.create(null); _lbCfg = { esSPE: true, pctRet: 0.75, cargado: true }");
+  const llamadas = [];
+  ctx._tasasHoy = () => '2026-12-05';
+  ctx.tasaParaFecha = async (fecha, moneda) => {
+    llamadas.push([fecha, moneda]);
+    if(fecha === '2026-10-02') return { tasa: 942.622, fechaTasa: fecha };
+    if(fecha === '2026-10-18') return { tasa: 950, fechaTasa: '2026-10-19', aproximada: false };
+    if(fecha === '2026-10-19') return { tasa: 955, fechaTasa: '2026-10-20', aproximada: true };
+    if(fecha === '2026-10-20') return { tasa: 935, fechaTasa: fecha, manual: true };
+    return null;
+  };
+  const antes = JSON.stringify(ctx.S.egresos);
+  const cargando = r("_lbDatos('compras')");
+  ctx.toast = m => { ctx.avisoDescarga = m; };
+  ctx.xlsxEscribir = () => { throw new Error('Exportación antes de conocer las tasas'); };
+  r("lbExportar('compras', 'excel')");
+  ok('compras: mientras se consultan tasas se avisa y se espera para exportar', cargando.tasasCargando && /Consulta/.test(cargando.avisoBs) && /Espera/.test(ctx.avisoDescarga));
+  await new Promise(setImmediate);
+  const D = r("_lbDatos('compras')");
+  const original = D.filas.find(f => f.factura === 'BS-1'), convertida = D.filas.find(f => f.factura === '0001');
+  ok('compras: conserva exactamente los importes fiscales guardados en Bs, incluido el centavo original de IVA',
+    original.exento === 12.34 && original.base === 521.99 && original.iva === 83.51 && original.ret === 62.6 && original.total === 617.84);
+  ok('compras: convierte la factura USD con la tasa de la fecha del documento y calcula la retención en Bs',
+    convertida.base === 94262.2 && convertida.iva === 15081.95 && convertida.ret === 11311.46 && convertida.total === 109344.15 && convertida.cotizacionBs.fechaTasa === '2026-10-02');
+  const n = D.filas.find(f => f.ndnc === 'NC-1');
+  ok('compras: nota de crédito en negativo con la tasa aplicable a la fecha de factura', n.total === -55100 && n.base === -47500 && n.iva === -7600 && n.ret === -5700);
+  ok('compras: fecha de factura y USD para la consulta, una vez por fecha, sin convertir los originales en Bs',
+    llamadas.length === 5 && llamadas.every(([fecha, moneda]) => moneda === 'usd' && fecha !== '2026-10-03' && fecha !== '2026-10-06' && fecha !== '2026-10-22'));
+  ok('compras: sin tasa oficial verificable o sin fecha, deja importes en blanco y avisa que los totales son parciales',
+    !D.tasasCargando && D.filas.filter(f => f.avisoBs).length === 4 && D.filas.filter(f => f.avisoBs).every(f => f.total === '' && f.base === '' && f.iva === '') && /Totales parciales/.test(D.avisoBs) && D.calc.totales.total === 54861.99);
+  const excel = r("lbHojaExcel('compras', _lbDatos('compras'))");
+  const pdf = r("lbHtmlPdf('compras', _lbDatos('compras'))");
+  const pantalla = r("_lbRender('compras')");
+  ok('pantalla, Excel y PDF usan la misma moneda, exactitud y aviso de totales parciales',
+    /Bolívares \(Bs\)/.test(pantalla) && /TOTALES PARCIALES/.test(pantalla) && /Bolívares \(Bs\)/.test(pdf) && /617,84/.test(pdf) && /TOTALES PARCIALES/.test(pdf)
+    && excel.rows[3][6] === 'Bolívares (Bs)' && excel.rows.some(f => f[4] && f[4].v === 'BS-1' && f[9].v === 617.84));
+  ok('la proyección no cambia los egresos, las filas USD de QuickBooks ni el Libro de Ventas',
+    antes === JSON.stringify(ctx.S.egresos) && r("lbComprasFilas(lbComprasDocumentos(S.egresos), '2026-10', {})[0].total") === 116
+    && /Dólares \(USD\)/.test(r("lbHtmlPdf('ventas', _lbDatos('ventas'))")));
+
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'logic/cierre-mes.js'), 'utf8'), ctx);
+  const tarde = casoUsd('USD-TARDE', '2026-10-02');
+  tarde.fecha = '2026-11-09';
+  tarde.creadoEn = '2026-11-09T12:00:00Z';
+  ctx.S.egresos = [tarde];
+  ctx.S.lbPeriodo = '2026-11';
+  r("_lbCfg.cierre = { desde: '2026-10', meses: { '2026-10': { en: '2026-11-05T12:00:00Z' } } }");
+  const tardia = r("_lbDatos('compras').filas[0]");
+  ok('una factura tardía queda en el período que corresponde al cierre y usa la tasa de su propia fecha',
+    tardia && tardia.tarde && tardia.fechaDoc === '2026-10-02' && tardia.fechaReg === '2026-11-09' && tardia.total === 109344.15);
+}
+
+verificarBolivares().then(() => {
+  console.log('\n' + pass + ' pruebas OK, ' + fail + ' fallas');
+  if(fail) process.exitCode = 1;
+}).catch(error => { console.error(error); process.exitCode = 1; });
