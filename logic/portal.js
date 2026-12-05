@@ -193,21 +193,13 @@ function portalComprobantesCard(){
     });
     return '';
   }
-  // Las fotos de WhatsApp que la lectura dice que NO son un comprobante (cédulas, recaudos) no van en la lista:
-  // quedan en un renglón aparte, con un botón para quitarlas todas (Adam, 3-dic-2026)
   var todos = portalPendientes();
-  if(!todos.length) return '';
-  var docsWa = todos.filter(_portalNoEsRecibo), pend = todos.filter(function(c){ return !_portalNoEsRecibo(c); });
-  var verDocs = !!S.portalVerDocs && docsWa.length;
-  var lista = verDocs ? pend.concat(docsWa) : pend;
-  lista.sort(function(a,b){ return String(a.creadoEn||'').localeCompare(String(b.creadoEn||'')); });
-  var gente = {}; docsWa.forEach(function(c){ gente[c.clienteNombre || c.clienteId || '?'] = 1; });
-  var aparte = !docsWa.length ? '' : '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding:9px 12px;background:var(--gs);border-radius:9px;font-size:12px;color:var(--ink2)">'
-    + '<span style="flex:1;min-width:220px"><strong>' + docsWa.length + '</strong> foto' + (docsWa.length === 1 ? '' : 's') + ' por WhatsApp de ' + Object.keys(gente).length + ' cliente' + (Object.keys(gente).length === 1 ? '' : 's') + ' que no ' + (docsWa.length === 1 ? 'es un comprobante' : 'son comprobantes') + ' de pago (cédulas, documentos). Siguen en el chat de cada cliente.</span>'
-    + '<button class="btn btn-g btn-xs" onclick="S.portalVerDocs=!S.portalVerDocs;nav(\'pagos\')">' + (verDocs ? 'Ocultar' : 'Ver') + '</button>'
-    + '<button class="btn btn-d btn-xs" onclick="portalDescartarDocs()">Quitar todas de la lista</button></div>';
+  todos.sort(function(a,b){ return String(a.creadoEn||'').localeCompare(String(b.creadoEn||'')); });
+  var pend = todos.filter(function(c){ return _portalClasificacion(c) === 'comprobante'; });
+  var dudosos = todos.filter(function(c){ return _portalClasificacion(c) === 'dudoso'; });
+  if(!pend.length && !dudosos.length) return '';
 
-  var rows = lista.map(function(c){
+  var rows = pend.map(function(c){
     var cred = (S.creds||[]).find(function(x){ return String(x.id)===String(c.credId); });
     var quien = c.clienteNombre || (cred && cred.cli) || '—';
     return '<tr>'
@@ -215,46 +207,73 @@ function portalComprobantesCard(){
       + '<td class="tds" style="font-family:var(--fd)">' + _pEsc(c.credId||'—') + '</td>'
       + '<td class="tds">' + _pEsc(c.fecha||'') + '</td>'
       + '<td style="font-weight:800;font-family:var(--fd)">' + (c.monto ? fmt(c.monto) : (c.leido && c.leido.moneda === 'BS' && c.leido.monto ? 'Bs. ' + _pEsc(c.leido.monto) : '—')) + (c.origen === 'whatsapp' ? '<div style="font-size:10px;font-weight:600;color:var(--amber)">Recibido · sin confirmar</div>' : '') + (c.referenciaRepetida ? '<div style="font-size:10px;font-weight:700;color:var(--red,#c0392b)">Referencia repetida: revisar</div>' : '') + '</td>'
-      + '<td class="tds">' + _pEsc(c.metodo||'') + (c.leido && c.leido.banco ? ' · ' + _pEsc(c.leido.banco) : '') + (c.leido && !c.leido.esComprobante ? '<div style="font-size:10px;color:var(--amber)">No parece un comprobante</div>' : '') + (c.referencia?'<div style="font-size:10px;color:var(--ink3)">Ref ' + _pEsc(c.referencia) + '</div>':'') + (c.montoDicho?'<div style="font-size:10px;color:var(--ink3)">Dijo: ' + _pEsc(c.montoDicho) + '</div>':'') + '</td>'
+      + '<td class="tds">' + _pEsc(c.metodo||'') + (c.leido && c.leido.banco ? ' · ' + _pEsc(c.leido.banco) : '') + (c.referencia?'<div style="font-size:10px;color:var(--ink3)">Ref ' + _pEsc(c.referencia) + '</div>':'') + (c.montoDicho?'<div style="font-size:10px;color:var(--ink3)">Dijo: ' + _pEsc(c.montoDicho) + '</div>':'') + '</td>'
       + '<td><div style="display:flex;gap:4px;flex-wrap:wrap">'
-      + (c.fotoUrl ? '<a class="btn btn-g btn-xs" href="' + _pEsc(c.fotoUrl) + '" target="_blank" rel="noopener">Ver foto</a>' : '')
-      + '<button class="btn btn-p btn-xs" onclick="portalCompRegistrar(\'' + c.id + '\')">Registrar pago</button>'
-      + '<button class="btn btn-d btn-xs" onclick="portalCompRechazar(\'' + c.id + '\')">Rechazar</button>'
+      + _portalEnlaceAdjunto(c)
+      + '<button class="btn btn-p btn-xs" data-comp-id="' + _pEsc(c.id) + '" onclick="portalCompRegistrar(this.dataset.compId)">Registrar pago</button>'
+      + '<button class="btn btn-d btn-xs" data-comp-id="' + _pEsc(c.id) + '" onclick="portalCompRechazar(this.dataset.compId)">Rechazar</button>'
       + '</div></td></tr>';
   }).join('');
 
-  return '<div class="card" style="margin-bottom:12px;border-left:3px solid var(--amber)">'
+  var aparte = !dudosos.length ? '' : '<details style="margin-top:12px">'
+    + '<summary style="cursor:pointer;font-size:12px;font-weight:800">Sin clasificar · WhatsApp (' + dudosos.length + ')</summary>'
+    + '<div class="cs" style="margin:8px 0">Abre el archivo y clasifícalo. También queda disponible en el chat del cliente.</div>'
+    + '<div class="tw"><table><thead><tr><th>Cliente</th><th>Crédito</th><th>Recibido</th><th></th></tr></thead><tbody>'
+    + dudosos.map(function(c){
+      return '<tr><td class="tdm">' + _pEsc(c.clienteNombre || c.clienteId || '—') + '</td><td>' + _pEsc(c.credId || '—')
+        + '</td><td>' + _pEsc(String(c.creadoEn || '').slice(0,10) || '—') + '</td><td><div style="display:flex;gap:4px;flex-wrap:wrap">'
+        + _portalEnlaceAdjunto(c)
+        + '<button class="btn btn-g btn-xs" data-comp-id="' + _pEsc(c.id) + '" onclick="portalClasificarAdjunto(this.dataset.compId, true)">Es un comprobante</button>'
+        + '<button class="btn btn-g btn-xs" data-comp-id="' + _pEsc(c.id) + '" onclick="portalClasificarAdjunto(this.dataset.compId, false)">Es otro documento</button>'
+        + '</div></td></tr>';
+    }).join('') + '</tbody></table></div></details>';
+
+  return '<div class="card" style="margin-bottom:12px">'
     + '<div class="ch" style="margin-bottom:10px"><div>'
     + '<div class="ct">Comprobantes enviados por clientes</div>'
-    + '<div class="cs">Los subieron desde Mi Cuenta · revisa la foto y registra el pago</div>'
+    + '<div class="cs">De Mi Cuenta y WhatsApp · verifica el comprobante antes de registrar el pago</div>'
     + '</div><span class="bdg b-a">' + pend.length + '</span></div>'
-    + (lista.length ? '<div class="tw"><table><thead><tr><th>Cliente</th><th>Crédito</th><th>Fecha</th><th>Monto</th><th>Método</th><th></th></tr></thead>'
+    + (pend.length ? '<div class="tw"><table><thead><tr><th>Cliente</th><th>Crédito</th><th>Fecha</th><th>Monto</th><th>Método</th><th></th></tr></thead>'
     + '<tbody>' + rows + '</tbody></table></div>' : '<div style="font-size:12px;color:var(--ink3)">No hay comprobantes de pago por revisar.</div>')
     + aparte + '</div>';
 }
-// …ni los archivos que no son foto ni PDF (un Excel, un Word): un comprobante de pago no viene así
-function _portalNoEsRecibo(c){
-  if(!c || c.origen !== 'whatsapp') return false;
-  if(c.leido && !c.leido.esComprobante) return true;
-  var ext = (/\.([a-z0-9]{1,5})$/i.exec(String(c.fotoPath || '')) || [])[1];
-  return !!ext && ['jpg','jpeg','png','webp','gif','heic','heif','pdf'].indexOf(ext.toLowerCase()) < 0;
+function _portalEnlaceAdjunto(c){
+  return /^https:\/\//i.test(c.fotoUrl || '') ? '<a class="btn btn-g btn-xs" href="' + _pEsc(c.fotoUrl) + '" target="_blank" rel="noopener">Ver adjunto</a>' : '';
 }
-// Quita de la lista, de una vez, las fotos de WhatsApp que no son comprobantes. Quedan como 'descartado' (no como
-// rechazado: el cliente no las ve en Mi cuenta como un pago rechazado) y la foto sigue en su chat.
-function portalDescartarDocs(){
-  var docs = portalPendientes().filter(_portalNoEsRecibo);
-  if(!docs.length) return;
-  if(!confirm('Se quitan de la lista ' + docs.length + ' foto(s) de WhatsApp que no son comprobantes de pago. Las fotos siguen en el chat de cada cliente. ¿Seguir?')) return;
-  var upd = { estado: 'descartado', notaStaff: 'No es un comprobante de pago', revisadoPor: (S.currentUser && S.currentUser.nombre) || 'Admin', revisadoEn: new Date().toISOString() };
-  var tandas = []; for(var i = 0; i < docs.length; i += 400) tandas.push(docs.slice(i, i + 400));
-  Promise.all(tandas.map(function(t){
-    var b = db.batch(); t.forEach(function(c){ b.update(db.collection('comprobantes').doc(c.id), upd); });
-    return b.commit().then(function(){ t.forEach(function(c){ Object.assign(c, upd); }); });
-  })).then(function(){
-    if(typeof logActividad === 'function') logActividad('comprobantes_descartados', 'pagos', '', { cuantos: docs.length });
-    toast(docs.length + ' foto(s) quitadas de la lista', 'success');
-    if(S.page === 'pagos' && typeof nav === 'function') nav('pagos');
-  }).catch(function(e){ toast('No se pudieron quitar: ' + (e.message || e), 'error'); if(S.page === 'pagos' && typeof nav === 'function') nav('pagos'); });
+
+function _portalClasificacion(c){
+  if(c.origen !== 'whatsapp') return 'comprobante';
+  if(c.clasificacionEquipo === 'comprobante' || c.clasificacionEquipo === 'otro') return c.clasificacionEquipo;
+  if(c.fotoMime && !/^(?:image\/|application\/pdf(?:\s*;|$))/i.test(String(c.fotoMime).trim())) return 'otro';
+  if(!c.fotoMime && /\.(?:docx?|xlsx?|pptx?|csv|txt|zip)$/i.test(c.fotoPath || '')) return 'otro';
+  var leido = (c.leido || {}).esComprobante;
+  if(leido === true) return 'comprobante';
+  if(leido === false) return 'otro';
+  return 'dudoso';
+}
+
+// Solo cambia la clasificación del adjunto, después de que el equipo lo revisa.
+function portalClasificarAdjunto(compId, esComprobante){
+  var c = portalPendientes().find(function(x){ return x.id === compId; });
+  if(!c || _portalClasificacion(c) !== 'dudoso') return;
+  var pregunta = esComprobante ? '¿Confirmas que el archivo muestra un pago realizado? Pasará a la bandeja de comprobantes.'
+    : '¿Confirmas que es otro documento? El archivo seguirá en el chat del cliente.';
+  if(!confirm(pregunta)) return;
+  var upd = { clasificacionEquipo: esComprobante ? 'comprobante' : 'otro', clasificadoPor: (S.currentUser && S.currentUser.nombre) || '', clasificadoEn: new Date().toISOString() };
+  var ref = db.collection('comprobantes').doc(compId);
+  return db.runTransaction(function(tx){
+    return tx.get(ref).then(function(doc){
+      var actual = doc.exists && doc.data();
+      if(!actual || (actual.estado || 'pendiente') !== 'pendiente' || _portalClasificacion(actual) !== 'dudoso') return false;
+      tx.update(ref, upd);
+      return true;
+    });
+  }).then(function(guardado){
+    if(guardado) Object.assign(c, upd);
+    toast(guardado ? (esComprobante ? 'Comprobante enviado a revisión' : 'Documento clasificado') : 'El adjunto ya cambió. Se actualizó la bandeja.', guardado ? 'success' : 'info');
+    var repintar = function(){ if(S.page === 'pagos' && typeof nav === 'function') nav('pagos'); };
+    if(guardado) repintar(); else portalCargarComprobantes(repintar);
+  }).catch(function(e){ toast('No se pudo clasificar: ' + (e.message || e), 'error'); });
 }
 
 // Aprobar = abrir el modal normal de Registrar Pago, prellenado, y marcar el
@@ -262,14 +281,15 @@ function portalDescartarDocs(){
 function portalCompRegistrar(compId){
   var c = _PORTAL_COMPS.find(function(x){ return x.id===compId; });
   if(!c){ toast('Comprobante no encontrado','error'); return; }
+  if((c.estado || 'pendiente') !== 'pendiente' || _portalClasificacion(c) !== 'comprobante') return;
   var cred = (S.creds||[]).find(function(x){ return String(x.id)===String(c.credId); });
   if(!cred){ toast('El crédito '+(c.credId||'')+' no está activo. Revísalo a mano.','error'); return; }
 
   openAddPago(c.credId);
   setTimeout(function(){
     if($('p_monto')) $('p_monto').value = c.monto || '';
-    if($('p_fecha') && c.fecha) $('p_fecha').value = String(c.fecha).slice(0,10);
-    if($('p_ref')) $('p_ref').value = c.referencia || ('Portal ' + String(compId).slice(0,6));
+    if($('p_fecha') && c.fecha && c.clasificacionEquipo !== 'comprobante') $('p_fecha').value = String(c.fecha).slice(0,10);
+    if($('p_ref')) $('p_ref').value = c.referencia || (c.clasificacionEquipo === 'comprobante' ? '' : ('Portal ' + String(compId).slice(0,6)));
     // Envolver el guardado original: si el pago se registra, marcar aprobado.
     var orig = S.saveFn;
     S.saveFn = function(){
@@ -281,6 +301,8 @@ function portalCompRegistrar(compId){
 }
 
 function portalCompRechazar(compId){
+  var c = portalPendientes().find(function(x){ return x.id === compId; });
+  if(!c || _portalClasificacion(c) !== 'comprobante') return;
   var nota = prompt('¿Por qué se rechaza? (el cliente lo verá en su portal)', 'No se pudo verificar el pago');
   if(nota===null) return;
   portalCompMarcar(compId, 'rechazado', nota || '');

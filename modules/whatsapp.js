@@ -144,7 +144,10 @@ var _WA_ICONOS = {
 };
 function _waIcono(n){ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + (_WA_ICONOS[n] || '') + '</svg>'; }
 function _waNombreAsis(c){ return c && _waEsCobranza(c) ? 'Patricia' : 'Paola'; }
-function _waAtencion(a){ return a === 'lead' ? '<span class="wa-pill verde">Quiere comprar</span>' : a === 'pide_persona' ? '<span class="wa-pill rojo">Pide una persona</span>' : a === 'queja' ? '<span class="wa-pill rojo">Queja</span>' : a === 'comprobante' ? '<span class="wa-pill ambar">Comprobante por revisar</span>' : a === 'promesa_vencida' ? '<span class="wa-pill ambar">Promesa vencida</span>' : a === 'error' ? '<span class="wa-pill rojo">El asistente falló</span>' : a === 'revisar' ? '<span class="wa-pill ambar" title="Paola se frenó: demasiados mensajes seguidos en esta conversación">Revisar · Paola se frenó</span>' : ''; }
+function _waAtencion(a){
+  if(a === 'adjunto_revisar') return '<span class="wa-pill ambar">Adjunto sin clasificar</span>';
+  return a === 'lead' ? '<span class="wa-pill verde">Quiere comprar</span>' : a === 'pide_persona' ? '<span class="wa-pill rojo">Pide una persona</span>' : a === 'queja' ? '<span class="wa-pill rojo">Queja</span>' : a === 'comprobante' ? '<span class="wa-pill ambar">Comprobante por revisar</span>' : a === 'promesa_vencida' ? '<span class="wa-pill ambar">Promesa vencida</span>' : a === 'error' ? '<span class="wa-pill rojo">El asistente falló</span>' : a === 'revisar' ? '<span class="wa-pill ambar" title="Paola se frenó: demasiados mensajes seguidos en esta conversación">Revisar · Paola se frenó</span>' : '';
+}
 function _waEstadoIcono(e){ return e === 'leido' ? '✓✓' : e === 'entregado' ? '✓✓' : e === 'enviado' ? '✓' : e === 'pendiente' ? '…' : e === 'fallo' ? '✕ no se envió' : ''; }
 
 // A la vista van los filtros más usados; el resto, en un menú desplegable con su cantidad (Adam,

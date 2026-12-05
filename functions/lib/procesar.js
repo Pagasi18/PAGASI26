@@ -25,10 +25,20 @@ function yaDisculpado(historial, ahora) {
 const ACK_COMPROBANTE = '¡Gracias! Recibí tu comprobante y lo pasé al equipo de Pagasi para confirmarlo. En cuanto lo registren te aviso por aquí.';
 // Con el recibo leido, se le dice al cliente lo que se anoto: queda recibido, sin confirmar
 function ackRecibo(l) {
-  if (l && !l.esComprobante) return 'Recibí tu imagen, pero no logro ver un pago en ella. Se la paso al equipo de Pagasi para que la revise; si era otra, envíame la foto del comprobante.';
   if (!l || !l.monto) return ACK_COMPROBANTE;
   const cifra = (l.moneda === 'BS' ? 'Bs. ' : '$') + l.monto.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return `¡Gracias! Recibí tu comprobante por ${cifra}${l.referencia ? ', referencia ' + l.referencia : ''}. Queda como recibido, sin confirmar, hasta que el equipo de Pagasi lo revise. Te aviso por aquí.`;
+}
+async function clienteReportaPago(convRef, m, desde) {
+  const mencionaPago = texto => /\b(?:ya\s+pague|ya\s+transferi|mi\s+pago|pago\s+realizado|mi\s+comprobante|comprobante\s+de\s+pago)\b/i.test(String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+  if (m.montoDicho || mencionaPago(m.texto)) return true;
+  const hora = Date.parse(m.hora);
+  if (!Number.isFinite(hora)) return false;
+  const recientes = await ultimosMensajes(convRef, 8, desde);
+  return recientes.some(x => {
+    const diferencia = hora - Date.parse(x.hora);
+    return x.direccion === 'entrante' && x.autor === 'cliente' && x.tipo === 'texto' && diferencia >= 0 && diferencia <= 5 * 60000 && mencionaPago(x.texto);
+  });
 }
 const RAZON_A_ATENCION = { pide_persona: 'pide_persona', queja: 'queja', comprobante: 'comprobante', no_puede_pagar: 'pide_persona', descuento: 'pide_persona', no_cliente: 'pide_persona', lead: 'lead', otro: 'pide_persona' };
 
@@ -126,7 +136,8 @@ async function contexto(deps, empresa, clienteId, hoy) {
     if (e) estados.push(e);
   }
   const vivos = estados.filter(e => !e.completado);
-  const comp = (await docs(db.collection('comprobantes').where('clienteId', '==', clienteId))).filter(x => x.estado === 'pendiente').length;
+  const comp = (await docs(db.collection('comprobantes').where('clienteId', '==', clienteId))).filter(x => x.estado === 'pendiente'
+    && (empresa !== '26' || x.origen !== 'whatsapp' || x.clasificacionEquipo === 'comprobante' || (!x.clasificacionEquipo && (x.leido || {}).esComprobante === true))).length;
   return { cliente, creditos: estados, credActivo: vivos[0] || null, comprobantesPendientes: comp };
 }
 
@@ -197,8 +208,10 @@ async function procesarMensaje(deps, m) {
     return await responderVentas(deps, { db, convRef, conv, base, canal: 'whatsapp', hoy, ahora, nombrePerfil: m.nombre, usuario: '', telefono: tel.replace('+', ''), leadId: 'wa:' + tel, convId: (porVentas ? 'wav:' : 'wa:') + tel, empresa: u.empresa, entranteId: m.metaId });
   }
 
-  // Una imagen o un documento: posible comprobante. Se guarda y se le pasa al equipo.
+  // El archivo siempre queda en el chat. Solo fotos y PDF se clasifican para Cobranza.
   if (m.medio && (m.tipo === 'imagen' || m.tipo === 'documento')) {
+    const clasificarAdjunto = u.empresa === '26';
+    const tipoRecibo = mime => /^(?:image\/|application\/pdf(?:\s*;|$))/i.test(String(mime || '').trim());
     let medio = null, leido = null;
     try {
       const b = await deps.meta.bajarMedio(m.medio.id, TOPE_MEDIO);
@@ -206,22 +219,51 @@ async function procesarMensaje(deps, m) {
       const url = await deps.storage(u.empresa).subir(ruta, b.bytes, b.mime);
       medio = Object.assign({ url, path: ruta, mime: b.mime }, limpio({ nombre: m.medio.nombre }));
       await msgRef.set({ medio }, { merge: true });
-      if (u.clienteId && deps.cerebro && deps.cerebro.leerComprobante) { try { leido = await deps.cerebro.leerComprobante({ bytes: b.bytes, mime: b.mime }); } catch (e) { deps.log('recibo-fallo', { error: String(e && e.message || e).slice(0, 120) }); } }
+      if (u.clienteId && tipoRecibo(b.mime) && deps.cerebro && deps.cerebro.leerComprobante) {
+        const reportaPago = clasificarAdjunto && await clienteReportaPago(convRef, m, conv && conv.historialDesde).catch(() => false);
+        try { leido = await deps.cerebro.leerComprobante({ bytes: b.bytes, mime: b.mime, clienteReportaPago: reportaPago, clasificarAdjunto }); }
+        catch (e) { deps.log('recibo-fallo', { error: String(e && e.message || e).slice(0, 120) }); }
+      }
     } catch (e) { deps.log('medio-fallo', { error: String(e && e.message || e).slice(0, 120) }); }
-    // Solo entra a la lista de Cobranza lo que puede ser un pago (Adam, 3-dic-2026: la lista se llenó de cédulas y
-    // recaudos). Una foto que la lectura dice que NO es un comprobante se queda en el chat, donde el equipo ya la ve.
-    // Si la lectura falló (leido nulo) sí entra: mejor revisarla que perder un pago.
-    // Y solo una foto o un PDF pueden ser un comprobante: un Excel, un Word o cualquier otro archivo no entra.
-    if (u.clienteId && medio && /^(image\/|application\/pdf)/i.test(String(medio.mime || '')) && !(leido && !leido.esComprobante)) {
+    const esComprobante = leido && leido.esComprobante === true;
+    const esOtroDocumento = leido && leido.esComprobante === false;
+    // Mantener el registro de los dudosos para la sección «Sin clasificar».
+    if (u.clienteId && medio && tipoRecibo(medio.mime) && !esOtroDocumento) {
       // El mismo recibo mandado dos veces no debe registrarse dos veces: se marca para el equipo
-      const refLeida = leido && leido.referencia;
+      const refLeida = esComprobante ? leido.referencia : '';
       const repetido = !!refLeida && (await docs(db.collection('comprobantes').where('clienteId', '==', u.clienteId))).some(x => x.referencia === refLeida && x.estado !== 'rechazado');
       // El id sale del mensaje de WhatsApp: si Meta entrega el mismo mensaje dos veces, no se crea dos veces
-      await db.collection('comprobantes').doc('wa-' + String(m.metaId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(-90)).set({ referenciaRepetida: repetido, clienteId: u.clienteId, clienteNombre: (ctx.cliente && ctx.cliente.nombre) || '', credId: ctx.credActivo ? ctx.credActivo.id : '', monto: leido && leido.esComprobante && leido.moneda !== 'BS' ? leido.monto : null, fecha: (leido && leido.fecha) || hoy, metodo: 'WhatsApp', referencia: (leido && leido.referencia) || '', leido: leido ? { esComprobante: leido.esComprobante, monto: leido.monto, moneda: leido.moneda, fecha: leido.fecha, referencia: leido.referencia, banco: leido.banco } : null, montoDicho: m.montoDicho || '', fotoUrl: medio.url, fotoPath: medio.path, estado: 'pendiente', origen: 'whatsapp', creadoEn: ahora, telE164: tel });
+      await db.collection('comprobantes').doc('wa-' + String(m.metaId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(-90)).set({
+        referenciaRepetida: repetido, clienteId: u.clienteId, clienteNombre: (ctx.cliente && ctx.cliente.nombre) || '', credId: ctx.credActivo ? ctx.credActivo.id : '',
+        monto: esComprobante && (clasificarAdjunto ? ['USD', 'USDT'].includes(leido.moneda) : leido.moneda !== 'BS') ? leido.monto : null,
+        fecha: (esComprobante && leido.fecha) || hoy, metodo: 'WhatsApp', referencia: refLeida || '',
+        leido: esComprobante ? { esComprobante: true, monto: leido.monto, moneda: leido.moneda, fecha: leido.fecha, referencia: leido.referencia, banco: leido.banco } : null,
+        montoDicho: m.montoDicho || '', fotoUrl: medio.url, fotoPath: medio.path, fotoMime: medio.mime,
+        estado: 'pendiente', origen: 'whatsapp', creadoEn: ahora, telE164: tel
+      });
     }
-    await convRef.set({ atencion: 'comprobante', actualizado: ahora }, { merge: true });
-    if (base.modo === 'bot' && responde(deps, 'whatsappCobranza')) await responder(deps, convRef, base, u.clienteId ? ackRecibo(leido) : 'Recibí tu imagen. ¿Me dices tu nombre y si tienes un crédito con Pagasi? Un asesor te atiende en breve.', ahora, { resumen: 'Mandó una imagen (posible comprobante).' });
-    return { empresa: u.empresa, comprobante: true };
+    // PAGASI 18 conserva su flujo y su bandeja actuales.
+    if (!clasificarAdjunto) {
+      await convRef.set({ atencion: 'comprobante', actualizado: ahora }, { merge: true });
+      if (base.modo === 'bot' && responde(deps, 'whatsappCobranza')) {
+        const mensaje = !u.clienteId ? 'Recibí tu imagen. ¿Me dices tu nombre y si tienes un crédito con Pagasi? Un asesor te atiende en breve.'
+          : esOtroDocumento ? 'Recibí tu imagen, pero no logro ver un pago en ella. Se la paso al equipo de Pagasi para que la revise; si era otra, envíame la foto del comprobante.' : ackRecibo(leido);
+        await responder(deps, convRef, base, mensaje, ahora, { resumen: 'Mandó una imagen (posible comprobante).' });
+      }
+      return { empresa: u.empresa, comprobante: true };
+    }
+    const porRevisar = !esOtroDocumento && (m.tipo === 'imagen' || tipoRecibo(medio ? medio.mime : m.medio.mime));
+    if (esComprobante || (porRevisar && !(conv && conv.atencion))) {
+      await convRef.set({ atencion: esComprobante ? 'comprobante' : 'adjunto_revisar', actualizado: ahora }, { merge: true });
+    }
+    if (base.modo === 'bot' && responde(deps, 'whatsappCobranza')) {
+      let mensaje = 'Recibí tu archivo. Queda en esta conversación.';
+      if (esComprobante) mensaje = leido.moneda ? ackRecibo(leido) : ACK_COMPROBANTE;
+      else if (porRevisar && u.clienteId) mensaje = 'Recibí tu archivo. No pude identificar un comprobante de pago. El equipo de Pagasi puede revisarlo aquí.';
+      else if (porRevisar) mensaje = 'Recibí tu archivo. ¿Me dices tu nombre y si tienes un crédito con Pagasi? Un asesor te atiende en breve.';
+      await responder(deps, convRef, base, mensaje, ahora, { resumen: esComprobante ? 'Envió un comprobante por revisar.' : porRevisar ? 'Envió un adjunto por clasificar.' : 'Envió un documento.' });
+    }
+    return { empresa: u.empresa, comprobante: !!esComprobante };
   }
 
   // Con una persona atendiendo, el asistente se calla; y si Patricia esta apagada, tambien

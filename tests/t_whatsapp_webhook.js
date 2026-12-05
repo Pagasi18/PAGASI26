@@ -216,14 +216,33 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   await procesar.procesarMensaje(Ab.deps, imgC('wamid.r2'));
   ok('recibo en bolívares: el monto no entra como dólares', Ab.db26._lista('comprobantes/')[0].monto === null && Ab.db26._lista('comprobantes/')[0].leido.monto === 24820 && Ab.db26._lista('comprobantes/')[0].fecha === HOY);
   const An = armar(); An.cerebroFalso.leerComprobante = async () => ({ esComprobante: false, monto: null, moneda: '', fecha: '', referencia: '', banco: '' });
+  let avisoCliente;
+  const leerOtro = An.cerebroFalso.leerComprobante;
+  An.cerebroFalso.leerComprobante = async x => { avisoCliente = x.clienteReportaPago; return leerOtro(); };
+  const wa26 = 'conversaciones/wa:+584141234567';
+  await An.db26.collection('conversaciones').doc('wa:+584141234567').collection('mensajes').doc('texto').set({ tipo: 'texto', texto: 'Ya pagué', direccion: 'entrante', autor: 'cliente', hora: AHORA });
   await procesar.procesarMensaje(An.deps, imgC('wamid.r3'));
-  ok('una foto que no es recibo (cédula, recaudos): NO entra a la lista de Cobranza, queda en el chat y se le avisa al cliente', An.db26._lista('comprobantes/').length === 0 && /no logro ver un pago/.test(An.enviados[0].t));
+  ok('decir que pagó ayuda a la lectura, pero una cédula queda solo en el chat y sin alerta de comprobante', avisoCliente === true
+    && An.db26._lista('comprobantes/').length === 0 && !!An.db26._store.get(wa26 + '/mensajes/wamid.r3').medio.url
+    && !An.db26._store.get(wa26).atencion && /Recibí tu archivo/.test(An.enviados[0].t));
   const Arep = armar(); Arep.cerebroFalso.leerComprobante = async () => ({ esComprobante: true, monto: 25, moneda: 'USD', fecha: '', referencia: '', banco: '' });
   await procesar.procesarMensaje(Arep.deps, imgC('wamid.rep')); await procesar.procesarMensaje(Arep.deps, imgC('wamid.rep'));
   ok('el mismo mensaje entregado dos veces: un solo comprobante', Arep.db26._lista('comprobantes/').length === 1);
   const Af = armar(); Af.cerebroFalso.leerComprobante = async () => { throw new Error('sin saldo'); };
   await procesar.procesarMensaje(Af.deps, imgC('wamid.r4'));
-  ok('si no se puede leer el recibo, entra igual a la bandeja', Af.db26._lista('comprobantes/').length === 1 && /Recibí tu comprobante/.test(Af.enviados[0].t));
+  const dudoso = Af.db26._lista('comprobantes/')[0];
+  ok('si falla la lectura, conserva el adjunto sin clasificar y avisa sin confirmarlo como comprobante', dudoso && dudoso.leido === null
+    && !!dudoso.fotoUrl && !!Af.db26._store.get(wa26 + '/mensajes/wamid.r4').medio.url
+    && Af.db26._store.get(wa26).atencion === 'adjunto_revisar' && /No pude identificar un comprobante/.test(Af.enviados[0].t));
+  ok('la asistencia no cuenta un adjunto dudoso como comprobante pendiente', (await procesar.contexto(Af.deps, '26', 'C26', HOY)).comprobantesPendientes === 0);
+  const A18 = armar();
+  await procesar.procesarMensaje(A18.deps, Object.assign(imgC('wamid.18'), { de: '584241112233' }));
+  ok('PAGASI 18 conserva el flujo anterior', A18.db18._lista('comprobantes/').length === 1
+    && A18.db18._store.get('conversaciones/wa:+584241112233').atencion === 'comprobante' && /Recibí tu comprobante/.test(A18.enviados[0].t));
+  const Apdf = armar(); Apdf.metaFalso.bajarMedio = async () => ({ bytes: Buffer.from('pdf'), mime: 'application/pdf' });
+  Apdf.cerebroFalso.leerComprobante = async () => ({ esComprobante: true, monto: 25, moneda: 'USD', fecha: HOY, referencia: 'PDF1', banco: '' });
+  await procesar.procesarMensaje(Apdf.deps, Object.assign(imgC('wamid.pdf'), { tipo: 'documento' }));
+  ok('el PDF de un pago entra como comprobante identificado', Apdf.db26._lista('comprobantes/')[0].leido.esComprobante === true);
   const Ad = armar(); Ad.cerebroFalso.leerComprobante = async () => ({ esComprobante: true, monto: 25, moneda: 'USD', fecha: '', referencia: 'R9', banco: '' });
   await procesar.procesarMensaje(Ad.deps, imgC('wamid.d1')); await procesar.procesarMensaje(Ad.deps, imgC('wamid.d2'));
   const dd = Ad.db26._lista('comprobantes/');
@@ -236,6 +255,8 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   const cerebroR = require('../functions/lib/cerebro');
   const lr = await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('a'), mime: 'image/png', fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ usage: {}, content: [{ type: 'tool_use', name: 'anotar_recibo', input: { es_comprobante: true, monto: 25.005, moneda: 'USD', fecha: 'ayer', referencia: '<b>12', banco: null } }] }) }) });
   ok('lo leído se limpia antes de guardarse', lr.monto === 25.01 && lr.fecha === '' && lr.referencia === 'b12' && lr.banco === '');
+  const ll = await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('a'), mime: 'image/png', fetchImpl: async () => ({ ok: true, json: async () => ({ usage: {}, content: [{ type: 'tool_use', name: 'anotar_recibo', input: { es_comprobante: null } }] }) }) });
+  ok('el lector conserva el resultado dudoso como null', ll.esComprobante === null);
   ok('un archivo que no se puede leer no llama a nadie', (await cerebroR.leerComprobante({ apiKey: 'x', bytes: Buffer.from('a'), mime: 'audio/ogg', fetchImpl: async () => { throw new Error('no'); } })) === null);
   // Cada compañía con sus propias cuentas: un cliente de la 26 nunca ve las de la 18
   const Ap = armar(); Ap.deps.cfg = Object.assign({}, Ap.deps.cfg, { datosPago: 'CUENTA-DE-LA-18', datosPago26: '' });
@@ -248,7 +269,7 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   A = armar();
   r = await procesar.procesarMensaje(A.deps, { metaId: 'wamid.img', de: '584141234567', nombre: 'María', tipo: 'imagen', texto: '', medio: { id: 'media9', mime: 'image/jpeg' }, hora: AHORA });
   const comps = A.db26._lista('comprobantes/');
-  ok('una imagen del cliente se sube a Storage, crea un comprobante pendiente y avisa al equipo', r.comprobante && A.subidos.length === 1 && comps.length === 1 && comps[0].estado === 'pendiente' && comps[0].origen === 'whatsapp' && comps[0].credId === 'M-1' && A.db26._store.get('conversaciones/wa:+584141234567').atencion === 'comprobante');
+  ok('sin lector, la imagen se guarda también como adjunto sin clasificar', !r.comprobante && A.subidos.length === 1 && comps.length === 1 && comps[0].leido === null && comps[0].credId === 'M-1' && A.db26._store.get(wa26).atencion === 'adjunto_revisar');
   const pv = meta.parsearWebhook({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { messages: [{ id: 'wamid.flow', from: '584141234567', timestamp: '1760796000', type: 'interactive', interactive: { type: 'nfm_reply', nfm_reply: { name: 'flow', response_json: JSON.stringify({ flow_token: 'comprobante', monto: '25 <b>dólares', foto: [{ id: 'mediaF', mime_type: 'image/jpeg', file_name: 'x.jpg' }] }) } } }] } }] }] }).mensajes[0];
   ok('la ventana del comprobante llega como una imagen con su monto limpio', pv.tipo === 'imagen' && pv.medio.id === 'mediaF' && pv.montoDicho === '25 bdólares' && /Monto: 25/.test(pv.texto));
   const pm = meta.parsearWebhook({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { messages: [{ id: 'wamid.flow2', from: '584141234567', type: 'interactive', interactive: { type: 'nfm_reply', nfm_reply: { response_json: 'esto no es json' } } }] } }] }] }).mensajes[0];
@@ -256,8 +277,8 @@ const msgTexto = (de, texto, id) => ({ metaId: id || 'wamid.in' + Math.random().
   const Av = armar();
   await procesar.procesarMensaje(Av.deps, Object.assign({}, pv, { hora: AHORA }));
   const compV = Av.db26._lista('comprobantes/');
-  ok('...y entra a la bandeja como pendiente con lo que dijo el cliente, sin registrar el pago', compV.length === 1 && compV[0].estado === 'pendiente' && compV[0].monto === null && compV[0].montoDicho === '25 bdólares');
-  ok('...y se le agradece sin pasar por el cerebro', A.enviados.length === 1 && /comprobante/.test(A.enviados[0].t) && A.cerebroFalso.ultimo === null);
+  ok('...y el monto escrito se conserva aunque el archivo quede sin clasificar', compV.length === 1 && compV[0].estado === 'pendiente' && compV[0].leido === null && compV[0].monto === null && compV[0].montoDicho === '25 bdólares');
+  ok('...y se acusa recibo del archivo sin pasar por el asistente de conversación', A.enviados.length === 1 && /Recibí tu archivo/.test(A.enviados[0].t) && A.cerebroFalso.ultimo === null);
   // cerebro caído
   A = armar(); A.cerebroFalso.falla = true;
   r = await procesar.procesarMensaje(A.deps, msgTexto('584141234567', 'hola', 'wamid.f1'));
