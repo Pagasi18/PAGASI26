@@ -2696,6 +2696,32 @@ DB.getNrosFactura = function(){
     var nros = {}; ds.forEach(function(d){ if(d.exists) Object.assign(nros, d.data().nros || {}); }); return nros;
   });
 };
+// Libro de Ventas: únicamente los bloques de producción. La consulta es de solo lectura.
+DB.getVentasImprenta = async function(periodo){
+  if(!db) throw new Error('Sin conexión');
+  var config = db.collection('config');
+  var prefijo = 'imprenta-emitidas-';
+  var resultados = await Promise.all([
+    config.orderBy(firebase.firestore.FieldPath.documentId()).startAt(prefijo + '0').endAt(prefijo + '9\uf8ff').get({ source: 'server' }),
+    config.doc('imprenta-nc').get({ source: 'server' })
+  ]);
+  var emitidas = {}, notas = {}, bloques = new Set();
+  resultados[0].forEach(function(doc){ if(/^imprenta-emitidas-\d+$/.test(doc.id)) Object.assign(emitidas, doc.data().f || {}); });
+  resultados[1].exists && Object.assign(notas, resultados[1].data().f || {});
+  Object.keys(emitidas).forEach(function(n){
+    var f = emitidas[n];
+    if(f.nc && f.nc.n && !notas[f.nc.n]) notas[f.nc.n] = Object.assign({ factura: n }, f.nc);
+    if(String(f.fe || '').slice(0, 7) === periodo) bloques.add(_impBloqueDoc(n));
+  });
+  Object.keys(notas).forEach(function(n){
+    var nc = notas[n];
+    if(nc.factura && String(nc.fe || '').slice(0, 7) === periodo) bloques.add(_impBloqueDoc(nc.factura));
+  });
+  var documentos = {};
+  var origenes = await Promise.all(Array.from(bloques, function(k){ return config.doc('imprenta-doc-' + k).get({ source: 'server' }); }));
+  origenes.forEach(function(doc){ if(doc.exists) Object.assign(documentos, doc.data().f || {}); });
+  return { emitidas: emitidas, notas: notas, documentos: documentos };
+};
 DB.numerarFacturas = function(ids){
   if(!db) return Promise.reject(new Error('sin conexión'));
   var refs = _nrosFacturaRefs(), cRef = db.collection('contadores').doc(_NROS_FACTURA_SERIE), lRef = refs[refs.length - 1];

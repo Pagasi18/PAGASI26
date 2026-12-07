@@ -149,7 +149,36 @@ async function verificarBolivares(){
     tardia && tardia.tarde && tardia.fechaDoc === '2026-10-02' && tardia.fechaReg === '2026-11-09' && tardia.total === 109344.15);
 }
 
-verificarBolivares().then(() => {
+async function verificarVentasDigitales(){
+  ctx._marcaEmpresa = () => ({ marca: '26' });
+  ctx.S.lbPeriodo = '2026-11';
+  ctx.S.facturas = [{ fechaEmision: '2026-11-10', numero: 'LOCAL', pagoId: 'PAG-sin-vinculo', total: 1000 }];
+  ctx.DB = { getVentasImprenta: async () => ({
+    emitidas: { 2: { c: '000343', fe: '2026-11-03', fc: '2026-10-31', bs: 116.43, ex: 10, gr: 90, iva: 14.4 },
+      3: { c: '000344', fe: '2026-10-28', ex: 3, gr: 50, iva: 8, bs: 61 }, 4: { c: '000345', fe: '2026-11-04', usd: 100, bs: 116 } },
+    notas: { 1: { factura: 3, c: '000900', fe: '2026-11-05' } },
+    documentos: { 2: JSON.stringify({ DocumentoElectronico: { Encabezado: {
+      IdentificacionDocumento: { NumeroDocumento: '0000000002' }, Comprador: { TipoIdentificacion: 'V', NumeroIdentificacion: '123', RazonSocial: 'Ana' },
+      Totales: { MontoExentoTotal: '10.00', MontoGravadoTotal: '90.00', TotalIVA: '14.40', MontoTotalConIVA: '114.40', TotalIGTF: '2.03' }
+    } } }) }
+  }) };
+  ok('ventas en Bs: espera la lectura de la imprenta', r("_lbDatos('ventas').consultaVentas.cargando"));
+  await new Promise(setImmediate);
+  const D = r("_lbDatos('ventas')"), [factura, incompleta, nota] = D.filas;
+  ok('ventas en Bs: usa fecha fiscal, control y valores originales, con IGTF aparte', factura.fechaDoc === '2026-11-03'
+    && factura.factura === '0000000002' && factura.control === '000343' && factura.rif === 'V-123'
+    && factura.total === 114.4 && factura.base === 90 && factura.iva === 14.4 && factura.igtf === 2.03);
+  ok('ventas en Bs: la nota va en su propio mes, negativa y con su propio control', nota.control === '000900'
+    && nota.ndnc === '0000000001' && nota.afectada === '0000000003' && nota.total === -61 && nota.iva === -8);
+  ok('ventas en Bs: los importes incompletos y facturas locales sin vínculo quedan señalados', incompleta.total === ''
+    && D.calc.totales.total === 53.4 && D.avisoBs.startsWith('Totales parciales') && D.calc.controles.some(x => /sin vínculo/.test(x.concepto)));
+  const h = r("lbHojaExcel('ventas', _lbDatos('ventas'))"), pdf = r("lbHtmlPdf('ventas', _lbDatos('ventas'))");
+  ok('ventas en Bs: conserva las 20 columnas y muestra control, montos y moneda en ambos archivos',
+    h.cols.length === 20 && h.rows[3][6] === 'Bolívares (Bs)' && h.rows.some(x => x[5]?.v === '000343' && x[9]?.v === 114.4)
+    && /Bolívares \(Bs\)/.test(pdf) && /000343/.test(pdf) && /114,40/.test(pdf));
+}
+
+verificarBolivares().then(verificarVentasDigitales).then(() => {
   console.log('\n' + pass + ' pruebas OK, ' + fail + ' fallas');
   if(fail) process.exitCode = 1;
 }).catch(error => { console.error(error); process.exitCode = 1; });

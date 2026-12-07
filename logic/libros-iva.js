@@ -197,6 +197,73 @@ function lbVentasFilas(facturas, periodo){
   return filas;
 }
 
+function _lbVentasDeImprenta(){
+  var empresa = typeof _marcaEmpresa === 'function' ? _marcaEmpresa() : null;
+  return !!empresa && empresa.marca === '26';
+}
+
+function lbVentasImprentaFilas(registro, periodo){
+  var emitidas = registro.emitidas || {}, docs = registro.documentos || {}, filas = [];
+  var numero = function(n){ return typeof _qbNroTxt === 'function' ? _qbNroTxt(n) : String(n).padStart(10, '0'); };
+  var agregar = function(n, comprobante, afectada){
+    var r = emitidas[afectada || n] || {}, signo = afectada ? -1 : 1;
+    if(!_lbEnPeriodo(comprobante.fe, periodo)) return;
+    var doc;
+    try { doc = JSON.parse(docs[afectada || n] || '{}').DocumentoElectronico; } catch(e){ doc = null; }
+    var h = (doc || {}).Encabezado || {}, t = h.Totales || {}, c = h.Comprador || {};
+    var id = h.IdentificacionDocumento || {};
+    var guardar = function(v){
+      if(v == null || (typeof v !== 'number' && typeof v !== 'string') || String(v).trim() === '') return '';
+      var x = Number(v);
+      return Number.isFinite(x) && x >= 0 ? x : '';
+    };
+    var ex = guardar(t.MontoExentoTotal), base = guardar(t.MontoGravadoTotal), iva = guardar(t.TotalIVA), total = guardar(t.MontoTotalConIVA);
+    var ig = guardar(t.TotalIGTF);
+    if(ex === '' || base === '' || iva === '' || total === ''){
+      ex = guardar(r.ex); base = guardar(r.gr); iva = guardar(r.iva);
+      total = [ex, base, iva].includes('') ? '' : _lbR2(ex + base + iva);
+      var bruto = guardar(r.bs);
+      ig = total !== '' && bruto !== '' && bruto >= total ? _lbR2(bruto - total) : '';
+    }
+    var control = String(comprobante.c || '').trim();
+    var aviso = !control ? 'Falta el número de control de la imprenta' : total === '' ? 'Faltan importes fiscales originales en Bs' : '';
+    if(aviso) ex = base = iva = total = ig = '';
+    var alic = base === '' || base === 0 ? '' : 0.16;
+    var nombre = c.RazonSocial || r.cli || comprobante.cli || '';
+    filas.push({ fechaDoc: comprobante.fe, quincena: _lbQuincena(comprobante.fe), nombre: nombre,
+      rif: c.NumeroIdentificacion ? _lbRifCliente((c.TipoIdentificacion || '') + c.NumeroIdentificacion) : '',
+      factura: afectada ? '' : (id.NumeroDocumento || numero(n)), control: control, ndnc: afectada ? numero(n) : '',
+      tipo: afectada ? '03-ANUL' : '01-REG', afectada: afectada ? (id.NumeroDocumento || numero(afectada)) : '',
+      total: total === '' ? '' : signo * total, exento: ex === '' ? '' : signo * ex, base: base ? signo * base : '',
+      iva: iva === '' ? '' : signo * iva, alic: alic, igtf: ig ? signo * ig : '', exportacion: '', ret: '', avisoBs: aviso
+    });
+  };
+  Object.keys(emitidas).forEach(function(n){ agregar(n, emitidas[n], ''); });
+  Object.keys(registro.notas || {}).forEach(function(n){
+    var nota = registro.notas[n]; agregar(n, nota, String(nota.factura || '?'));
+  });
+  filas.sort(function(a,b){ return a.fechaDoc.localeCompare(b.fechaDoc) || a.tipo.localeCompare(b.tipo) || (a.factura || a.ndnc).localeCompare(b.factura || b.ndnc); });
+  filas.forEach(function(f,i){ f.oper = i + 1; });
+  return filas;
+}
+
+var _lbVentasImprenta = Object.create(null);
+function _lbConsultarVentasImprenta(periodo){
+  if(_lbVentasImprenta[periodo]) return _lbVentasImprenta[periodo];
+  var consulta = _lbVentasImprenta[periodo] = { cargando: true };
+  Promise.resolve().then(function(){ return DB.getVentasImprenta(periodo); }).then(function(datos){ consulta.datos = datos; })
+    .catch(function(){ consulta.error = true; }).then(function(){
+      consulta.cargando = false;
+      if(typeof document !== 'undefined' && S.lbPeriodo === periodo) _lbRepintar('ventas');
+    });
+  return consulta;
+}
+
+function lbActualizarVentasImprenta(){
+  delete _lbVentasImprenta[_lbEstado('ventas').periodo];
+  _lbRepintar('ventas');
+}
+
 function lbVentasCalculo(filas, periodo, resumenDe){
   var enQ = function(f){ return resumenDe === 'MES' || String(f.quincena) === String(resumenDe); };
   var T = { total: _lbSuma(filas, 'total'), exento: _lbSuma(filas, 'exento'), exportacion: _lbSuma(filas, 'exportacion'), base: _lbSuma(filas, 'base'), iva: _lbSuma(filas, 'iva'), ret: _lbSuma(filas, 'ret'), igtf: _lbSuma(filas, 'igtf') };
@@ -277,7 +344,7 @@ function _lbCargarTasasCompras(fechas){
 
 // Lo que se ve y se exporta
 function _lbDatos(tipo){
-  var st = _lbEstado(tipo), filas, calc, avisoBs = '', tasasCargando = false;
+  var st = _lbEstado(tipo), filas, calc, avisoBs = '', tasasCargando = false, consultaVentas = null;
   if(tipo === 'compras'){
     var docs = lbComprasDocumentos(S.egresos || []);
     var todas = lbComprasFilas(docs, st.periodo, _lbCfg);
@@ -301,11 +368,26 @@ function _lbDatos(tipo){
       });
     }
     calc.faltanMes = todas.filter(function(f){ return f.faltan.length; }).length; calc.totalMes = todas.length;
+  } else if(_lbVentasDeImprenta()){
+    consultaVentas = _lbConsultarVentasImprenta(st.periodo);
+    var fuente = consultaVentas.datos;
+    var fiscales = fuente ? lbVentasImprentaFilas(fuente, st.periodo) : [];
+    filas = lbFiltrar(fiscales, st.q, 'todos'); calc = lbVentasCalculo(filas, st.periodo, st.resumenDe); calc.totalMes = fiscales.length;
+    var incompletasV = fiscales.filter(function(f){ return f.avisoBs; });
+    if(consultaVentas.cargando) avisoBs = 'Consultando los documentos emitidos en producción.';
+    else if(consultaVentas.error) avisoBs = 'No se pudo leer la imprenta. Actualiza el libro para volver a consultar.';
+    else if(incompletasV.length) avisoBs = 'Totales parciales. Hay ' + incompletasV.length + ' documento(s) sin datos fiscales completos.';
+    incompletasV.forEach(function(f){ calc.controles.push({ concepto: (f.factura || f.ndnc) + ' · ' + _lbFechaVE(f.fechaDoc), estado: f.avisoBs }); });
+    if(fuente){
+      var pagosEmitidos = new Set(Object.values(fuente.emitidas).map(function(f){ return String(f.pago || ''); }).filter(Boolean));
+      var sinVinculo = (S.facturas || []).filter(function(f){ return f && !f.anulada && _lbEnPeriodo(f.fechaEmision, st.periodo) && !pagosEmitidos.has(String(f.pagoId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 50)); }).length;
+      if(sinVinculo) calc.controles.push({ concepto: 'Facturas del registro anterior sin vínculo a imprenta', estado: 'REVISAR: ' + sinVinculo + ' fuera de los totales' });
+    }
   } else {
     var todasV = lbVentasFilas(S.facturas || [], st.periodo);
     filas = lbFiltrar(todasV, st.q, 'todos'); calc = lbVentasCalculo(filas, st.periodo, st.resumenDe); calc.totalMes = todasV.length;
   }
-  return { st: st, filas: filas, calc: calc, avisoBs: avisoBs, tasasCargando: tasasCargando, filtrado: !!(st.q || st.filtro !== 'todos'), empresa: (typeof getEmpresa === 'function' ? getEmpresa() : {}) || {} };
+  return { st: st, filas: filas, calc: calc, avisoBs: avisoBs, tasasCargando: tasasCargando, consultaVentas: consultaVentas, filtrado: !!(st.q || st.filtro !== 'todos'), empresa: (typeof getEmpresa === 'function' ? getEmpresa() : {}) || {} };
 }
 
 var _LB_COLS = {
@@ -332,8 +414,8 @@ var _LB_COLS = {
     titulo: 'LIBRO DE VENTAS (Art. 70, 72, 76, 77 y 78 del Reglamento de la Ley de IVA)', resumenCols: ['Concepto', 'Base Imponible', 'Débito Fiscal', 'IVA Retenido por Clientes'], resumenKeys: ['base', 'debito', 'retenido'], notas: LB_NOTAS_VENTAS
   }
 };
-function _lbMonedaLibro(tipo){ return tipo === 'compras' ? 'Bolívares (Bs)' : 'Dólares (USD)'; }
-function _lbMontoLibro(tipo, v){ return tipo === 'compras' ? _lbFmtBs(v) : fmt(v); }
+function _lbMonedaLibro(tipo){ return tipo === 'compras' || _lbVentasDeImprenta() ? 'Bolívares (Bs)' : 'Dólares (USD)'; }
+function _lbMontoLibro(tipo, v){ return tipo === 'compras' || _lbVentasDeImprenta() ? _lbFmtBs(v) : fmt(v); }
 function _lbEtiquetaTotales(D){ return D.avisoBs ? 'TOTALES PARCIALES' : 'TOTALES'; }
 function _lbCeldaHtml(v, t, tipo){
   if(v === '' || v == null) return '';
@@ -361,7 +443,7 @@ function _lbCuerpoHtml(tipo){
       + '<button class="btn btn-g btn-sm" style="padding:3px 9px;font-size:11px" onclick="lbCompletar(\'' + f.clave + '\')">' + (falta ? '✎ Completar' : '✎ Editar') + '</button></td>' : '') + '</tr>';
   }).join('');
   var vacio = !D.filas.length ? '<tr><td colspan="' + (C.cols.length + 1) + '" style="padding:22px;text-align:center;color:var(--ink3);font-size:12px">'
-    + (D.calc.totalMes ? 'Nada coincide con la búsqueda.' : (tipo === 'ventas' ? 'No hay facturas emitidas en ' + _lbPeriodoVE(D.st.periodo) + '. Las facturas se generan desde el detalle de cada pago.' : 'No hay facturas de proveedor en ' + _lbPeriodoVE(D.st.periodo) + '. Las compras de motos, la nómina y las comisiones no van al Libro de Compras.')) + '</td></tr>' : '';
+    + (D.calc.totalMes ? 'Nada coincide con la búsqueda.' : (tipo === 'ventas' ? (D.avisoBs || 'No hay facturas emitidas en ' + _lbPeriodoVE(D.st.periodo) + '.') : 'No hay facturas de proveedor en ' + _lbPeriodoVE(D.st.periodo) + '. Las compras de motos, la nómina y las comisiones no van al Libro de Compras.')) + '</td></tr>' : '';
   var tot = '<tr>' + C.cols.map(function(c, i){
     var td = 'padding:7px;border:1px solid var(--rim);font-weight:800;background:rgba(16,185,129,.08);font-size:11px;';
     if(i === C.totales.iTxt) return '<td style="' + td + 'text-align:right">' + _lbEtiquetaTotales(D) + '</td>';
@@ -383,7 +465,7 @@ function _lbCuerpoHtml(tipo){
     + '<div style="overflow-x:auto;border:1px solid var(--rim);border-radius:10px"><table id="lb-tabla-' + tipo + '" style="border-collapse:collapse;width:100%">' + '<thead>' + grupos + enc + '</thead><tbody>' + (vacio || cuerpo) + tot + '</tbody></table></div>'
     + '<div style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;margin-top:14px">'
     +   '<div><div style="font-size:12px;font-weight:800;margin-bottom:6px">RESUMEN – Período ' + _lbPeriodoVE(D.st.periodo) + resDe + '</div><div style="font-size:10.5px;color:var(--ink3);margin:-3px 0 6px">Art. 72 RLIVA: debe coincidir con la Declaración de IVA – Forma 30</div>' + resumen
-    +     (tipo === 'ventas' && D.calc.totales.igtf ? '<div style="font-size:11px;color:var(--ink3);margin-top:6px">IGTF percibido en estas facturas (no forma parte del libro de IVA): <b>' + fmt(D.calc.totales.igtf) + '</b></div>' : '') + '</div>'
+    +     (tipo === 'ventas' && D.calc.totales.igtf ? '<div style="font-size:11px;color:var(--ink3);margin-top:6px">IGTF percibido en estas facturas (no forma parte del libro de IVA): <b>' + _lbMontoLibro(tipo, D.calc.totales.igtf) + '</b></div>' : '') + '</div>'
     +   '<div><div style="font-size:12px;font-weight:800;margin-bottom:6px">CONTROLES</div><div style="height:15px"></div>' + controles + '</div>'
     + '</div>'
     + '<details style="margin-top:14px"><summary style="cursor:pointer;font-size:12px;font-weight:800;color:var(--ink2)">NOTAS (base legal)</summary><ul style="margin:8px 0 0 18px;font-size:11px;color:var(--ink3);line-height:1.55">'
@@ -405,7 +487,7 @@ function _lbRender(tipo){
     : '';
   return '<div class="card" style="margin-bottom:14px">'
     + '<div class="ch" style="flex-wrap:wrap;gap:10px"><div><div class="ct">' + (tipo === 'compras' ? 'Libro de Compras' : 'Libro de Ventas') + '</div><div class="cs">' + _lbEsc(C.titulo.replace(/^LIBRO DE (COMPRAS|VENTAS) /, '')) + ' · ' + _lbMonedaLibro(tipo) + '</div></div>'
-    +   '<div style="display:flex;gap:6px;margin-left:auto"><button class="btn btn-g btn-sm" onclick="lbExportar(\'' + tipo + '\',\'excel\')">⬇ Excel</button><button class="btn btn-g btn-sm" onclick="lbExportar(\'' + tipo + '\',\'pdf\')">📄 PDF</button></div></div>'
+    +   '<div style="display:flex;gap:6px;margin-left:auto">' + (tipo === 'ventas' && _lbVentasDeImprenta() ? '<button class="btn btn-g btn-sm" onclick="lbActualizarVentasImprenta()">Actualizar imprenta</button>' : '') + '<button class="btn btn-g btn-sm" onclick="lbExportar(\'' + tipo + '\',\'excel\')">⬇ Excel</button><button class="btn btn-g btn-sm" onclick="lbExportar(\'' + tipo + '\',\'pdf\')">📄 PDF</button></div></div>'
     + '<div style="display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:12px;margin:2px 0 12px;padding:10px 12px;background:var(--gs);border-radius:9px">'
     +   '<span style="color:var(--ink3)">Empresa</span><b>' + _lbEsc(emp.nombre || '') + '</b>'
     +   '<span style="color:var(--ink3)">RIF</span><b>' + _lbEsc(emp.rif || '—') + '</b>'
@@ -804,7 +886,7 @@ function lbHojaExcel(tipo, D){
     var t = r.concepto === 'TOTAL';
     fila(['', '', '', { v: r.concepto, s: t ? 'totalEtiqueta' : 'texto' }].concat(C.resumenKeys.map(function(k){ return r[k] === '' ? { v: '', s: t ? 'totalMonto' : 'texto' } : { v: r[k], s: t ? 'totalMonto' : 'monto' }; })));
   });
-  if(tipo === 'ventas' && D.calc.totales.igtf) fila(['', '', '', { v: 'IGTF percibido en estas facturas (no forma parte del libro de IVA): ' + fmt(D.calc.totales.igtf), s: 'nota' }]);
+  if(tipo === 'ventas' && D.calc.totales.igtf) fila(['', '', '', { v: 'IGTF percibido en estas facturas (no forma parte del libro de IVA): ' + _lbMontoLibro(tipo, D.calc.totales.igtf), s: 'nota' }]);
   fila([]);
   fila(['', '', '', { v: 'CONTROLES', s: 'negrita' }]);
   D.calc.controles.forEach(function(c){ fila(['', '', '', { v: c.concepto, s: 'texto' }, { v: c.estado, s: /^(OK|CUADRA)$/.test(c.estado) ? 'textoCentro' : 'marca' }]); });
@@ -831,7 +913,7 @@ function lbHtmlPdf(tipo, D){
   h += '<div style="display:flex;gap:18px;margin-top:12px;align-items:flex-start;break-inside:avoid"><div style="flex:1.6"><div style="font-size:9px;font-weight:800;margin-bottom:4px">RESUMEN – Período ' + _lbPeriodoVE(D.st.periodo) + (D.st.resumenDe === 'MES' ? ' (mes completo)' : ', quincena ' + D.st.resumenDe) + ' · Art. 72 RLIVA</div>'
     + '<table style="border-collapse:collapse;width:100%"><tr>' + C.resumenCols.map(function(x, i){ return '<th style="' + th + ';text-align:' + (i ? 'right' : 'left') + '">' + x + '</th>'; }).join('') + '</tr>'
     + D.calc.resumen.map(function(r){ var t = r.concepto === 'TOTAL'; return '<tr><td style="' + td + (t ? ';font-weight:800' : '') + '">' + _lbEsc(r.concepto) + '</td>' + C.resumenKeys.map(function(k){ return '<td style="' + td + ';text-align:right' + (t ? ';font-weight:800' : '') + '">' + (r[k] === '' ? '' : cel(r[k], 'm')) + '</td>'; }).join('') + '</tr>'; }).join('')
-    + '</table>' + (tipo === 'ventas' && D.calc.totales.igtf ? '<div style="font-size:7.5px;margin-top:4px">IGTF percibido (no forma parte del libro de IVA): ' + fmt(D.calc.totales.igtf) + '</div>' : '') + '</div>'
+    + '</table>' + (tipo === 'ventas' && D.calc.totales.igtf ? '<div style="font-size:7.5px;margin-top:4px">IGTF percibido (no forma parte del libro de IVA): ' + _lbMontoLibro(tipo, D.calc.totales.igtf) + '</div>' : '') + '</div>'
     + '<div style="flex:1"><div style="font-size:9px;font-weight:800;margin-bottom:4px">CONTROLES</div><table style="border-collapse:collapse;width:100%">'
     + D.calc.controles.map(function(c){ var ok = /^(OK|CUADRA)$/.test(c.estado) || /elija/.test(c.estado); return '<tr><td style="' + td + '">' + _lbEsc(c.concepto) + '</td><td style="' + td + ';font-weight:800;color:' + (ok ? '#047857' : '#b91c1c') + '">' + _lbEsc(c.estado) + '</td></tr>'; }).join('')
     + '</table></div></div>';
@@ -842,8 +924,9 @@ function lbHtmlPdf(tipo, D){
 function lbExportar(tipo, formato){
   var D = _lbDatos(tipo);
   if(D.tasasCargando){ toast('Espera a que termine la consulta de tasas BCV para descargar el libro.', 'info'); return; }
+  if(D.consultaVentas && !D.consultaVentas.datos){ toast(D.avisoBs, 'info'); return; }
   var nombre = (tipo === 'compras' ? 'Libro_de_Compras_' : 'Libro_de_Ventas_') + (D.empresa.nombre ? String(D.empresa.nombre).replace(/[^\wÑñ]+/g, '_').replace(/_+$/, '') + '_' : '') + D.st.periodo;
-  if(tipo === 'compras') nombre += '_Bs';
+  if(tipo === 'compras' || _lbVentasDeImprenta()) nombre += '_Bs';
   if(formato === 'excel') return xlsxEscribir(nombre + '.xlsx', [lbHojaExcel(tipo, D)]);
   _abrirVentanaImpresion((tipo === 'compras' ? 'Libro de Compras ' : 'Libro de Ventas ') + _lbPeriodoVE(D.st.periodo), lbHtmlPdf(tipo, D), { horizontal: true });
 }
