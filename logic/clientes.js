@@ -1052,7 +1052,7 @@ function getMoraMensual(){
 // ══════════════════════════════════════════
 // DASHBOARD ESPECIALIZADO PARA EMPLEADO
 // ══════════════════════════════════════════
-function empleadoDashHTML(logoNavidad = ''){
+function empleadoDashHTML(){
   const me = (S.currentUser && S.currentUser.nombre) || 'Empleado';
   const rol = (S.currentUser && S.currentUser.rol) || 'Empleado';
   const hoy = new Date();
@@ -1150,7 +1150,6 @@ function empleadoDashHTML(logoNavidad = ''){
   );
 
   return `<div class="page">
-  ${logoNavidad}
 
   <!-- ══ HERO HEADER ══ -->
   <div style="background:linear-gradient(135deg,var(--p1) 0%,var(--p2) 100%);color:#fff;border-radius:16px;padding:20px 22px;margin-bottom:14px;box-shadow:0 8px 32px rgba(37,99,235,.18);position:relative;overflow:hidden">
