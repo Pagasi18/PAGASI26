@@ -283,7 +283,7 @@ function imprentaNotaCredito(o){
   return doc;
 }
 
-// ══════════════ Pantalla: Reportes → Exportar a QuickBooks (vistas 03 y 04), solo administradores de PAGASI 26 ══════════════
+// ══════════════ Pantalla: Finanzas → Imprenta, solo administradores de PAGASI 26 ══════════════
 var _imp = { url: null, cfg: null, cargando: false, salida: '', ultimo: null, emitidas: null, docs: [], lote: false };
 // PRODUCCIÓN (3-dic-2026, la imprenta: "utilice las credenciales de producción"). El ambiente se guarda en
 // config/imprenta.ambiente y lo cambia un administrador escribiendo la palabra PRODUCCION: en producción cada
@@ -348,7 +348,38 @@ function _impCargarCfg(){
     .then(function(){ return _impCargarEmitidas().catch(function(e){ console.warn('[Imprenta] No se pudo leer lo emitido:', e && e.message); }); })
     .then(function(){ _imp.cargando = false; _impRepintar(); });
 }
-function _impRepintar(){ var el = document.getElementById('imp-caja'); if(el) el.outerHTML = imprentaCajaHtml(); }
+function _impRepintar(docs){ var el = document.getElementById('imp-caja'); if(el) el.outerHTML = imprentaCajaHtml(docs); }
+function _impPeriodoNormal(v){ return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || '')); }
+function _impDocumentosPeriodo(periodo){
+  var F = qbFacturas(Object.assign(_qbCtxNros(), {periodo: periodo}));
+  var idx = _qbIndiceClientes(S.clientes || []), clientes = new Map();
+  (F.credsFacturados || []).forEach(function(c){
+    var ficha = _qbClienteDe(c, idx);
+    clientes.set(String(c.id), (ficha && ficha.ficha && ficha.ficha.nombre) || c.cli || '');
+  });
+  return F.docs.concat(F.contado).map(function(d){ return Object.assign({}, d, {cliente: clientes.get(String(d.cred)) || ''}); });
+}
+function _impRepintarPeriodo(){
+  if(_impPeriodoNormal(_imp.periodo) && typeof document !== 'undefined' && document.getElementById('imp-caja')){
+    _impRepintar(_impDocumentosPeriodo(_imp.periodo));
+  }
+}
+function imprentaCambiarPeriodo(v){
+  if(!imprentaActiva() || !_impPeriodoNormal(v)) return;
+  S.imprentaPeriodo = v; _imp.periodo = v;
+  _impRepintarPeriodo();
+}
+function _renderImprenta(){
+  if(!imprentaActiva()) return '';
+  var periodo = _impPeriodoNormal(S.imprentaPeriodo) ? S.imprentaPeriodo : _tasasHoy().slice(0, 7);
+  _imp.periodo = periodo;
+  _qbCargarNros();
+  return '<section class="card" style="margin-bottom:14px"><div class="ch"><div><div class="ct">Imprenta</div>'
+    + '<div class="cs">Facturación fiscal · The Factory HKA</div></div>'
+    + '<label for="imp-periodo">Mes de los cobros <input class="fi" id="imp-periodo" type="month" value="' + periodo + '" onchange="imprentaCambiarPeriodo(this.value)"></label></div>'
+    + '<p style="font-size:11px;color:var(--ink3)">El mes filtra la lista de estado. La emisión en lote y el ensayo abarcan todas las facturas numeradas pendientes.</p>'
+    + imprentaCajaHtml(_impDocumentosPeriodo(periodo)) + '</section>';
+}
 function imprentaCajaHtml(docs){
   if(!imprentaActiva()) return '';
   if(docs) _imp.docs = docs;
@@ -399,7 +430,7 @@ function _impEstadoHtml(){
   var total = Object.keys(E).length, porNro = {}; docs.forEach(function(d){ porNro[parseInt(d.numero, 10)] = d; });
   var fact = docs.filter(function(d){ return imprentaUsdFiscal(d) > 0.004 || E[parseInt(d.numero, 10)]; });
   // Las emitidas de este mes cuyo cobro ya no está en el 03 (se eliminó): siguen existiendo en la imprenta
-  var per = (_imp.docs && _imp.docs[0] && String(_imp.docs[0].fecha || '').slice(0, 7)) || '';
+  var per = _imp.periodo || (_imp.docs && _imp.docs[0] && String(_imp.docs[0].fecha || '').slice(0, 7)) || '';
   Object.keys(E).forEach(function(n){ var r = E[n]; if(!porNro[n] && per && String(r.fc || r.fe || '').slice(0, 7) === per) fact.push({ numero: _qbNroTxt(n), cliente: r.cli || '', lineas: [], _sinCobro: true }); });
   fact.sort(function(a, b){ return parseInt(a.numero, 10) - parseInt(b.numero, 10); });
   var em = fact.filter(function(d){ return E[parseInt(d.numero, 10)]; }), nc = em.filter(function(d){ return imprentaRequiereNC(E[parseInt(d.numero, 10)], d._sinCobro ? null : d); });

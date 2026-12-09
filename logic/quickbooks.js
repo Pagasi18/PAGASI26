@@ -1338,7 +1338,6 @@ function _qbCuerpoHtml(D){
     +     (tipo === 'compras' ? '<button class="btn btn-p btn-sm" onclick="qbZipFacturasProveedor()" title="Un PDF por cada factura, todos dentro de un zip, para subirlos a QuickBooks">🗜 ZIP: un PDF por factura</button>' : '')
     +     '<button class="btn btn-g btn-sm" onclick="qbExportar(\'' + tipo + '\',\'pdf\')">📄 PDF</button></div></div>'
     + ((tipo === 'facturas' || tipo === 'contado' || tipo === 'compras') && typeof cierreBarraHtml === 'function' ? cierreBarraHtml(D.st.periodo) : '')
-    + ((tipo === 'facturas' || tipo === 'contado') && typeof imprentaCajaHtml === 'function' ? imprentaCajaHtml((D.facturas.docs || []).concat(D.facturas.contado || [])) : '')
     + (tipo === 'facturas' ? '<details id="qb-detalle-facturas"><summary style="cursor:pointer;font-size:12px;font-weight:800;padding:8px 0">Ver / ocultar tabla de facturas (' + V.docs + ')</summary>' : '')
     + _qbTablaHtml(D, tipo, V)
     + (tipo === 'facturas' ? '</details>' : '')
@@ -1384,7 +1383,7 @@ function _qbRepintar(){ var el = document.getElementById('qb-cuerpo'); if(el) el
 // tenía: los <details> abiertos y el foco y el cursor en el buscador
 function _qbRepintarTodo(){
   var el = (typeof document !== 'undefined') ? document.getElementById('qb-panel') : null;
-  if(!el) return;
+  if(!el){ if(typeof _impRepintarPeriodo === 'function') _impRepintarPeriodo(); return; }
   var abiertos = [].map.call(el.querySelectorAll('details'), function(d){ return d.open; });
   var buscar = document.getElementById('qb-buscar'), foco = !!buscar && document.activeElement === buscar, pos = foco ? buscar.selectionStart : 0, val = foco ? buscar.value : null;
   el.outerHTML = _renderQuickBooks();

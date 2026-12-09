@@ -81,7 +81,23 @@ ok('producción: solo autenticarse y dos consultas; ninguna ruta de emisión, an
 ok('las claves son secretos del servidor: no hay ninguna escrita en el repo ni en el panel', /usuario: env\[A\.usuario\], clave: env\[A\.clave\]/.test(w) && !/_tfhka/.test(todo) && !/HKA_CLAVE\s*=\s*['"]/.test(todo) && !/clave:\s*['"]/.test(im));
 ok('antes de tocar la imprenta el servidor comprueba que quien llama es un Administrador del panel', /if \(!\(await esAdminDelPanel\(request\)\)\) return sale\(/.test(w) && w.indexOf('esAdminDelPanel(request)))')<w.indexOf("accion === 'emitir'") && /txt\('rol'\) === 'Administrador'/.test(w));
 ok('el token de la imprenta se guarda y se reutiliza; nunca se devuelve al panel', /hasta: Date\.now\(\) \+ 11 \* 3600 \* 1000/.test(w) && !/respuesta: \{[^}]*token/.test(w));
-ok('la caja solo sale en PAGASI 26, a administradores, en las vistas 03 y 04, y no se traduce', /m\.marca === '26'\) && typeof isAdminUser === 'function' && isAdminUser\(\)/.test(im) && /\(tipo === 'facturas' \|\| tipo === 'contado'\) && typeof imprentaCajaHtml === 'function'/.test(src('logic/quickbooks.js')) && /id="imp-caja" data-noi18n/.test(im));
+ok('Imprenta conserva el acceso de administrador y tiene pestaña propia, fuera de QuickBooks', /m\.marca === '26'\) && typeof isAdminUser === 'function' && isAdminUser\(\)/.test(im) && !/imprentaCajaHtml\(/.test(src('logic/quickbooks.js')) && /tab==='imprenta'.*_renderImprenta\(\)/.test(src('modules/reportes.js')) && /id="imp-caja" data-noi18n/.test(im));
+{
+  const vm = require('node:vm');
+  const c = {id:'CRED-1',cli:'CLIENTE'}, meses = [];
+  const sesion = {S:{qbPeriodo:'2026-09'}, _tasasHoy:()=> '2026-12-09',
+    _marcaEmpresa:()=>({marca:'26'}), isAdminUser:()=>true,
+    _qbCargarNros:()=>{}, _qbCtxNros:()=>({creds:[c],nros:{}}),
+    qbFacturas:x=>{ meses.push(x.periodo); return {docs:[{numero:'0000000001',cred:c.id}],contado:[],credsFacturados:[c]}; },
+    _qbIndiceClientes:()=>({}), _qbClienteDe:()=>({ficha:{nombre:'CLIENTE DE PRUEBA'}})};
+  vm.createContext(sesion); vm.runInContext(im,sesion);
+  ok('pestaña independiente usa su propio mes y mantiene nombre y número del documento original',
+    sesion._renderImprenta().includes('imp-periodo') && meses[0] === '2026-12' &&
+    sesion._imp.docs[0].cliente === 'CLIENTE DE PRUEBA' && sesion._imp.docs[0].numero === '0000000001' &&
+    sesion.S.qbPeriodo === '2026-09');
+  sesion.isAdminUser = ()=>false;
+  ok('Imprenta no renderiza controles para usuarios sin rol administrador', sesion._renderImprenta() === '');
+}
 ok('admin.html carga imprenta.js después de quickbooks.js', (()=>{ const h=src('admin.html'); const a=h.indexOf('logic/quickbooks.js'), b=h.indexOf('logic/imprenta.js'); return a>0 && b>a; })());
 ok('cada envío, nota de crédito y anulación queda en la bitácora del sistema', /_impBitacora\('imprenta_factura'/.test(im) && /_impBitacora\('imprenta_nota_credito'/.test(im) && /_impBitacora\('imprenta_anulacion'/.test(im) && /logActividad\(accion, 'imprenta'/.test(im));
 ok('reintentos como pide la imprenta: 204 y 500 a los 30, 60 y 120 s; un 201 (duplicado) nunca', /var IMPRENTA_ESPERAS = \[30, 60, 120\];/.test(im) && /cod === '204' \|\| cod === '500'/.test(im));

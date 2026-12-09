@@ -194,6 +194,7 @@ PG.reportes = function(){
     {k:'libroventas', lbl:'Libro de Ventas', sub:'IVA · facturas emitidas'},
     {k:'librocompras', lbl:'Libro de Compras', sub:'IVA · facturas de proveedores'},
     {k:'quickbooks', lbl:'Exportar a QuickBooks', sub:'Clientes · facturas · proveedores'},
+    ...(typeof imprentaActiva === 'function' && imprentaActiva() ? [{k:'imprenta', lbl:'Imprenta', sub:'Facturación fiscal · The Factory HKA'}] : []),
     {k:'contador', lbl:'📋 Contador', sub:'Reporte semanal · Tributario'},
     {k:'coromoto', lbl:'Coromoto', sub:'Libro contable · estados financieros'}
   ];
@@ -966,6 +967,8 @@ PG.reportes = function(){
   ${tab==='librocompras' ? _renderLibroCompras() : ''}
 
   ${tab==='quickbooks' ? (typeof _renderQuickBooks==='function' ? _renderQuickBooks() : '') : ''}
+
+  ${tab==='imprenta' && typeof _renderImprenta === 'function' ? _renderImprenta() : ''}
 
   ${tab==='contador' ? _renderTabContador({
     pagosConf, credsActivos, credsMora, credsComp,
