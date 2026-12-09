@@ -102,6 +102,35 @@ function _qbcYa(periodo, cual){ var b = _qbcBajados[periodo]; return (b && b !==
 function qbControlNuevos(asientos, ya){ return (asientos || []).filter(function(a){ return !ya || ya[a.nro] == null; }); }
 function qbControlCambiados(asientos, ya){ return (asientos || []).filter(function(a){ return ya && ya[a.nro] != null && Math.abs((+ya[a.nro] || 0) - a.monto) > 0.004; }); }
 
+// Se revisa una vez por asiento, no una vez por línea (Debe y Haber comparten número).
+function qbControlNumerosInvalidos(asientos){
+  var vistos = new Set(), problemas = new Set();
+  (asientos || []).forEach(function(a){
+    var numero = String(a.nro || '').trim().toUpperCase();
+    if(!numero || vistos.has(numero)) problemas.add(numero || '(sin número)');
+    vistos.add(numero);
+  });
+  return Array.from(problemas);
+}
+
+// La vista puede tener un historial en caché. La selección definitiva y su registro
+// se hacen juntos en el servidor, antes de crear el archivo y sin cambiar su numeración.
+function qbControlReservarTransferencias(firestore, periodo, asientos){
+  var ref = firestore.collection('config').doc('qb-control-' + periodo);
+  return firestore.runTransaction(function(tx){
+    return tx.get(ref).then(function(snap){
+      var historial = (snap.exists ? snap.data() : {}) || {};
+      var ya = historial.concesionarios || {};
+      var as = qbControlNuevos(asientos, ya), t = qbControlTotales(as);
+      if(qbControlNumerosInvalidos(asientos).length) throw new Error('Hay números de asiento repetidos o vacíos');
+      if(Math.abs(t.debe - t.haber) >= 0.005) throw new Error('El debe y el haber no cuadran');
+      var nuevos = Object.fromEntries(as.map(function(a){ return [a.nro, a.monto]; }));
+      if(as.length) tx.set(ref, {concesionarios: nuevos}, {merge: true});
+      return {asientos: as, historial: Object.assign({}, ya, nuevos)};
+    });
+  });
+}
+
 // ── Pantalla: debajo de Exportar a QuickBooks ──
 function qbControlActivo(){ return typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo(); }
 function _qbcConcDe(m){
@@ -133,6 +162,8 @@ function qbControlHtml(D){
   if(t.sinNumero) avisos.push(t.sinNumero + ' cobro(s) todavía sin N° de factura: su asiento sale con el número del cobro. Numéralos antes de bajar el archivo.');
   if(t.sinCuenta) avisos.push(t.sinCuenta + ' asiento(s) con una cuenta de banco que no está en la plantilla del contador: salen con el nombre de la cuenta del sistema.');
   if(t.sinNombre) avisos.push(t.sinNombre + ' asiento(s) sin nombre de cliente o de concesionario.');
+  var invalidos = qbControlNumerosInvalidos(X.asientos);
+  if(invalidos.length) avisos.push('Números de asiento repetidos o vacíos: ' + invalidos.slice(0, 8).join(', ') + '. Revisa antes de exportar.');
   _qbcLeerBajados(X.periodo);
   var yaA = _qbcYa(X.periodo, 'amortizacion'), yaC = _qbcYa(X.periodo, 'concesionarios');
   var nA = yaA ? qbControlNuevos(X.amortizacion, yaA).length : null, nC = yaC ? qbControlNuevos(X.concesionarios, yaC).length : null;
@@ -160,20 +191,19 @@ function qbControlHtml(D){
 function qbControlDescargar(cual, soloNuevo){
   cual = cual === 'concesionarios' ? 'concesionarios' : 'amortizacion';
   var X = _qbcDatos(); if(!X){ toast('No se pudo calcular', 'error'); return; }
+  if(cual === 'concesionarios' && soloNuevo) return _qbcDescargarTransferenciasNuevas(X);
   var ya = _qbcYa(X.periodo, cual), nombre = cual === 'concesionarios' ? 'transferencias a concesionarios' : 'amortizaciones de clientes';
   if(!ya){ toast('Todavía se está leyendo qué se descargó antes. Intenta en un momento.', 'error'); _qbcLeerBajados(X.periodo); return; }
   var as = soloNuevo ? qbControlNuevos(X[cual], ya) : X[cual], t = qbControlTotales(as);
   if(!as.length){ toast(soloNuevo ? 'No hay ' + nombre + ' nuevas desde la última descarga' : 'No hay ' + nombre + ' en este mes', soloNuevo ? 'success' : 'error'); return; }
+  if(qbControlNumerosInvalidos(as).length){ toast('Hay números de asiento repetidos o vacíos: no se baja el archivo', 'error'); return; }
   if(Math.abs(t.debe - t.haber) >= 0.005){ toast('El debe y el haber no cuadran: no se baja el archivo', 'error'); return; }
   var repetidos = as.length - qbControlNuevos(as, ya).length;
-  if(!soloNuevo && repetidos && !confirm('«Todo el mes» trae ' + repetidos + ' asiento(s) que ya se descargaron antes: si los importas de nuevo en QuickBooks quedan duplicados.\n\nPara lo de hoy usa «solo lo nuevo».\n\n¿Bajar todo el mes de todas formas?')) return;
+  if(!soloNuevo && cual === 'concesionarios' && !confirm('«Todo el mes» incluye asientos que podrían estar contabilizados en QuickBooks. Úsalo para conciliación. No importes el archivo completo sin verificar qué asientos faltan.\n\n¿Bajar todo el mes para revisar?')) return;
+  if(!soloNuevo && cual !== 'concesionarios' && repetidos && !confirm('«Todo el mes» trae ' + repetidos + ' asiento(s) que ya se descargaron antes: si los importas de nuevo en QuickBooks quedan duplicados.\n\nPara lo de hoy usa «solo lo nuevo».\n\n¿Bajar todo el mes de todas formas?')) return;
   if(t.sinNumero && !confirm(t.sinNumero + ' cobro(s) de este mes todavía no tienen N° de factura: su asiento saldría con el número del cobro.\n\n¿Bajar el archivo de todas formas?')) return;
-  var filas = qbControlFilas(as).map(function(r){ return r.map(function(c, i){ return ((i === 3 || i === 4) && c !== '') ? (+c).toFixed(2) : c; }); });
-  var hoy = new Date(), sello = soloNuevo ? ' nuevo ' + hoy.getFullYear() + '-' + ('0' + (hoy.getMonth() + 1)).slice(-2) + '-' + ('0' + hoy.getDate()).slice(-2) + ' ' + ('0' + hoy.getHours()).slice(-2) + ('0' + hoy.getMinutes()).slice(-2) : '';
-  // Máximo 1.000 líneas por archivo (el contador, 4-dic-2026); un asiento nunca queda partido entre dos archivos
-  var partes = (typeof qbPartes === 'function') ? qbPartes(filas, function(r){ return r[1]; }) : [filas], base = QBC_ARCHIVOS[cual] + ' ' + X.periodo + sello;
-  partes.forEach(function(fp, i){ setTimeout(function(){ _qbDescargar((partes.length > 1 ? base + '. Parte ' + (i + 1) : base) + '.csv', qbWin1252(qbCsvTexto(QBC_ENC, fp)), 'text/csv'); }, i * 500); });
-  if(partes.length > 1) toast('Son ' + filas.length + ' líneas: salen en ' + partes.length + ' archivos de máximo 1.000', 'success');
+  _qbcExportarArchivo(X.periodo, cual, soloNuevo, as);
+  if(cual === 'concesionarios') return; // El archivo de conciliación no consume el lote «solo lo nuevo».
   // Se anota lo que se llevó (los que ya estaban conservan su monto anotado: así se sigue viendo si cambiaron)
   var nuevos = {}; as.forEach(function(a){ if(ya[a.nro] == null){ nuevos[a.nro] = a.monto; ya[a.nro] = a.monto; } });
   if(Object.keys(nuevos).length && typeof db !== 'undefined' && db){
@@ -181,7 +211,36 @@ function qbControlDescargar(cual, soloNuevo){
     db.collection('config').doc('qb-control-' + X.periodo).set(datos, { merge: true }).then(function(){ if(typeof _qbRepintarTodo === 'function') _qbRepintarTodo(); })
       .catch(function(e){ toast('El archivo se bajó, pero no se pudo anotar la descarga: ' + (e && e.message), 'error'); });
   }
-  if(typeof logActividad === 'function') logActividad('quickbooks_control_financiamiento', 'reportes', X.periodo + ' ' + cual + (soloNuevo ? ' (solo lo nuevo)' : ''), { asientos: t.asientos, debe: t.debe });
+}
+
+var _qbcReservandoTransferencias = new Set();
+async function _qbcDescargarTransferenciasNuevas(X){
+  if(_qbcReservandoTransferencias.has(X.periodo)) return;
+  if(typeof db === 'undefined' || !db){ toast('No se pudo verificar el historial en el servidor. No se descargó el archivo.', 'error'); return; }
+  _qbcReservandoTransferencias.add(X.periodo);
+  try {
+    var lote = await qbControlReservarTransferencias(db, X.periodo, X.concesionarios);
+    var previo = _qbcBajados[X.periodo];
+    if(previo && previo !== 'leyendo') previo.concesionarios = lote.historial;
+    if(!lote.asientos.length){ toast('No hay transferencias a concesionarios nuevas desde la última descarga', 'success'); return; }
+    _qbcExportarArchivo(X.periodo, 'concesionarios', true, lote.asientos);
+  } catch(e){
+    toast('No se pudo preparar la descarga de transferencias: ' + (e && e.message || 'error desconocido'), 'error');
+  } finally {
+    _qbcReservandoTransferencias.delete(X.periodo);
+    if(typeof _qbRepintarTodo === 'function') _qbRepintarTodo();
+  }
+}
+
+function _qbcExportarArchivo(periodo, cual, soloNuevo, as){
+  var t = qbControlTotales(as);
+  var filas = qbControlFilas(as).map(function(r){ return r.map(function(c, i){ return ((i === 3 || i === 4) && c !== '') ? (+c).toFixed(2) : c; }); });
+  var hoy = new Date(), sello = soloNuevo ? ' nuevo ' + hoy.getFullYear() + '-' + ('0' + (hoy.getMonth() + 1)).slice(-2) + '-' + ('0' + hoy.getDate()).slice(-2) + ' ' + ('0' + hoy.getHours()).slice(-2) + ('0' + hoy.getMinutes()).slice(-2) : '';
+  // Máximo 1.000 líneas por archivo (el contador, 4-dic-2026); un asiento nunca queda partido entre dos archivos
+  var partes = (typeof qbPartes === 'function') ? qbPartes(filas, function(r){ return r[1]; }) : [filas], base = QBC_ARCHIVOS[cual] + ' ' + periodo + sello;
+  partes.forEach(function(fp, i){ setTimeout(function(){ _qbDescargar((partes.length > 1 ? base + '. Parte ' + (i + 1) : base) + '.csv', qbWin1252(qbCsvTexto(QBC_ENC, fp)), 'text/csv'); }, i * 500); });
+  if(partes.length > 1) toast('Son ' + filas.length + ' líneas: salen en ' + partes.length + ' archivos de máximo 1.000', 'success');
+  if(typeof logActividad === 'function') logActividad('quickbooks_control_financiamiento', 'reportes', periodo + ' ' + cual + (soloNuevo ? ' (solo lo nuevo)' : ''), { asientos: t.asientos, debe: t.debe });
 }
 
 // Para arrancar: lo que ya se registró en QuickBooks antes de existir este control se marca sin bajar nada
@@ -199,4 +258,4 @@ function qbControlMarcar(){
   }).catch(function(e){ toast('No se pudo marcar: ' + (e && e.message), 'error'); });
 }
 
-if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados };
+if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias };

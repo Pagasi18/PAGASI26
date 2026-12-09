@@ -46,7 +46,7 @@ ok('el control del 03/04 cuenta facturado + capital = cobrado', /más el capital
 ok('el 07 se ve debajo del 03 y del 04, y no baja si el debe no cuadra con el haber', /typeof qbControlHtml === 'function' \? '<div style="margin-top:16px">' \+ qbControlHtml\(D\)/.test(qb) && /if\(Math\.abs\(t\.debe - t\.haber\) >= 0\.005\)\{ toast\('El debe y el haber no cuadran/.test(cc));
 ok('dos archivos: uno de amortización de clientes y otro de transferencias a concesionarios (QuickBooks no mezcla clientes y proveedores)', /Amortizacion de clientes/.test(Q.QBC_ARCHIVOS.amortizacion) && /Transferencias a concesionarios/.test(Q.QBC_ARCHIVOS.concesionarios) && /qbControlDescargar\(\\'amortizacion\\'\)/.test(cc) && /qbControlDescargar\(\\'concesionarios\\'\)/.test(cc) && /var as = soloNuevo \? qbControlNuevos\(X\[cual\], ya\) : X\[cual\]/.test(cc));
 ok('cada archivo cuadra por separado (debe = haber)', Q.qbControlTotales(am).debe===Q.qbControlTotales(am).haber && Q.qbControlTotales(co).debe===Q.qbControlTotales(co).haber);
-ok('no calcula el reparto; lo único que guarda es la anotación de lo descargado (config/qb-control-AAAA-MM)', !/qbPartirPago|_metoRepartir|DB\.save|\.update\(/.test(cc) && (cc.match(/\.set\(/g)||[]).length===2 && (cc.match(/doc\('qb-control-' \+ X\.periodo\)\.set\(/g)||[]).length===2);
+ok('no calcula el reparto; solo escribe el historial de descargas en config/qb-control-AAAA-MM', !/qbPartirPago|_metoRepartir|DB\.save|\.update\(/.test(cc) && (cc.match(/\.set\(/g)||[]).length===3 && (cc.match(/doc\('qb-control-' \+ X\.periodo\)\.set\(/g)||[]).length===2 && /tx\.set\(ref, \{concesionarios: nuevos\}/.test(cc));
 // ── 3-dic-2026: nombre del cliente en Depósitos por contabilizar; solo lo nuevo ──
 (function(){
   const doc=(n,cli)=>({ numero:n, pagoId:'PAG-'+n, fecha:'2026-12-02', cliente:cli, cred:'M-1', lineas:[{k:'cartera',monto:52.6}] });
@@ -72,4 +72,32 @@ ok('admin.html carga quickbooks-control.js después de quickbooks.js', (()=>{ co
   ok('el 07 también se parte por asiento', /qbPartes\(filas, function\(r\)\{ return r\[1\]; \}\)/.test(cc));
 })();
 
-console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
+async function probarHistorial(){
+  ok('números distintos por asiento, aunque Debe y Haber usen el mismo', Q.qbControlNumerosInvalidos(co).length === 0);
+  ok('bloquea colisión entre dos asientos y números vacíos', Q.qbControlNumerosInvalidos([co[0], {...co[1], nro:co[0].nro.toLowerCase()}, {nro:' '}]).join(',') === co[0].nro + ',(sin número)');
+  let historial = {amortizacion:{'AM-123':25}, concesionarios:{[co[0].nro]:co[0].monto}}, escritos = 0;
+  const assert = require('node:assert/strict');
+  const db = {
+    collection(n){ assert.equal(n,'config'); return {doc(id){assert.equal(id,'qb-control-2026-10'); return id;}}; },
+    async runTransaction(fn){
+      return fn({
+        async get(){return {exists:true,data:()=>historial};},
+        set(ref,datos,opts){
+          assert.equal(opts.merge,true); escritos++;
+          historial = {...historial, concesionarios:{...historial.concesionarios,...datos.concesionarios}};
+        }
+      });
+    }
+  };
+  const primera = await Q.qbControlReservarTransferencias(db,'2026-10',co);
+  const segunda = await Q.qbControlReservarTransferencias(db,'2026-10',co);
+  ok('el lote se filtra por historial del servidor y una segunda sesión no recibe el mismo lote', primera.asientos.length === 2 &&
+    !primera.asientos.some(x=>x.nro===co[0].nro) && segunda.asientos.length === 0 && escritos === 1);
+  ok('preserva numeración y el historial de amortización', primera.asientos[0].nro === co[1].nro && historial.amortizacion['AM-123'] === 25);
+  await assert.rejects(Q.qbControlReservarTransferencias(db,'2026-10',[co[0],co[0]]), /repetidos/);
+  ok('no escribe el historial si el archivo tiene colisiones', escritos === 1);
+}
+
+probarHistorial().then(function(){
+  console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
+}).catch(function(e){ console.error(e); process.exitCode=1; });
