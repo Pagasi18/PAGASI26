@@ -563,7 +563,8 @@ function _concAbrirDetalle(id){
       + '<td class="tds">'+(a.comprobante
           ? '<a href="'+esc(a.comprobante)+'" target="_blank" rel="noopener" style="color:var(--p1);font-weight:700;text-decoration:none">Ver</a>'
           : '<span style="color:var(--ink3)">—</span>')+'</td>'
-      + '<td><button class="btn btn-d btn-xs" onclick="_concDelAnticipo(\''+duena+'\',\''+a.id+'\')" title="Eliminar anticipo">✕</button></td>'
+      + '<td>' + (isAdminUser() ? '<button class="btn btn-g btn-xs" data-sede="'+_concEscH(duena)+'" data-anticipo="'+_concEscH(a.id)+'" onclick="_concMostrarCorreccionCuenta(this)">Corregir cuenta</button> ' : '')
+      + '<button class="btn btn-d btn-xs" onclick="_concDelAnticipo(\''+duena+'\',\''+a.id+'\')" title="Eliminar anticipo">✕</button></td>'
       + '</tr>';
   }).join('');
   // ── Kardex: TODAS las entradas (anticipos) y salidas (motos) con saldo acumulado ──
@@ -1429,6 +1430,43 @@ function _concAnticipoMovimientoAnular(ant){
     mov.eliminadoPor = (S.currentUser&&S.currentUser.nombre)||'Admin';
     if(DB && DB.saveMovimiento) DB.saveMovimiento(mov);
   }catch(e){ console.warn('anticipo/anular:', e); }
+}
+
+function _concMostrarCorreccionCuenta(btn){
+  if(!isAdminUser()) return;
+  var sede = _concGetById(btn.dataset.sede);
+  var a = sede && (sede.anticipos || []).find(function(item){ return item && item.id === btn.dataset.anticipo; });
+  if(!a || a.eliminado || a.anulado){ toast('Anticipo no encontrado','error'); return; }
+  var actual = a.cuenta || a.metodo;
+  var opciones = _cuentasBanc.filter(function(c){ return c.nombre && c.nombre !== actual && c.nombre !== CUENTA_ANTICIPOS; });
+  var editor = document.createElement('div');
+  editor.innerHTML = '<label>Cuenta correcta <select><option value="">Elige una cuenta</option>'
+    + opciones.map(function(c){ return '<option>'+_concEscH(c.nombre)+'</option>'; }).join('')
+    + '</select></label> <button type="button" class="btn btn-p btn-xs">Guardar</button>';
+  var select = editor.querySelector('select');
+  var guardar = editor.querySelector('button');
+  guardar.onclick = async function(){
+    var nueva = select.value;
+    if(!nueva){ select.focus(); return; }
+    if(!confirm('¿Corregir la cuenta del anticipo de '+fmt(Number(a.monto))+' del '+a.fecha
+        +(a.ref ? ' (ref. '+a.ref+')' : '')+' de '+actual+' a '+nueva+'?')) return;
+    guardar.disabled = true;
+    try {
+      var cambio = await DB.corregirCuentaAnticipo(btn.dataset.sede, a.id, actual, nueva);
+      var sedeActual = _concGetById(btn.dataset.sede);
+      var registro = sedeActual && (sedeActual.anticipos || []).find(function(item){ return item && item.id === a.id; });
+      if(registro){ registro.cuenta = nueva; registro.metodo = nueva; }
+      var mov = (S.movimientos || []).find(function(item){ return item && item.id === cambio.movimientoId; });
+      if(mov) mov[cambio.campo] = nueva;
+      toast('Cuenta corregida a '+nueva,'success');
+      if(editor.isConnected) _concAbrirDetalle(window._concDetId || btn.dataset.sede);
+    } catch(e){
+      toast(e.message || 'No se pudo corregir la cuenta','error');
+      guardar.disabled = false;
+    }
+  };
+  btn.replaceWith(editor);
+  select.focus();
 }
 
 function _concDelAnticipo(cid, antId){

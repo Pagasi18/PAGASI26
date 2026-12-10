@@ -2657,6 +2657,53 @@ DB.saveCuenta = function(o){ if(!db)return Promise.resolve(false); return _dbSil
 DB.delCuenta = function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('cuentas').doc(String(id)).delete(); }); };
 DB.updateCuenta = function(id,u){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('cuentas').doc(String(id)).update(u); }); };
 DB.saveMovimiento = function(o){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('movimientos').doc(o.id).set(clean(o)); }); };
+DB.corregirCuentaAnticipo = async function(sedeId, anticipoId, cuentaActual, cuentaNueva){
+  if(!db || !isAdminUser()) throw new Error('Se requiere acceso de administrador.');
+  if(!cuentaActual || cuentaNueva === cuentaActual || cuentaNueva === CUENTA_ANTICIPOS
+      || !_cuentasBanc.some(function(c){ return c.nombre === cuentaNueva; })){
+    throw new Error('Elige otra cuenta registrada.');
+  }
+  var sedeRef = db.collection('concesionarios').doc(sedeId);
+  var correccion = {
+    anterior: cuentaActual,
+    nueva: cuentaNueva,
+    uid: S.currentUser.uid || '',
+    fecha: new Date().toISOString()
+  };
+  return db.runTransaction(async function(tx){
+    var sede = await tx.get(sedeRef);
+    var anticipos = sede.exists ? (sede.data().anticipos || []) : [];
+    var coincidencias = anticipos.filter(function(a){ return a && a.id === anticipoId && !a.eliminado && !a.anulado; });
+    var anticipo = coincidencias[0];
+    if(coincidencias.length !== 1 || (anticipo.cuenta || anticipo.metodo) !== cuentaActual){
+      throw new Error('El anticipo cambió. Actualiza el detalle antes de corregirlo.');
+    }
+    var movimientoId = anticipo.movimientoId || ('MOV-ANT-' + anticipoId);
+    var movRef = db.collection('movimientos').doc(movimientoId);
+    var movDoc = await tx.get(movRef);
+    var mov = movDoc.data();
+    var monto = Number(anticipo.monto);
+    var campo = monto < 0 ? 'cuentaDestino' : 'cuentaOrigen';
+    var contrapartida = monto < 0 ? 'cuentaOrigen' : 'cuentaDestino';
+    if(!mov || mov.eliminado || mov.anulado || mov.tipo !== 'transferencia'
+        || mov.tipoOperacion !== 'anticipo_concesionario' || mov[campo] !== cuentaActual
+        || mov[contrapartida] !== CUENTA_ANTICIPOS
+        || (mov.anticipoId && mov.anticipoId !== anticipoId)
+        || (mov.concesionarioId && mov.concesionarioId !== sedeId)
+        || !Number.isFinite(monto) || !monto
+        || Math.round(Number(mov.monto) * 100) !== Math.round(Math.abs(monto) * 100)
+        || mov.fecha !== anticipo.fecha || (mov.referencia || '') !== (anticipo.ref || '')){
+      throw new Error('El movimiento de Cuentas no coincide con el anticipo.');
+    }
+    tx.update(sedeRef, { anticipos: anticipos.map(function(a){
+      return a === anticipo ? Object.assign({}, a, { cuenta: cuentaNueva, metodo: cuentaNueva }) : a;
+    }) });
+    var cambioMov = { historialCorreccionesCuenta: firebase.firestore.FieldValue.arrayUnion(correccion) };
+    cambioMov[campo] = cuentaNueva;
+    tx.update(movRef, cambioMov);
+    return { movimientoId: movimientoId, campo: campo };
+  });
+};
 DB.delMovimiento = function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('movimientos').doc(id).delete(); }); };
 DB.saveTarea = function(o){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('tareas').doc(String(o.id)).set(clean(o),{merge:true}); }); };
 DB.delTarea = function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('tareas').doc(String(id)).delete(); }); };
