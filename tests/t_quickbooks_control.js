@@ -40,6 +40,18 @@ ok('devolución de un concesionario: al revés (DEBE banco, HABER Cartera)', dv.
 const t=Q.qbControlTotales(am.concat(co));
 ok('debe = haber; totales de capital amortizado y transferido neto; cuenta los avisos', t.debe===t.haber && t.amortizado===65 && t.aConcesionarios===2300 && t.sinNumero===1 && t.sinCuenta===0);
 
+const sede = {nombre:'EMPIRE BELLO MONTE'};
+const anticipo = {id:'ANT-1795027636407', movimientoId:'MOV-ANT-ANT-1795027636407', fecha:'2026-11-12', monto:18017, cuenta:'Binance 26', ref:'32B86A'};
+const devolucion = {id:'ANT-1795027710227', fecha:'2026-11-16', monto:-15.10, metodo:'EFECTIVO'};
+const reportados = Q.qbControlAnticiposReporte([{c:sede, antP:[anticipo, devolucion], credsP:[{monto:99999}]}]);
+const totalReporte = Q.qbControlTotales(reportados);
+ok('reporte de anticipos: conserva números del 07, omite motos y usa la Cartera confirmada para este CSV', reportados.length===2 && reportados[0].nro==='CO--1795027636407' && reportados[1].nro==='CO--1795027710227' && reportados[0].lineas[0].cuenta==='11077004 CARTERA DE FINANCIAMIENTO' && reportados[0].lineas[0].nombre===sede.nombre);
+ok('reporte de anticipos: el método determina la cuenta, conserva la referencia y una devolución reduce el neto', reportados[0].lineas[1].cuenta==='1104001 BINANCE' && reportados[0].lineas[1].haber===18017 && reportados[0].lineas[1].desc.endsWith('REF. 32B86A') && reportados[1].lineas[0].cuenta.startsWith('1101001') && reportados[1].lineas[1].haber===15.10 && totalReporte.debe===totalReporte.haber && totalReporte.aConcesionarios===18001.90);
+let cuentaSinMapa, anticipoRepetido;
+try { Q.qbControlAnticiposReporte([{c:sede, antP:[{...anticipo, cuenta:'Otra cuenta'}]}]); } catch(e){ cuentaSinMapa = e.message; }
+try { Q.qbControlAnticiposReporte([{c:sede, antP:[anticipo, anticipo]}]); } catch(e){ anticipoRepetido = e.message; }
+ok('reporte de anticipos: bloquea una cuenta sin mapa o un asiento duplicado', /32B86A/.test(cuentaSinMapa) && /mismo número/.test(anticipoRepetido));
+
 const qb=src('logic/quickbooks.js'), cc=src('logic/quickbooks-control.js'), h=src('admin.html');
 ok('el 03 y el 04 ya no llevan la línea de capital, solo en PAGASI 26 (en 18 salen como siempre)', /if\(l\.k === QB_K_CAPITAL && qbSinCapitalActivo\(\)\) return;/.test(qb) && /function qbSinCapitalActivo\(\)\{ return typeof qbCorrelativoActivo === 'function' && qbCorrelativoActivo\(\); \}/.test(qb));
 ok('el control del 03/04 cuenta facturado + capital = cobrado', /más el capital \(va al 07, Control de financiamiento\) es igual a lo cobrado/.test(qb));

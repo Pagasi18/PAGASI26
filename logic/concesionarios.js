@@ -1678,6 +1678,7 @@ function _concOpenReporte(cid){
     + '<div style="font-size:11.5px;color:var(--ink2);background:var(--gs);border-radius:8px;padding:10px 12px;line-height:1.55">El reporte incluye: <b>motos que salieron</b> (crédito, cliente, cédula, teléfono, modelo, costo), <b>anticipos enviados</b> y el <b>saldo</b> de la sede.</div>';
   $('mft').innerHTML = '<button class="btn btn-g" onclick="closeM()">Cancelar</button>'
     + '<button class="btn btn-g" onclick="_concGenerarReporte(\''+cid+'\',\'excel\')">⬇ Excel</button>'
+    + (hasModuleAccess('reportes') ? '<button class="btn btn-g" onclick="_concGenerarReporte(\''+cid+'\',\'asientos\')">CSV de asientos</button>' : '')
     + '<button class="btn btn-p" onclick="_concGenerarReporte(\''+cid+'\',\'pdf\')">🖨 PDF</button>';
   $('ov').style.display='flex';
 }
@@ -1730,7 +1731,10 @@ function _concDatosReporte(c, r, cliDe, visibles){
   var enR = function(fecha){ var dia = String(fecha || '').slice(0,10); return dia >= r.desde && dia <= r.hasta; };
   var porFecha = function(a, b){ return String(a.fecha || '').localeCompare(String(b.fecha || '')); };
   var credsP = suyo.creds.filter(function(cr){ return enR(cr.fecha); }).sort(porFecha);
-  var antP = suyo.anticipos.filter(function(a){ return enR(a.fecha); }).sort(porFecha);
+  // Sumar los importes en centavos tal como se muestran y se exportan por anticipo.
+  var antP = suyo.anticipos.filter(function(a){ return enR(a.fecha); }).sort(porFecha).map(function(a){
+    return Object.assign({}, a, { monto: Math.round(Number(a.monto) * 100) / 100 });
+  });
   var costoP = credsP.reduce(function(s,cr){ return s + _concCostoSalida(cr); }, 0);
   return { c:c, r:r, fin:fin, suyo:suyo, comp:comp, desglose:desglose, credsP:credsP, antP:antP, cliDe:cliDe, costoP:costoP,
     ventaP:credsP.reduce(function(s,cr){ return s + (parseFloat(cr.precio)||0); }, 0),
@@ -1831,6 +1835,7 @@ function _concGenerarReporte(cid, formato){
   if(!c){ toast('Concesionario no encontrado','error'); return; }
   var r = _concRangoReporte();
   var datos = _concDatosReporte(c, r, _concClientesReporte());
+  if(formato === 'asientos') return _concExportarAsientos([datos], r, c.nombre);
   var generado = new Date().toLocaleString('es-VE');
   if(formato === 'excel'){
     if(typeof _xlsxDownload !== 'function'){ toast('No se pudo cargar el exportador de Excel','error'); return; }
@@ -1842,8 +1847,29 @@ function _concGenerarReporte(cid, formato){
   _abrirVentanaImpresion('Reporte '+_concEscReporte(c.nombre)+' '+r.desde, _concHtmlReporte(datos, generado));
 }
 
+function _concExportarAsientos(datos, r, sede){
+  if(!S.currentUser || !hasModuleAccess('concesionarios') || !hasModuleAccess('reportes')) return;
+  var permitidas = new Set(_concGetVisibles().map(function(c){ return c.id; }));
+  if(datos.some(function(d){ return !permitidas.has(d.c.id); })) return;
+  if(r.desde > r.hasta){ toast('Revisa las fechas del corte','error'); return; }
+  try {
+    var asientos = qbControlAnticiposReporte(datos);
+    if(!asientos.length){ toast('El corte no tiene anticipos','info'); return; }
+    var total = qbControlTotales(asientos);
+    var esperado = Math.round(datos.reduce(function(s, d){ return s + d.antTotalP; }, 0) * 100);
+    if(total.debe !== total.haber || Math.round(total.aConcesionarios * 100) !== esperado){
+      toast('El CSV no cuadra con el total de anticipos del reporte. Revisa el período.','error'); return;
+    }
+    if(!confirm(asientos.length+' asientos por '+fmt(total.aConcesionarios)+' netos. '
+        + 'Verifica sus números en QuickBooks antes de importar: este archivo puede incluir asientos ya registrados.\n\n¿Descargar CSV?')) return;
+    var slug = sede ? '-' + sede.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') : '';
+    qbControlDescargarCsv('asientos-anticipos'+slug+'-'+r.desde+'_'+r.hasta, asientos);
+    toast('CSV de anticipos descargado','success');
+  } catch(e){ toast(e.message || 'No se pudo generar el CSV de anticipos','error'); }
+}
+
 // Reporte general: una sede por hoja en Excel, o todos los movimientos en un solo PDF.
-var CONC_PERIODOS_EXPORTAR = { dia:'Día', mes:'Mes', ano:'Año' };
+var CONC_PERIODOS_EXPORTAR = { dia:'Día', mes:'Mes', ano:'Año', rango:'Corte por fechas' };
 
 function _concAbrirExportarReportes(){
   if(!S.currentUser || !hasModuleAccess('concesionarios')) return;
@@ -1862,9 +1888,13 @@ function _concAbrirExportarReportes(){
     + '<input class="fi" id="crep_general_mes" type="month" placeholder="AAAA-MM" value="'+hoy.slice(0,7)+'"></div>'
     + '<div class="fg" id="crep_general_campo_ano" style="display:none"><label for="crep_general_ano">Año</label>'
     + '<input class="fi" id="crep_general_ano" type="number" min="1000" max="9999" step="1" inputmode="numeric" value="'+hoy.slice(0,4)+'"></div>'
+    + '<div class="fgr" id="crep_general_campo_rango" style="display:none">'
+    + '<div class="fg"><label for="crep_general_rango">Desde</label><input class="fi" id="crep_general_rango" type="date" value="'+hoy+'"></div>'
+    + '<div class="fg"><label for="crep_general_hasta">Hasta</label><input class="fi" id="crep_general_hasta" type="date" value="'+hoy+'"></div></div>'
     + '<div style="font-size:12px;color:var(--ink2)">Incluye el resumen por sede, las motos que salieron y los anticipos del período.</div>';
   $('mft').innerHTML = '<button type="button" class="btn btn-g" onclick="closeM()">Cerrar</button>'
     + '<button type="button" class="btn btn-g" onclick="_concExportarReportes(\'pdf\')">Imprimir / PDF</button>'
+    + (hasModuleAccess('reportes') ? '<button type="button" class="btn btn-g" onclick="_concExportarReportes(\'asientos\')">CSV de asientos</button>' : '')
     + '<button type="button" class="btn btn-p" onclick="_concExportarReportes(\'excel\')">Descargar Excel</button>';
   $('ov').style.display = 'flex';
 }
@@ -1877,13 +1907,14 @@ function _concCambiarPeriodoExportar(){
   if(Object.prototype.hasOwnProperty.call(CONC_PERIODOS_EXPORTAR, tipo)) $('crep_general_'+tipo).focus();
 }
 
-function _concRangoExportar(tipo, valor){
+function _concRangoExportar(tipo, valor, hasta){
   valor = String(valor || '');
   var anio = /^[1-9]\d{3}$/, mes = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
   var dia = /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
   if(tipo === 'ano' && anio.test(valor)) return _concRangoDe(tipo, valor);
   if(tipo === 'mes' && mes.test(valor)) return _concRangoDe(tipo, valor);
   if(tipo === 'dia' && dia.test(valor) && valor <= _concRangoDe('mes', valor).hasta) return _concRangoDe(tipo, valor);
+  if(tipo === 'rango' && valor <= hasta && _concRangoExportar('dia', valor) && _concRangoExportar('dia', hasta)) return { desde:valor, hasta:hasta };
   return null;
 }
 
@@ -1901,14 +1932,15 @@ function _concExportarReportes(formato){
   if(!S.currentUser || !hasModuleAccess('concesionarios')){ toast('No tienes acceso a los reportes de concesionarios','error'); return; }
   var tipo = ($('crep_general_tipo') || {}).value;
   var valor = ($('crep_general_'+tipo) || {}).value || '';
-  var r = _concRangoExportar(tipo, valor);
-  if(!r){ toast('Elige una fecha, un mes o un año válido','error'); return; }
+  var r = _concRangoExportar(tipo, valor, ($('crep_general_hasta') || {}).value);
+  if(!r){ toast(tipo === 'rango' ? 'Revisa las fechas del corte' : 'Elige una fecha, un mes o un año válido','error'); return; }
   var sedes = _concGetVisibles();
   if(!sedes.length){ toast('No hay concesionarios disponibles para exportar','info'); return; }
-  r.lbl = CONC_PERIODOS_EXPORTAR[tipo] + ' · ' + valor;
+  r.lbl = CONC_PERIODOS_EXPORTAR[tipo] + ' · ' + valor + (tipo === 'rango' ? ' → ' + r.hasta : '');
   var ids = new Set(sedes.map(function(c){ return String(c.id); }));
   var cliente = _concClientesReporte();
   var datos = sedes.map(function(c){ return _concDatosReporte(c, r, cliente, ids); });
+  if(formato === 'asientos') return _concExportarAsientos(datos, r);
   var resumen = _concResumenReportes(datos);
   var generado = new Date().toLocaleString('es-VE');
   var nombre = 'concesionarios-'+r.desde+'_'+r.hasta;

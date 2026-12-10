@@ -13,6 +13,7 @@
 
 var QBC_ENC = ['DATE', '* Journal No', 'ACCOUNT', 'DEBIT', ' CREDIT ', 'DESCRIPTION', 'NAME', 'VAT', 'LOCATION', 'CLASS', 'CURRENCY'];
 var QBC_CUENTA_CARTERA = '1107004 CARTERA DE FINANCIAMIENTO PAGASI';
+var QBC_CUENTA_CARTERA_ANTICIPOS = '11077004 CARTERA DE FINANCIAMIENTO';
 var QBC_VAT = 'No VAT (0% Ventas)', QBC_MONEDA = 'USD';
 // Dos archivos y no uno (el contador, 2-dic-2026): "a veces QuickBooks no permite que en un mismo asiento se usen
 // clientes y proveedores… que se creen dos modelos de journal, uno para transferencia a concesionarios y otro para
@@ -60,13 +61,43 @@ function qbControlConcesionarios(movs, periodo, concDe, cuentaAnticipos){
   }).map(function(m){
     var monto = _qbcR2(Math.abs(m.monto)); if(!(monto > 0.004)) return null;
     var devol = m.tipoOperacion === 'anticipo_concesionario' && _qbcNorm(m.cuentaOrigen) === puente;   // devolución: el dinero vuelve al banco
-    var banco = qbcCuentaBanco(devol ? m.cuentaDestino : m.cuentaOrigen), nombre = String((concDe && concDe(m)) || '').toUpperCase().trim();
-    var dCart = 'CARTERA DE FINANCIAMIENTO', dBanco = (devol ? 'DEVOLUCION ' : 'ABONO ') + 'CARTERA DE FINANCIAMIENTO PAGASI';
-    var lCart = { cuenta: QBC_CUENTA_CARTERA, debe: devol ? '' : monto, haber: devol ? monto : '', desc: dCart, nombre: nombre };
-    var lBanco = { cuenta: banco.cuenta, debe: devol ? monto : '', haber: devol ? '' : monto, desc: dBanco, nombre: '' };
-    return { tipo: 'concesionario', fecha: String(m.fecha || '').slice(0, 10), nro: 'CO-' + String(m.id || '').replace(/^MOV-(ANT-)?/, '').slice(-14), monto: monto, cuentaOk: banco.ok, nombre: nombre, devolucion: devol,
-      lineas: devol ? [lBanco, lCart] : [lCart, lBanco] };
+    return _qbcAsientoConcesionario({ id: m.id, fecha: m.fecha, monto: monto, devolucion: devol,
+      cuenta: devol ? m.cuentaDestino : m.cuentaOrigen, nombre: concDe && concDe(m) }, QBC_CUENTA_CARTERA);
   }).filter(Boolean).sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.nro).localeCompare(String(b.nro)); });
+}
+
+function _qbcAsientoConcesionario(datos, cartera){
+  var {id, fecha, monto, devolucion, cuenta, nombre, referencia} = datos;
+  var banco = qbcCuentaBanco(cuenta);
+  nombre = String(nombre || '').toUpperCase().trim();
+  var descBanco = (devolucion ? 'DEVOLUCION ' : 'ABONO ') + 'CARTERA DE FINANCIAMIENTO PAGASI';
+  if(referencia) descBanco += ' REF. ' + referencia;
+  var lCart = { cuenta: cartera, debe: devolucion ? '' : monto, haber: devolucion ? monto : '', desc: 'CARTERA DE FINANCIAMIENTO', nombre: nombre };
+  var lBanco = { cuenta: banco.cuenta, debe: devolucion ? monto : '', haber: devolucion ? '' : monto, desc: descBanco, nombre: '' };
+  return { tipo: 'concesionario', fecha: String(fecha || '').slice(0, 10), nro: 'CO-' + String(id || '').replace(/^MOV-(ANT-)?/, '').slice(-14),
+    monto: monto, cuentaOk: banco.ok, nombre: nombre, devolucion: devolucion, lineas: devolucion ? [lBanco, lCart] : [lCart, lBanco] };
+}
+
+// El reporte toma solo los anticipos de cada sede dentro del corte, tal como aparecen en «Anticipos enviados».
+function qbControlAnticiposReporte(datos){
+  var asientos = [];
+  datos.forEach(function(d){
+    d.antP.forEach(function(a){
+      var importe = Number(a.monto);
+      var monto = _qbcR2(Math.abs(importe));
+      var id = a.movimientoId || (a.id && 'MOV-ANT-' + a.id);
+      var etiqueta = (d.c.nombre || d.c.id) + ' · ' + a.fecha + (a.ref ? ' · ref. ' + a.ref : '');
+      if(!id || !Number.isFinite(importe) || !monto || a.anulado) throw new Error('Revisa el anticipo de ' + etiqueta + '.');
+      var asiento = _qbcAsientoConcesionario({ id: id, fecha: a.fecha, monto: monto, devolucion: importe < 0,
+        cuenta: a.cuenta || a.metodo, nombre: d.c.nombre, referencia: a.ref }, QBC_CUENTA_CARTERA_ANTICIPOS);
+      if(!asiento.cuentaOk || !asiento.nombre || asiento.nro === 'CO-' || !_qbcDMY(asiento.fecha)){
+        throw new Error('Revisa la cuenta, sede, fecha y número del anticipo de ' + etiqueta + '.');
+      }
+      asientos.push(asiento);
+    });
+  });
+  if(qbControlNumerosInvalidos(asientos).length) throw new Error('Hay anticipos con el mismo número de asiento.');
+  return asientos.sort(function(a, b){ return a.fecha.localeCompare(b.fecha) || a.nro.localeCompare(b.nro); });
 }
 // Las filas del archivo: la fecha solo en la primera línea de cada asiento, como en la plantilla
 function qbControlFilas(asientos){
@@ -234,13 +265,17 @@ async function _qbcDescargarTransferenciasNuevas(X){
 
 function _qbcExportarArchivo(periodo, cual, soloNuevo, as){
   var t = qbControlTotales(as);
-  var filas = qbControlFilas(as).map(function(r){ return r.map(function(c, i){ return ((i === 3 || i === 4) && c !== '') ? (+c).toFixed(2) : c; }); });
   var hoy = new Date(), sello = soloNuevo ? ' nuevo ' + hoy.getFullYear() + '-' + ('0' + (hoy.getMonth() + 1)).slice(-2) + '-' + ('0' + hoy.getDate()).slice(-2) + ' ' + ('0' + hoy.getHours()).slice(-2) + ('0' + hoy.getMinutes()).slice(-2) : '';
+  qbControlDescargarCsv(QBC_ARCHIVOS[cual] + ' ' + periodo + sello, as);
+  if(typeof logActividad === 'function') logActividad('quickbooks_control_financiamiento', 'reportes', periodo + ' ' + cual + (soloNuevo ? ' (solo lo nuevo)' : ''), { asientos: t.asientos, debe: t.debe });
+}
+
+function qbControlDescargarCsv(base, as){
+  var filas = qbControlFilas(as).map(function(r){ return r.map(function(c, i){ return ((i === 3 || i === 4) && c !== '') ? (+c).toFixed(2) : c; }); });
   // Máximo 1.000 líneas por archivo (el contador, 4-dic-2026); un asiento nunca queda partido entre dos archivos
-  var partes = (typeof qbPartes === 'function') ? qbPartes(filas, function(r){ return r[1]; }) : [filas], base = QBC_ARCHIVOS[cual] + ' ' + periodo + sello;
+  var partes = (typeof qbPartes === 'function') ? qbPartes(filas, function(r){ return r[1]; }) : [filas];
   partes.forEach(function(fp, i){ setTimeout(function(){ _qbDescargar((partes.length > 1 ? base + '. Parte ' + (i + 1) : base) + '.csv', qbWin1252(qbCsvTexto(QBC_ENC, fp)), 'text/csv'); }, i * 500); });
   if(partes.length > 1) toast('Son ' + filas.length + ' líneas: salen en ' + partes.length + ' archivos de máximo 1.000', 'success');
-  if(typeof logActividad === 'function') logActividad('quickbooks_control_financiamiento', 'reportes', periodo + ' ' + cual + (soloNuevo ? ' (solo lo nuevo)' : ''), { asientos: t.asientos, debe: t.debe });
 }
 
 // Para arrancar: lo que ya se registró en QuickBooks antes de existir este control se marca sin bajar nada
@@ -258,4 +293,4 @@ function qbControlMarcar(){
   }).catch(function(e){ toast('No se pudo marcar: ' + (e && e.message), 'error'); });
 }
 
-if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias };
+if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlAnticiposReporte: qbControlAnticiposReporte, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias };
