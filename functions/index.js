@@ -12,6 +12,7 @@
 'use strict';
 const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { defineSecret } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const { initializeApp, getApps } = require('firebase-admin/app');
@@ -29,6 +30,8 @@ const grupo = require('./lib/grupo');
 const ai = require('./lib/ai');
 const aiConsultas = require('./lib/ai-consultas');
 const expediente = require('./lib/expediente');
+const { crearImprentaAutomatica } = require('./lib/imprenta-automatica');
+const { imprentaDemo } = require('./lib/imprenta-hka-demo');
 
 const VERIFY = defineSecret('WHATSAPP_VERIFY_TOKEN');
 const TOKEN = defineSecret('WHATSAPP_ACCESS_TOKEN');
@@ -37,6 +40,8 @@ const APP_SECRET = defineSecret('WHATSAPP_APP_SECRET');
 const OPENAI = defineSecret('OPENAI_API_KEY');
 const IG_TOKEN = defineSecret('INSTAGRAM_ACCESS_TOKEN');
 const IG_CUENTA = defineSecret('INSTAGRAM_ACCOUNT_ID');
+const HKA_DEMO_USUARIO = defineSecret('HKA_DEMO_USUARIO');
+const HKA_DEMO_CLAVE = defineSecret('HKA_DEMO_CLAVE');
 const PROYECTOS = { '26': 'pagasi26-65ced', '18': 'pagasi-v2' };
 const BUCKETS = { '26': 'pagasi26-65ced.firebasestorage.app', '18': 'pagasi-v2.firebasestorage.app' };
 // El valor limpio de un secreto: 'echo valor | firebase functions:secrets:set' guarda un salto de
@@ -47,6 +52,28 @@ const app26 = getApps().find(a => a.name === '[DEFAULT]') || initializeApp({ pro
 const app18 = getApps().find(a => a.name === 'p18') || initializeApp({ projectId: PROYECTOS['18'], storageBucket: BUCKETS['18'] }, 'p18');
 const apps = { '26': app26, '18': app18 };
 const bases = { '26': getFirestore(app26), '18': getFirestore(app18) };
+
+let imprentaAuto;
+function imprentaAutomatica() {
+  if (!imprentaAuto) {
+    const proveedor = imprentaDemo({ credenciales: () => ({ usuario: sec(HKA_DEMO_USUARIO), clave: sec(HKA_DEMO_CLAVE) }) });
+    imprentaAuto = crearImprentaAutomatica({ db: bases['26'], proveedor });
+  }
+  return imprentaAuto;
+}
+
+exports.imprentaPagoConfirmado = onDocumentWritten({ region: 'us-east1', document: 'pagos/{pagoId}', retry: true,
+  secrets: [HKA_DEMO_USUARIO, HKA_DEMO_CLAVE] }, async event => {
+  if (process.env.GCLOUD_PROJECT !== PROYECTOS['26']) return;
+  const p = snap => snap && snap.exists ? { ...snap.data(), id: snap.id } : null;
+  await imprentaAutomatica().pagoCambiado(p(event.data.before), p(event.data.after));
+});
+
+exports.imprentaCierreAutomatico = onSchedule({ region: 'us-east1', schedule: '*/5 * * * *', timeZone: 'America/Caracas',
+  timeoutSeconds: 520, secrets: [HKA_DEMO_USUARIO, HKA_DEMO_CLAVE] }, async () => {
+  if (process.env.GCLOUD_PROJECT !== PROYECTOS['26']) return;
+  await imprentaAutomatica().revisarPendientes();
+});
 
 function hoyCaracas() { return new Date(Date.now() - 4 * 3600 * 1000).toISOString().slice(0, 10); }
 async function cfgAsistente() {

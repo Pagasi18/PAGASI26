@@ -141,3 +141,13 @@ Y lo que se cambió para que esto no pueda tocar a PAGASI 18:
 ```
 node tests/run.js
 ```
+
+## Prueba de facturación automática
+
+La prueba registra la factura cuando un cobro confirmado completa una o más cuotas. El primer ciclo después de medianoche en Caracas liquida los abonos pendientes con fecha del último día del mes. El motor conserva la asignación de cada porción y en el mes siguiente factura solo lo que falte.
+
+- Prueba de reglas y de la respuesta de la imprenta simulada: `node tests/t_imprenta_automatica.js`.
+- Prueba de escrituras concurrentes y cierre: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node tests/imprenta-automatica-emulador.cjs` con Firestore Emulator local y las dependencias de `functions/` instaladas.
+- En Cloud Functions, `imprentaPagoConfirmado` y `imprentaCierreAutomatico` se conectan al proyecto `pagasi26-65ced`. El documento privado `imprentaAutomatica/ajustes` habilita cada crédito del piloto mediante `activo`, `desde`, `modo` y `creditos`. `simulacion` deja los resultados en Firestore. `demo` requiere `datosPrueba`, `fichaPrueba`, `serie`, `numeroInicial` y los secretos `HKA_DEMO_USUARIO` y `HKA_DEMO_CLAVE` en Firebase.
+
+Los resultados de este piloto se guardan en `imprentaAutoFacturas` y tienen su propia secuencia de pruebas. El historial fiscal de producción se consulta en los registros existentes de Imprenta.
