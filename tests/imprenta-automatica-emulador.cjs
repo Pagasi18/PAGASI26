@@ -1,0 +1,97 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const raiz = path.resolve(__dirname, '..');
+assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^(127\.0\.0\.1|localhost):\d+$/, 'Esta prueba solo funciona con Firestore Emulator local.');
+const desdeFunctions = createRequire(path.join(raiz, 'functions', 'package.json'));
+const {initializeApp,deleteApp}=desdeFunctions('firebase-admin/app');
+const {getFirestore}=desdeFunctions('firebase-admin/firestore');
+const {cargarMotor}=require(path.join(raiz, 'functions/lib/imprenta-fiscal'));
+const {crearImprentaAutomatica}=require(path.join(raiz, 'functions/lib/imprenta-automatica'));
+const app=initializeApp({projectId:'demo-pagasi-auto'}),db=getFirestore(app);
+const motor=cargarMotor(path.join(raiz, 'logic'));
+let ahora=new Date('2026-11-27T17:30:00Z');
+const envios=[], consultas=[];
+const proveedor={emitir:async d=>{envios.push(d.numero);throw new Error('Conexión interrumpida');},consultar:async d=>{consultas.push(d.numero);return {estado:'emitida_demo',numeroControl:'00-001'}}};
+const svc=crearImprentaAutomatica({db,motor,proveedor,reloj:()=>ahora});
+const cred='PR-'+Date.now();
+const pago=(id,fecha,monto,estado='confirmado')=>({id:`${cred}-${id}`,cred,fecha,monto,estado,metodo:'Binance 26'});
+const guardar=p=>db.doc('pagos/'+p.id).set(p);
+const docs=async()=>(await db.collection('imprentaAutoFacturas').where('creditoId','==',cred).get()).docs.map(d=>d.data()).sort((a,b)=>a.numero.localeCompare(b.numero));
+(async()=>{
+ await db.doc('imprentaAutomatica/ajustes').set({activo:true,modo:'demo',desde:'2026-11-01',creditos:[cred],datosPrueba:true,numeroInicial:7201,serie:'001',fichaPrueba:{nombre:'Prueba Fiscal',cedula:'V12345678',email:'demo@example.test',dir:'Avenida Prueba'}});
+ await db.doc('imprentaAutomatica/secuenciaDemo').set({ultimo:7200});
+ await db.doc('creditos/'+cred).set({id:cred,clienteId:'CP',cli:'Prueba',estado:'activo',fecha:'2026-09-01',cuotaQ:100,totalCuotas:12,precio:1100,ini:300,total:1200});
+ await db.doc('tasas/2026-11-27').set({usd:890});
+ await db.doc('tasas/2026-12-02').set({usd:900});
+ const p=pago('NOV','2026-11-27',150);
+ await guardar(p);
+ await Promise.all([svc.pagoCambiado(null,p),svc.pagoCambiado(null,p)]);
+ assert.deepEqual((await docs()).map(d=>[d.fecha,d.cobrado,d.estado]),[['2026-11-27',100,'por_confirmar']]);
+ assert.deepEqual(envios,['0000007201']);
+ ahora=new Date('2026-12-01T04:00:10Z');
+ await svc.revisarPendientes();
+ assert.deepEqual((await docs()).map(d=>[d.fecha,d.cobrado,d.estado]),[['2026-11-27',100,'emitida_demo'],['2026-11-30',50,'por_confirmar']]);
+ assert.deepEqual(consultas,['0000007201']);
+ ahora=new Date('2026-12-02T14:00:00Z');
+ const q=pago('DEC','2026-12-02',50,'pendiente');
+ await guardar(q); await svc.pagoCambiado(null,q);
+ assert.equal(envios.length,2);
+ const q2={...q,estado:'confirmado'};
+ await guardar(q2); await svc.pagoCambiado(q,q2);
+ assert.deepEqual((await docs()).map(d=>[d.fecha,d.cobrado]),[['2026-11-27',100],['2026-11-30',50],['2026-12-02',50]]);
+ assert.deepEqual(envios,['0000007201','0000007202','0000007203']);
+ assert.equal(Object.keys((await db.doc('imprentaAutoCreditos/demo-'+cred).get()).data().consumidas).length,3);
+ assert.equal((await db.doc('contadores/facturas2').get()).exists,false);
+ assert.deepEqual((await db.doc('pagos/'+p.id).get()).data(),p);
+ assert.deepEqual((await db.doc('pagos/'+q2.id).get()).data(),q2);
+ console.log('OK: Firestore: dos eventos concurrentes, envío único, conciliación, cierre nocturno y saldo del mes siguiente; numeración de pruebas independiente.');
+
+ ahora = new Date('2026-11-27T17:30:00Z');
+ const actual = 'PR-REAL-' + Date.now();
+ const enviadosReal = [], consultadosReal = [];
+ const real = crearImprentaAutomatica({db,motor,reloj:()=>ahora,proveedor:{
+   ultimo: async () => ({http:200,respuesta:{resultado:{numeroDocumento:'0000001036'}}}),
+   emitir: async d => {
+     enviadosReal.push(d.numero);
+     if (d.numero === '0000001037') throw new Error('Se cortó la conexión');
+     return {estado:'emitida',numeroControl:'00-' + d.numero};
+   },
+   consultar: async d => { consultadosReal.push(d.numero); return {estado:'emitida',numeroControl:'00-' + d.numero}; }
+ }});
+ await db.doc('imprentaAutomatica/ajustes').delete();
+ await db.doc('contadores/facturas2').set({ultimo:1036});
+ await db.doc('contadores/facturas2-2026').set({ultimo:1036,nros:{HISTORICO:1036}});
+ await db.doc('config/imprenta-emitidas-1').set({f:{1036:{c:'ANTERIOR'}}});
+ await db.doc('config/imprenta').set({ambiente:'produccion',correoRespaldo:'demo@example.test'});
+ await db.doc('creditos/' + actual).set({id:actual,clienteId:'CP',cli:'Prueba',estado:'activo',fecha:'2026-09-01',cuotaQ:100,totalCuotas:12,precio:1100,ini:300,total:1200});
+ await db.doc('clientes/CP').set({nombre:'Cliente Prueba',cedula:'V12345678',email:'demo@example.test'});
+ assert.equal((await real.cambiarModo('automatico','Prueba')).manual,false);
+ const pReal = {...p,id:actual+'-nov',cred:actual};
+ await guardar(pReal);
+ await Promise.all([real.pagoCambiado(null,pReal),real.pagoCambiado(null,pReal)]);
+ assert.deepEqual(enviadosReal,['0000001037']);
+ assert.equal((await db.doc('contadores/facturas2').get()).data().ultimo,1037);
+ ahora = new Date('2026-12-01T04:00:10Z');
+ await real.revisarPendientes();
+ await real.revisarPendientes();
+ assert.deepEqual(enviadosReal,['0000001037','0000001038']);
+ assert.deepEqual(consultadosReal,['0000001037']);
+ ahora = new Date('2026-12-02T14:00:00Z');
+ const qReal = {...q2,id:actual+'-dic',cred:actual,creadoEn:ahora.toISOString()};
+ await guardar(qReal); await real.revisarPendientes();
+ assert.deepEqual(enviadosReal,['0000001037','0000001038','0000001039']);
+ const ventas = (await db.doc('config/imprenta-emitidas-1').get()).data().f;
+ assert.equal(ventas[1036].c,'ANTERIOR');
+ assert.deepEqual([ventas[1037].fe,ventas[1038].fe,ventas[1039].fe],['2026-11-27','2026-11-30','2026-12-02']);
+ assert.equal(JSON.parse((await db.doc('config/imprenta-doc-6').get()).data().f[1038]).DocumentoElectronico.Encabezado.IdentificacionDocumento.NumeroDocumento,'0000001038');
+ const registros = (await db.collection('imprentaAutoControl').where('creditoId','==',actual).get()).docs.map(d=>d.data());
+ assert.deepEqual(registros.map(d=>[d.numeroControl,d.estado]).sort(),enviadosReal.map(n=>['00-'+n,'emitida']));
+ assert.equal((await real.cambiarModo('manual','Prueba')).manual,true);
+ const manual = {...pReal,id:actual+'-manual',fecha:'2026-12-02'};
+ await guardar(manual); await real.pagoCambiado(null,manual); await real.revisarPendientes();
+ assert.equal(enviadosReal.length,3);
+ console.log('OK: Firestore: el modo real usa la numeración existente, concilia el mismo número, escribe el Libro de Ventas y respeta el modo Manual.');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>deleteApp(app));

@@ -345,8 +345,21 @@ function _impCargarCfg(){
     var a = (r && r.exists) ? r.data() : {};
     _imp.cfg = a || {}; _imp.url = String(a.workerUrl || IMPRENTA_SERVIDOR).trim().replace(/\/+$/, '');
   }).catch(function(e){ _imp.cfg = {}; _imp.url = IMPRENTA_SERVIDOR; console.warn('[Imprenta] No se pudo leer la configuración:', e && e.message); })
-    .then(function(){ return _impCargarEmitidas().catch(function(e){ console.warn('[Imprenta] No se pudo leer lo emitido:', e && e.message); }); })
+    .then(function(){ return Promise.all([_impCargarModo(), _impCargarEmitidas().catch(function(e){ console.warn('[Imprenta] No se pudo leer lo emitido:', e && e.message); })]); })
     .then(function(){ _imp.cargando = false; _impRepintar(); });
+}
+function _impCargarModo(){
+  if(typeof DB === 'undefined' || !DB.getImprentaModo) return Promise.resolve();
+  return DB.getImprentaModo().then(function(estado){ _imp.modoEmision = estado; }).catch(function(){ _imp.modoEmision = null; });
+}
+function imprentaCambiarModo(modo){
+  if(!imprentaActiva() || !_imp.modoEmision || !_imp.modoEmision.disponible || _imp.cambiandoModo) return;
+  _imp.cambiandoModo = true;
+  _impRepintar();
+  DB.cambiarImprentaModo(modo).then(function(estado){
+    _imp.modoEmision = estado;
+    toast(modo === 'automatico' ? 'Emisión automática activa' : 'Emisión manual activa', 'success');
+  }).catch(function(e){ toast(e.message, 'error'); }).then(function(){ _imp.cambiandoModo = false; _impRepintar(); });
 }
 function _impRepintar(docs){ var el = document.getElementById('imp-caja'); if(el) el.outerHTML = imprentaCajaHtml(docs); }
 function _impPeriodoNormal(v){ return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || '')); }
@@ -375,6 +388,7 @@ function _renderImprenta(){
   var periodo = _impPeriodoNormal(S.imprentaPeriodo) ? S.imprentaPeriodo : _tasasHoy().slice(0, 7);
   _imp.periodo = periodo;
   _qbCargarNros();
+  if(_imp.cfg) _impCargarModo().then(_impRepintar);
   return '<section class="card" style="margin-bottom:14px"><div class="ch"><div><div class="ct">Imprenta</div>'
     + '<div class="cs">Facturación fiscal · The Factory HKA</div></div>'
     + '<label for="imp-periodo">Mes de los cobros <input class="fi" id="imp-periodo" type="month" value="' + periodo + '" onchange="imprentaCambiarPeriodo(this.value)"></label></div>'
@@ -386,6 +400,7 @@ function imprentaCajaHtml(docs){
   if(docs) _imp.docs = docs;
   _impCargarCfg();
   var c = _imp.cfg || {}, listo = !!_imp.url, prod = _impProd(), min = _impMin();
+  var modo = _imp.modoEmision || {}, auto = modo.manual === false, habilitado = prod && modo.disponible && !_imp.cambiandoModo;
   var bt = function(cls, fn, txt, tit){ return '<button class="btn ' + cls + ' btn-sm" onclick="' + fn + '"' + (tit ? ' title="' + _impEsc(tit) + '"' : '') + '>' + txt + '</button>'; };
   return '<div id="imp-caja" data-noi18n style="margin:0 0 12px;padding:11px 13px;border:1px solid var(--rim);border-radius:10px;background:var(--gs)">'
     + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><a href="javascript:void(0)" id="imp-min" onclick="imprentaMinimizar()" title="Minimizar o abrir este cuadro" style="font-size:12.5px;font-weight:700;color:inherit;text-decoration:none">' + (min ? '▸' : '▾') + ' Imprenta digital · The Factory HKA</a>'
@@ -395,9 +410,13 @@ function imprentaCajaHtml(docs){
     + '<fieldset aria-describedby="imp-modo-ayuda" style="border:0;margin:8px 0;padding:0">'
     + '<legend style="padding:0;font-size:12px;font-weight:600">Modo de emisión</legend>'
     + '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;margin:4px 0">'
-    + '<label><input type="radio" name="imp-modo" value="manual" checked> Manual</label>'
-    + '<label style="color:var(--ink3)"><input type="radio" name="imp-modo" value="automatico" disabled> Automático</label></div>'
-    + '<div id="imp-modo-ayuda" style="font-size:11px;color:var(--ink3)">Emisión automática pendiente de habilitación.</div></fieldset>'
+    + '<label><input type="radio" name="imp-modo" value="manual"' + (auto ? '' : ' checked')
+    + (habilitado ? ' onchange="imprentaCambiarModo(this.value)"' : ' disabled') + '> Manual</label>'
+    + '<label><input type="radio" name="imp-modo" value="automatico"' + (auto ? ' checked' : '')
+    + (habilitado ? ' onchange="imprentaCambiarModo(this.value)"' : ' disabled') + '> Automático</label></div>'
+    + '<div id="imp-modo-ayuda" style="font-size:11px;color:var(--ink3)">'
+    + _impEsc(modo.mensaje || (modo.disponible ? (auto ? 'Se factura al completar la cuota y al cierre del mes.' : 'Emisión manual activa.')
+      : 'Emisión automática pendiente de habilitación.')) + '</div></fieldset>'
     + '<div style="font-size:11px;color:var(--ink3);margin:4px 0 8px;line-height:1.45">' + (prod
       ? 'Cada envío es una <b>factura fiscal real</b>: gasta un número de control y no se puede borrar (se corrige con nota de crédito). Solo intereses y Pagasi Protect, en bolívares, a la tasa del día del pago.'
       : 'Envía la factura de un cobro a la imprenta de pruebas, con los mismos montos del archivo 03. En bolívares, a la tasa del día del pago. Nada de esto llega al SENIAT: el PDF sale con la marca «sin valor comercial».') + '</div>'
@@ -489,7 +508,7 @@ function imprentaNCEmitir(numero){
       _impBitacora('imprenta_nota_credito', ncTxt, x, { factura: nro, motivo: motivo, bs: reg.bs });
       if(!_impEmitidaBien(x)){ _imp.lote = false; _impSalida('<b style="color:var(--red)">La nota de crédito NO se emitió.</b>' + _impRespuestaHtml(x)); return; }
       var e = doc.DocumentoElectronico || {}, contrato = ''; (e.InfoAdicional || []).forEach(function(i){ if(i && i.Campo === 'Contrato') contrato = i.Valor; });
-      var dato = { n: sig, c: _impControl(x), fe: _tasasHoy(), motivo: motivo, en: new Date().toISOString(), por: (S.currentUser && (S.currentUser.email || S.currentUser.nombre)) || '' };
+      var dato = { n: sig, c: _impNumeroControl(x), fe: _tasasHoy(), motivo: motivo, en: new Date().toISOString(), por: (S.currentUser && (S.currentUser.email || S.currentUser.nombre)) || '' };
       var fila = {}; fila[String(sig)] = Object.assign({ factura: n, bs: reg.bs, cred: contrato, cli: (((e.Encabezado || {}).Comprador || {}).RazonSocial) || '' }, dato);
       _imp.ncs = _imp.ncs || {}; _imp.ncs[sig] = fila[String(sig)];
       return Promise.all([_impGuardarEmitida(n, { nc: dato }), db.collection('config').doc('imprenta-nc' + (_impSuf() ? '-demo' : '')).set({ f: fila }, { merge: true })])
@@ -630,19 +649,20 @@ function _impRespuestaHtml(x){
   return '<div><b style="color:' + (bien ? 'var(--green)' : 'var(--red)') + '">Respuesta de la imprenta: ' + _impEsc(cod != null ? cod : ((x && x.error) || 'sin respuesta')) + (String(cod) === '201' ? ' (ya estaba emitida: no se reenvía; usa Consultar estado)' : '') + '</b></div>' + _impPre((x && x.respuesta) || x);
 }
 // El número de control que devolvió la imprenta (200 = emitida ahora; 201 = ya estaba emitida con ese número)
-function _impControl(x){ var r = (x && x.respuesta) || {}, res = r.resultado || {}; return _impTxt(res.numeroControl || r.numeroControl || ''); }
-function _impEmitidaBien(x){ var cod = String((x && x.respuesta && x.respuesta.codigo) || ''); return (cod === '200' || cod === '201') && !!_impControl(x); }
+function _impNumeroControl(x){ var r = (x && x.respuesta) || {}, res = r.resultado || {}; return _impTxt(res.numeroControl || r.numeroControl || ''); }
+function _impEmitidaBien(x){ var cod = String((x && x.respuesta && x.respuesta.codigo) || ''); return (cod === '200' || cod === '201') && !!_impNumeroControl(x); }
 // En producción lo emitido queda guardado (número de control, fecha, montos): es lo que muestra la tabla de estado
 function _impRegistrar(r, x){
   if(!_impEmitidaBien(x) || r.ensayo) return Promise.resolve();   // un número de ensayo (pruebas) no se anota
   var id = r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento;
-  return _impGuardarEmitida(r.resumen.numero, { c: _impControl(x), fe: r.resumen.fechaEmision, bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, ex: r.resumen.exentoBs, gr: r.resumen.gravadoBs, iva: r.resumen.ivaBs, fc: r.resumen.fechaCobro, cli: _impTxt((r.documento.DocumentoElectronico.Encabezado.Comprador || {}).RazonSocial, 80), pago: String(id.TransaccionId || ''),
+  return _impGuardarEmitida(r.resumen.numero, { c: _impNumeroControl(x), fe: r.resumen.fechaEmision, bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, ex: r.resumen.exentoBs, gr: r.resumen.gravadoBs, iva: r.resumen.ivaBs, fc: r.resumen.fechaCobro, cli: _impTxt((r.documento.DocumentoElectronico.Encabezado.Comprador || {}).RazonSocial, 80), pago: String(id.TransaccionId || ''),
     en: new Date().toISOString(), por: (S.currentUser && (S.currentUser.email || S.currentUser.nombre)) || '' }, r.documento)
     .catch(function(e){ toast('La factura ' + r.resumen.numero + ' se emitió pero no se pudo guardar su número de control: ' + (e && e.message), 'error'); });
 }
 function _impLog(r, x){ _impBitacora('imprenta_factura', r.resumen.numero, x, { pagoId: String(r.documento.DocumentoElectronico.Encabezado.IdentificacionDocumento.TransaccionId || ''), bs: r.resumen.bs, usd: r.resumen.usd, tasa: r.resumen.tasa, fechaEmision: r.resumen.fechaEmision }); }
 function imprentaEnviar(){
   var prod = _impProd();
+  if(prod && (_imp.modoEmision || {}).manual === false){ toast('La emisión automática está activa.', 'info'); return; }
   _impArmar().then(function(r){
     if(!r.documento) throw new Error(r.avisos.join(' · '));
     var sinNro = r.avisos.some(function(x){ return /correlativo/.test(x); });
@@ -709,6 +729,7 @@ function imprentaEnsayo(){
 // Lote: una por una y en orden de número; se detiene en la primera que la imprenta no acepte, para no dejar saltos
 function imprentaLote(){
   if(_imp.lote){ toast('Ya hay un lote en marcha', 'error'); return; }
+  if(_impProd() && (_imp.modoEmision || {}).manual === false){ toast('La emisión automática está activa.', 'info'); return; }
   var prod = _impProd(), pend = imprentaPendientes();
   if(!prod){ var desde = parseInt(_impTxt((document.getElementById('imp-nro') || {}).value), 10) || 0; pend = pend.filter(function(n){ return n >= desde; }); }
   if(!pend.length){ toast('No hay facturas numeradas pendientes por emitir', 'success'); return; }

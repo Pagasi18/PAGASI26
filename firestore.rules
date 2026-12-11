@@ -585,9 +585,15 @@ service cloud.firestore {
                                     allow update: if esInterno() || (esVendConc() && deMiSede() && nuevoDeMiSede()
                                                       && resource.data.estado == 'pendiente_revision' && request.resource.data.estado == 'pendiente_revision');
                                     allow delete: if esAdmin(); }
-    match /pagos/{id}             { allow read: if esInterno() || esMiCredito(resource.data.cred); allow create: if esInterno();
-                                    allow update: if esInterno() && (!cambiaAnulacion() || puedeAnular()) && (!cambiaDineroPago() || esAdmin());
-                                    allow delete: if esAdmin(); }
+    function pagoReservadoPorImprenta(id) {
+      let p = /databases/$(database)/documents/imprentaAutoPagos/$(id);
+      return exists(p) && get(p).data.get('reservado', false);
+    }
+    match /pagos/{id}             { allow read: if esInterno() || esMiCredito(resource.data.cred); allow create: if esInterno() && !pagoReservadoPorImprenta(id);
+                                    allow update: if esInterno() && (!cambiaAnulacion() || puedeAnular()) && (!cambiaDineroPago() || esAdmin())
+                                      && (!pagoReservadoPorImprenta(id) || !request.resource.data.diff(resource.data).affectedKeys()
+                                            .hasAny(['monto', 'moneda', 'montoBs', 'tasaBs', 'tasaMoneda', 'fecha', 'estado', 'eliminado', 'cred', 'creditoId', 'metodo', 'cuenta', 'referencia']));
+                                    allow delete: if esAdmin() && !pagoReservadoPorImprenta(id); }
     // Borrar o restaurar una moto mueve su compra: mismo permiso que anular un gasto
     match /motos/{id}             { allow get: if esInterno() || (esVendConc() && (resource == null || deMiSede()));
                                     allow list: if esInterno() || (esVendConc() && deMiSede());
@@ -693,12 +699,18 @@ service cloud.firestore {
     // dentro de una transaccion para que dos vendedores nunca reciban el mismo.
     // Solo pueden SUBIR: un contador que retrocede vuelve a entregar numeros ya
     // usados, que es exactamente lo que borro los creditos 271 y 313.
+    function escrituraContadorFiscal(id) {
+      let ruta = /databases/$(database)/documents/imprentaAutomatica/estado;
+      return !id.matches('facturas2(-[0-9]{4})?') || (esAdmin()
+        && (!exists(ruta) || (get(ruta).data.manual == true && get(ruta).data.get('enCurso', '') == ''))
+        && request.resource.data.get('pagosAutomaticos', {}) == (resource == null ? {} : resource.data.get('pagosAutomaticos', {})));
+    }
     match /contadores/{id} {
       allow read: if esStaff();
-      allow create: if esStaff() && request.resource.data.ultimo is number;
+      allow create: if esStaff() && request.resource.data.ultimo is number && escrituraContadorFiscal(id);
       allow update: if esStaff()
         && request.resource.data.ultimo is number
-        && request.resource.data.ultimo > resource.data.ultimo;
+        && request.resource.data.ultimo > resource.data.ultimo && escrituraContadorFiscal(id);
       allow delete: if false;
     }
 
@@ -758,6 +770,20 @@ service cloud.firestore {
     match /imprentaAutoControl/{id} {
       allow read: if esInterno() && (esAdmin() || permiso('reportes'));
       allow write: if false;
+    }
+    match /imprentaAutomatica/estado {
+      allow get: if esInterno() && esAdmin();
+      allow write: if false;
+    }
+    match /imprentaAutomatica/solicitud {
+      allow get: if esInterno() && esAdmin();
+      allow create, update: if esInterno() && esAdmin()
+        && request.resource.data.keys().hasOnly(['id', 'uid', 'modo', 'estado', 'en'])
+        && request.resource.data.id is string && request.resource.data.id.size() == 36
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.modo in ['manual', 'automatico']
+        && request.resource.data.estado == 'pendiente' && request.resource.data.en == request.time;
+      allow delete: if false;
     }
 
     // Todo lo demas, bloqueado.

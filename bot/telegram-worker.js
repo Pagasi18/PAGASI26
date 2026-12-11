@@ -152,6 +152,38 @@ async function hkaProduccionConsulta(env) {
   return { autenticacion: 'correcta', ultimaFactura: await leer('/api/UltimoDocumento', { serie: '', tipoDocumento: '01' }), numeraciones: await leer('/api/ConsultaNumeraciones', {}) };
 }
 
+// La función de facturación usa las credenciales de HKA que ya tiene este Worker.
+async function imprentaAutomatica(request, env) {
+  const responder = (datos, status = 200) => Response.json(datos, { status });
+  if (request.method !== 'POST') return responder({ error: 'Método no permitido.' }, 405);
+  const secreto = env.IMPRENTA_AUTO_INTERNO;
+  const marca = request.headers.get('X-Pagasi-Fecha') || '';
+  const firma = request.headers.get('X-Pagasi-Firma') || '';
+  if (!secreto || !/^\d{13}$/.test(marca) || Math.abs(Date.now() - Number(marca)) > 120000 || !/^[a-f0-9]{64}$/.test(firma)) {
+    return responder({ error: 'Solicitud sin autorización.' }, 403);
+  }
+  const bytes = new TextEncoder();
+  const clave = await crypto.subtle.importKey('raw', bytes.encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const texto = await request.text();
+  const firmaBytes = Uint8Array.from(firma.match(/../g), par => parseInt(par, 16));
+  if (!await crypto.subtle.verify('HMAC', clave, firmaBytes, bytes.encode(marca + '\n' + texto))) {
+    return responder({ error: 'Solicitud sin autorización.' }, 403);
+  }
+  const { ambiente, accion, documento, numero, serie } = JSON.parse(texto);
+  if (!['demo', 'produccion'].includes(ambiente)) return responder({ error: 'Ambiente inválido.' }, 400);
+  const identificacion = { serie: ambiente === 'produccion' ? '' : String(serie || ''), tipoDocumento: '01' };
+  if (accion === 'ultimo') return responder(await hkaLlamar(env, HKA_RUTAS.ultimo, identificacion, ambiente));
+  if (accion === 'estado' && /^\d{1,10}$/.test(numero || '')) {
+    return responder(await hkaLlamar(env, HKA_RUTAS.estado, { ...identificacion, numeroDocumento: numero }, ambiente));
+  }
+  const id = documento && documento.Encabezado && documento.Encabezado.IdentificacionDocumento;
+  if (accion !== 'emitir' || !id || id.TipoDocumento !== '01' || id.Serie !== identificacion.serie ||
+      !/^\d{1,10}$/.test(id.NumeroDocumento || '') || !Array.isArray(documento.DetallesItems)) {
+    return responder({ error: 'Factura inválida.' }, 400);
+  }
+  return responder(await hkaLlamar(env, HKA_RUTAS.emitir, { documentoElectronico: documento }, ambiente));
+}
+
 async function imprenta(request, env) {
   const origen = request.headers.get('Origin') || '';
   const cors = {
@@ -188,6 +220,18 @@ async function imprenta(request, env) {
     if (accion === 'emitir') {
       const doc = datos.documento && datos.documento.DocumentoElectronico;
       if (!doc || !doc.Encabezado || !Array.isArray(doc.DetallesItems)) return sale({ ok: false, error: 'falta el documento' }, 400);
+      if (amb === 'produccion' && doc.Encabezado.IdentificacionDocumento?.TipoDocumento === '01') {
+        const estado = await fetch(`https://firestore.googleapis.com/v1/projects/${FIREBASE_PROYECTO}/databases/(default)/documents/imprentaAutomatica/estado`,
+          { headers: { Authorization: request.headers.get('Authorization') } });
+        if (!estado.ok && estado.status !== 404) return sale({ ok: false, error: 'No se pudo verificar el modo de emisión.' }, 503);
+        if (estado.ok) {
+          const f = (await estado.json()).fields || {};
+          const numero = Number(doc.Encabezado.IdentificacionDocumento.NumeroDocumento);
+          if (f.manual?.booleanValue === false || f.enCurso?.stringValue || numero <= Number(f.ultimoEmitido?.integerValue || 0)) {
+            return sale({ ok: false, error: 'Este número está a cargo de la emisión automática.' }, 409);
+          }
+        }
+      }
       const r = await hkaLlamar(env, HKA_RUTAS.emitir, { documentoElectronico: doc }, amb);
       return sale({ ok: r.http === 200, ambiente: HKA_AMBIENTE, http: r.http, respuesta: r.respuesta });
     }
@@ -240,6 +284,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/imprenta') return imprenta(request, env);
+    if (url.pathname === '/imprenta-automatica') return imprentaAutomatica(request, env);
 
     // ── Refresco de GPS a pedido desde el app ──────────────────────
     // GitHub retrasa los workflows programados de repos publicos horas

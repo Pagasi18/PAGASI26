@@ -1582,6 +1582,7 @@ function confirmarPago(pagoId){
   var pago = S.pagos[pi];
   pago.estado='confirmado';
   pago.editadoEn=new Date().toISOString();   // cuenta como cambio: QuickBooks "solo lo nuevo" lo saca aunque se haya registrado antes
+  pago.confirmadoEn = pago.confirmadoEn || pago.editadoEn;
   DB.savePago(pago);
 
   // Crear o actualizar movimiento bancario vinculado al pago

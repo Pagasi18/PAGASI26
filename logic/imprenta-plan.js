@@ -17,7 +17,7 @@ function pagoVivo(p) {
 
 // Completar una cuota y facturar lo cobrado son estados distintos. Las aplicaciones
 // de los cobros anteriores siguen contando para la cuota incluso si ya se facturaron.
-function planearFacturas({ credito, pagos, ledger, desde, hoy, corte, consumidas = {}, numerados = {} }) {
+function planearFacturas({ credito, pagos, ledger, desde, hoy, corte, consumidas = {}, numerados = {}, admitidos }) {
   const porPago = new Map(pagos.map(p => [String(p.id), p]));
   const aplicaciones = new Map();
   const montosPorPago = new Map();
@@ -48,7 +48,7 @@ function planearFacturas({ credito, pagos, ledger, desde, hoy, corte, consumidas
     }
   }
 
-  const elegible = p => pagoVivo(p) && fechaDe(p) >= desde && fechaDe(p) <= hoy && !numerados[p.id];
+  const elegible = p => pagoVivo(p) && fechaDe(p) >= desde && fechaDe(p) <= hoy && !numerados[p.id] && (!admitidos || Object.hasOwn(admitidos, p.id));
   const excepciones = [];
   for (const pago of pagos.filter(elegible)) {
     const registro = [pago.creadoEn, pago.confirmadoEn].filter(Boolean).sort().pop();

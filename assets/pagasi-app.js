@@ -2740,8 +2740,32 @@ function _nrosFacturaRefs(){
 DB.getNrosFactura = function(){
   if(!db) return Promise.resolve({});
   return Promise.all(_nrosFacturaRefs().map(function(r){ return r.get(); })).then(function(ds){
-    var nros = {}; ds.forEach(function(d){ if(d.exists) Object.assign(nros, d.data().nros || {}); }); return nros;
+    var nros = {}, automaticos = {};
+    ds.forEach(function(d){ if(d.exists){ Object.assign(nros, d.data().nros || {}); Object.assign(automaticos, d.data().pagosAutomaticos || {}); } });
+    Object.defineProperty(nros, 'pagosAutomaticos', { value: automaticos });
+    return nros;
   });
+};
+DB.getImprentaModo = function(){
+  if(!db) return Promise.resolve(null);
+  return db.collection('imprentaAutomatica').doc('estado').get({ source:'server' }).then(function(d){ return d.exists ? d.data() : null; });
+};
+DB.cambiarImprentaModo = async function(modo){
+  var usuario = firebase.auth().currentUser;
+  if(!usuario) throw new Error('Sin sesión.');
+  var solicitud = db.collection('imprentaAutomatica').doc('solicitud'), id = crypto.randomUUID();
+  await solicitud.set({ id:id, uid:usuario.uid, modo:modo, estado:'pendiente', en:firebase.firestore.FieldValue.serverTimestamp() });
+  await new Promise(function(ok, error){
+    var parar = function(){}, temporizador = setTimeout(function(){ terminar(new Error('La solicitud está pendiente de confirmación.')); }, 70000);
+    function terminar(err){ clearTimeout(temporizador); parar(); if(err) error(err); else ok(); }
+    parar = solicitud.onSnapshot(function(d){
+      var actual = d.data() || {};
+      if(actual.id !== id){ if(!d.metadata.fromCache) terminar(new Error('Otra solicitud cambió el modo de emisión.')); return; }
+      if(actual.estado === 'aplicada') terminar();
+      if(actual.estado === 'error') terminar(new Error(actual.mensaje || 'No se pudo cambiar el modo.'));
+    }, terminar);
+  });
+  return DB.getImprentaModo();
 };
 DB.getImprentaControl = function(desde, hasta){
   if(!db) return Promise.reject(new Error('Sin conexión'));
@@ -2787,14 +2811,15 @@ DB.numerarFacturas = function(ids){
   var refs = _nrosFacturaRefs(), cRef = db.collection('contadores').doc(_NROS_FACTURA_SERIE), lRef = refs[refs.length - 1];
   return db.runTransaction(function(tx){
     return Promise.all([tx.get(cRef)].concat(refs.map(function(r){ return tx.get(r); }))).then(function(ds){
-      var nros = {}, n = (ds[0].exists && typeof ds[0].data().ultimo === 'number') ? ds[0].data().ultimo : 0, nuevos = {}, cuantos = 0;
-      ds.slice(1).forEach(function(d){ if(d.exists) Object.assign(nros, d.data().nros || {}); });
+      var nros = {}, automaticos = {}, n = (ds[0].exists && typeof ds[0].data().ultimo === 'number') ? ds[0].data().ultimo : 0, nuevos = {}, cuantos = 0;
+      ds.slice(1).forEach(function(d){ if(d.exists){ Object.assign(nros, d.data().nros || {}); Object.assign(automaticos, d.data().pagosAutomaticos || {}); } });
+      Object.defineProperty(nros, 'pagosAutomaticos', { value: automaticos });
       Object.keys(nros).forEach(function(k){ if(nros[k] > n) n = nros[k]; });
       // Cada elemento es un cobro o, con factura por cuota (3-dic-2026), la lista de cobros de UNA factura: todos
       // reciben el mismo número.
       (ids || []).forEach(function(g){
         var grupo = (Array.isArray(g) ? g : [g]).map(function(id){ return String(id || ''); }).filter(function(id){ return id && !(nros[id] > 0) && !nuevos[id]; });
-        if(!grupo.length) return;
+        if(!grupo.length || grupo.some(function(id){ return automaticos[id]; })) return;
         n++; grupo.forEach(function(id){ nuevos[id] = n; }); cuantos++;
       });
       if(!cuantos) return nros;

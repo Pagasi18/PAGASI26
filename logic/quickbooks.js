@@ -605,7 +605,8 @@ function _qbDocGrupo(g){
 // Todo lo de un crédito: sus facturas (por cuota), sus cobros uno por uno (con el papel de cada uno) y los abonos en espera
 function _qbCreditoPorCuota(ctx, c, venc, facPorPago){
   var cobros = _qbCobrosDeCredito(ctx, c, venc, facPorPago);
-  var A = qbAgruparCobros(cobros, ctx.nros, (venc[c.id] || {}).completa, _qbCredAbierto(c));
+  var automaticos = (ctx.nros && ctx.nros.pagosAutomaticos) || {};
+  var A = qbAgruparCobros(cobros.filter(function(d){ return !automaticos[d.pagoId]; }), ctx.nros, (venc[c.id] || {}).completa, _qbCredAbierto(c));
   var facturas = A.grupos.map(_qbDocGrupo), rol = {};
   A.grupos.forEach(function(g, i){
     var f = facturas[i];
@@ -613,7 +614,10 @@ function _qbCreditoPorCuota(ctx, c, venc, facPorPago){
   });
   A.pendientes.forEach(function(d){ rol[d.pagoId] = { rol: 'pendiente', numero: '', sinNumero: false, disparador: '' }; });
   // Cobro por cobro (para el 07): cada uno con el N° de su factura, si ya la tiene
-  var porCobro = cobros.map(function(d){ var r = rol[d.pagoId]; return Object.assign({}, d, { rol: r.rol, numero: r.numero || String(d.pagoId), conNumero: !!r.numero, sinNumero: r.sinNumero, disparador: r.disparador }); });
+  var porCobro = cobros.map(function(d){
+    var r = rol[d.pagoId] || { rol:'automatico', numero:'', sinNumero:false, disparador:'' };
+    return Object.assign({}, d, { rol: r.rol, numero: r.numero || String(d.pagoId), conNumero: !!r.numero, sinNumero: r.sinNumero, disparador: r.disparador });
+  });
   return { facturas: facturas, cobros: porCobro, pendientes: porCobro.filter(function(d){ return d.rol === 'pendiente'; }) };
 }
 // ¿Con qué cobro se factura este? Devuelve el id del cobro que dispara su factura; '' si es un abono que todavía
