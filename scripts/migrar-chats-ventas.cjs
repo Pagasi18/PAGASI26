@@ -182,14 +182,19 @@ async function migrarChat(db, origenRef, tel, idsMeta, empresa, aplicar) {
 async function main() {
   const aplicar = process.argv.includes('--aplicar');
   if (process.argv.slice(2).some(x => x !== '--aplicar')) throw Error('Uso: node scripts/migrar-chats-ventas.cjs [--aplicar]');
+  const fragmento = process.env.PAGASI_PARTICION_MIGRACION || '0/1';
+  if (!/^\d+\/[1-8]$/.test(fragmento)) throw Error('La partición debe tener el formato 0/1');
+  const [indice, particiones] = fragmento.split('/').map(Number);
+  if (indice >= particiones) throw Error('El índice debe ser menor que el total de particiones');
   const bases = Object.fromEntries(Object.entries(PROYECTOS).map(([empresa, projectId]) => [
     empresa, getFirestore(initializeApp({ credential: applicationDefault(), projectId }, 'pagasi-' + empresa))
   ]));
   const { idsPorTel, rotos, eventos } = await leerMeta(bases['26']);
-  console.log(JSON.stringify({ modo: aplicar ? 'aplicar' : 'ensayo', eventos, rotos, contactos: idsPorTel.size }));
+  const telefonos = [...idsPorTel.keys()].filter(tel => Number(tel.slice(-4)) % particiones === indice);
+  console.log(JSON.stringify({ modo: aplicar ? 'aplicar' : 'ensayo', fragmento, eventos, rotos, contactos: telefonos.length }));
   for (const [empresa, db] of Object.entries(bases)) {
     const total = { empresa, chats: 0, mensajes: 0, recibosConservados: 0, archivos: 0, hilosLargos: 0, errores: 0 };
-    const origenes = agrupar([...idsPorTel.keys()].map(tel => db.collection('conversaciones').doc('wa:' + tel)), 200);
+    const origenes = agrupar(telefonos.map(tel => db.collection('conversaciones').doc('wa:' + tel)), 200);
     for (const partida of origenes) {
       const existentes = (await db.getAll(...partida)).filter(d => d.exists && d.get('canal') === 'whatsapp');
       for (const lote of agrupar(existentes, CHATS_EN_PARALELO)) {
