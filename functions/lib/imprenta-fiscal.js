@@ -3,13 +3,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { repartirAplicaciones } = require('./imprenta-plan');
 
 // Los módulos originales son scripts clásicos del navegador. Se cargan en un
 // contexto propio para ejecutar el mismo reparto y el mismo formato fiscal.
 function cargarMotor(directorio) {
   const motor = vm.createContext({});
-  for (const archivo of ['credito-ledger', 'contratos-protect', 'metodologia', 'tasas', 'quickbooks', 'imprenta']) {
+  for (const archivo of ['credito-ledger', 'contratos-protect', 'metodologia', 'tasas', 'quickbooks', 'imprenta-plan', 'imprenta']) {
     const ruta = path.join(directorio, archivo + '.js');
     vm.runInContext(fs.readFileSync(ruta, 'utf8'), motor, { filename: ruta });
   }
@@ -29,7 +28,7 @@ function prepararFactura(motor, { grupo, credito, pagos, aplicaciones, ficha, cu
     const reparto = motor.qbPartirPago(credito, Math.round((valor - igtf) * 100) / 100);
     const conceptos = Object.fromEntries(['amortizacion', 'intereses', 'protect', 'servicios'].map(k => [k, Math.round((reparto[k] || 0) * 100)]));
     conceptos.igtf = Math.round(igtf * 100);
-    for (const parte of repartirAplicaciones(aplicaciones.get(id), conceptos)) porAplicacion.set(parte.id, parte);
+    for (const parte of motor.ImprentaPlan.repartirAplicaciones(aplicaciones.get(id), conceptos)) porAplicacion.set(parte.id, parte);
   }
   if (monedas.size > 1) throw new Error('El grupo tiene cobros en bolívares y divisas. Requiere revisión de las formas de pago.');
   const dinero = {};

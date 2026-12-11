@@ -2,12 +2,12 @@
 
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { planearFacturas, diaCaracas, fechaCorte, pagoVivo } = require('./imprenta-plan');
 const { cargarMotor, prepararFactura } = require('./imprenta-fiscal');
 
 const AJUSTES = 'imprentaAutomatica/ajustes';
 const CREDITOS = 'imprentaAutoCreditos';
 const FACTURAS = 'imprentaAutoFacturas';
+const CONTROL = 'imprentaAutoControl';
 const fecha = /^\d{4}-\d{2}-\d{2}$/;
 const minutos = n => n * 60000;
 const huella = valor => createHash('sha256').update(JSON.stringify(valor)).digest('hex');
@@ -33,6 +33,7 @@ function horaCaracas(ahora) {
 }
 
 function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), motor = cargarMotor(path.resolve(__dirname, '../logic')) }) {
+  const { planearFacturas, diaCaracas, fechaCorte, pagoVivo } = motor.ImprentaPlan;
   async function numeradosExistentes(tx, desde, hoy) {
     const anios = [];
     for (let a = Number(desde.slice(0, 4)); a <= Number(hoy.slice(0, 4)); a++) anios.push(a);
@@ -119,7 +120,12 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), moto
         }
       } catch (err) { registrarRevision(mensajeError(err), /tasa verificada/.test(mensajeError(err))); return; }
 
-      for (const d of docs) tx.create(db.collection(FACTURAS).doc(d.id), d);
+      for (const d of docs) {
+        tx.create(db.collection(FACTURAS).doc(d.id), d);
+        tx.create(db.collection(CONTROL).doc(d.id), { id:d.id, creditoId, cliente:credito.cli || '', motivo:d.motivo,
+          fecha:d.fecha, partes:d.partes, numero:d.numero, estado:d.estado, modo:d.modo, numeroControl:'',
+          resumen:d.resumen ? { bs:d.resumen.bs } : null });
+      }
       if (ultimo > inicio && config.modo === 'demo') tx.set(secuencia.ref, { ultimo });
       tx.set(ref, { consumidas: nuevos, estado: siguienteCorte ? 'abono_en_espera' : 'al_dia', mensaje: '', actualizado: ahora,
         ultimo, siguienteCorte, revisarEn: null }, { merge: true });
@@ -139,6 +145,7 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), moto
       const estadoCredito = valor(await tx.get(db.collection(CREDITOS).doc(`${config.modo}-${documento.creditoId}`)));
       if (estadoCredito.estado === 'requiere_revision' && documento.estado === 'pendiente') {
         tx.update(ref, { estado: 'requiere_revision', siguienteIntento: null, mensaje: 'Se está revisando el crédito.' });
+        tx.update(db.collection(CONTROL).doc(ref.id), { estado:'requiere_revision' });
         return null;
       }
       const consulta = documento.estado !== 'pendiente';
@@ -153,9 +160,13 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), moto
     catch { resultado = { estado: 'por_confirmar', mensaje: 'La imprenta no respondió. Se consultará el mismo número.' }; }
     const verificacion = (d.verificaciones || 0) + (d.consulta ? 1 : 0);
     const seguirConsultando = resultado.estado === 'por_confirmar' && verificacion < 12;
-    await ref.update({ estado: seguirConsultando ? 'por_confirmar' : resultado.estado === 'por_confirmar' ? 'requiere_revision' : resultado.estado,
-      verificaciones: verificacion, numeroControl: resultado.numeroControl || '', mensaje: resultado.mensaje || '',
+    const estado = seguirConsultando ? 'por_confirmar' : resultado.estado === 'por_confirmar' ? 'requiere_revision' : resultado.estado;
+    const numeroControl = resultado.numeroControl || '';
+    const lote = db.batch();
+    lote.update(ref, { estado, verificaciones: verificacion, numeroControl, mensaje: resultado.mensaje || '',
       siguienteIntento: seguirConsultando ? new Date(ahora.getTime() + minutos(5)) : null, actualizado: ahora });
+    lote.update(db.collection(CONTROL).doc(ref.id), { estado, numeroControl });
+    await lote.commit();
   }
 
   async function pagoCambiado(antes, despues) {

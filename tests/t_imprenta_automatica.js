@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { planearFacturas, fechaCorte, repartirAplicaciones } = require('../functions/lib/imprenta-plan');
+const { planearFacturas, fechaCorte, repartirAplicaciones } = require('../logic/imprenta-plan');
 const { cargarMotor, prepararFactura } = require('../functions/lib/imprenta-fiscal');
 const { imprentaDemo } = require('../functions/lib/imprenta-hka-demo');
 
