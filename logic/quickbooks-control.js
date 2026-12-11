@@ -3,9 +3,8 @@
 //
 // La factura (03/04 y la fiscal) ya no lleva el capital: "no se genera un ingreso para la empresa, lo que ocurre es la
 // disminución de un cargo diferido que se presenta en el balance". Ese capital va aquí, como asiento:
-//  · Por cada cobro: DEBE la cuenta de banco donde entró el dinero, HABER la Cartera de financiamiento a nombre del
-//    cliente, por el capital que amortizó ese cobro (la línea "Cartera" del mismo reparto de siempre), con la factura
-//    asociada en la descripción.
+//  · Por cada cobro: DEBE la cuenta de ingreso (Activo corriente para 100% Banco), HABER la Cartera de financiamiento
+//    a nombre del cliente, por el capital que amortizó ese cobro, con la factura asociada en la descripción.
 //  · Por cada transferencia de Pagasi a un concesionario: DEBE la Cartera a nombre del concesionario, HABER el banco
 //    de donde salió ("las transferencias a los concesionarios que crea el financiamiento").
 // No calcula nada nuevo: el capital sale de qbFacturas (qbCapitalDe) y las transferencias, de los movimientos de
@@ -39,11 +38,14 @@ function qbControlAmortizacion(docs, metodoDe, trujilloDe){
     // cobro, que no cambia nunca: así reimportar el mes no duplica el asiento cuando el abono reciba su factura.
     var abono = d.rol === 'abono' || d.rol === 'pendiente';
     var banco = qbcCuentaBanco(metodoDe ? metodoDe(d.pagoId) : '', trujilloDe ? trujilloDe(d) : false);
+    var es100Banco = banco.ok && /^1102001\b/.test(banco.cuenta);
+    var nombre = d.cliente || '';
     var desc = abono ? 'ABONO A CUOTA - AMORTIZACION FINANCIAMIENTO PAGASI' + (d.conNumero ? ' FACTURA ' + d.numero : '') : 'AMORTIZACION FINANCIAMIENTO PAGASI FACTURA ' + d.numero;
-    return { tipo: 'amortizacion', pagoId: d.pagoId, fecha: d.fecha, nro: abono ? 'AB-' + String(d.pagoId).replace(/[^0-9A-Za-z]/g, '').replace(/^PAG/i, '') : 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: d.cliente || '',
-      // Depósitos por contabilizar (efectivo que luego se traslada al concesionario) lleva también el nombre del cliente:
-      // en la conciliación es lo que identifica de quién era ese efectivo (el contador, 3-dic-2026).
-      lineas: [{ cuenta: banco.cuenta, debe: cap, haber: '', desc: desc, nombre: /^1110002\b/.test(banco.cuenta) ? (d.cliente || '') : '' }, { cuenta: QBC_CUENTA_CARTERA, debe: '', haber: cap, desc: desc, nombre: d.cliente || '' }] };
+    return { tipo: 'amortizacion', pagoId: d.pagoId, fecha: d.fecha, nro: abono ? 'AB-' + String(d.pagoId).replace(/[^0-9A-Za-z]/g, '').replace(/^PAG/i, '') : 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: nombre,
+      lineas: [
+        { cuenta: es100Banco ? '11 ACTIVO CORRIENTE' : banco.cuenta, debe: cap, haber: '', desc: desc, nombre: es100Banco || /^1110002\b/.test(banco.cuenta) ? nombre : '' },
+        { cuenta: QBC_CUENTA_CARTERA, debe: '', haber: cap, desc: desc, nombre: nombre }
+      ] };
   }).filter(Boolean).sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.nro).localeCompare(String(b.nro)); });
 }
 // Los asientos de las transferencias a concesionarios del mes. movs = movimientos de Cuentas.

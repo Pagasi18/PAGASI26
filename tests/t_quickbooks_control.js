@@ -20,7 +20,8 @@ const docs=[{numero:'0000000001',pagoId:'P1',fecha:'2026-10-31',cliente:'WILMER 
 const am=Q.qbControlAmortizacion(docs, id=>({P1:'100% Banco 26',P2:'Binance 26',P3:'Binance 26'})[id]);
 ok('un asiento por cobro con capital; el cobro sin capital no deja asiento', am.length===2 && am.map(a=>a.nro).join()==='AM-PAG-9,AM-0000000001');
 const a1=am.find(a=>a.nro==='AM-0000000001');
-ok('el ejemplo del contador: DEBE banco 25, HABER Cartera 25 a nombre del cliente, "...FACTURA N°"', a1.lineas[0].cuenta==='1102001 100% BANCO CTA. CTE Nº 68129' && a1.lineas[0].debe===25 && a1.lineas[1].cuenta==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && a1.lineas[1].haber===25 && a1.lineas[1].nombre==='WILMER JOSE LINARES ABREU' && a1.lineas[0].desc==='AMORTIZACION FINANCIAMIENTO PAGASI FACTURA 0000000001');
+ok('el ejemplo del contador: DEBE Activo corriente, HABER Cartera y el nombre del cliente en las dos líneas', a1.lineas[0].cuenta==='11 ACTIVO CORRIENTE' && a1.lineas[0].debe===25 && a1.lineas[1].cuenta==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && a1.lineas[1].haber===25 && a1.lineas.every(l=>l.nombre==='WILMER JOSE LINARES ABREU') && a1.lineas[0].desc==='AMORTIZACION FINANCIAMIENTO PAGASI FACTURA 0000000001');
+ok('los cobros Binance conservan su cuenta de débito', am[0].lineas[0].cuenta==='1104001 BINANCE');
 const filas=Q.qbControlFilas(am);
 ok('la fecha va solo en la primera línea de cada asiento, dd/mm/aaaa; VAT y moneda como la plantilla', filas.length===4 && filas[0][0]==='25/10/2026' && filas[1][0]==='' && filas[2][0]==='31/10/2026' && filas.every(r=>r[7]==='No VAT (0% Ventas)' && r[10]==='USD' && r.length===11));
 
@@ -35,6 +36,7 @@ const co=Q.qbControlConcesionarios(movs,'2026-10',m=>({'MOV-ANT-1':'EMPIRE BELLO
 ok('concesionarios: anticipos y compras pagadas desde un banco; no la compra pagada con anticipo (ya salió), ni la inicial que se quedó el concesionario, ni otro mes, ni lo eliminado', co.length===3 && co.map(a=>a.monto).join()==='1000,200,1500');
 const e1=co.find(a=>a.monto===1500);
 ok('anticipo: DEBE Cartera a nombre del concesionario, HABER el banco (como la plantilla)', e1.lineas[0].cuenta==='1107004 CARTERA DE FINANCIAMIENTO PAGASI' && e1.lineas[0].debe===1500 && e1.lineas[0].nombre==='EMPIRE BELLO MONTE' && e1.lineas[1].cuenta==='1104001 BINANCE' && e1.lineas[1].haber===1500 && e1.lineas[1].desc==='ABONO CARTERA DE FINANCIAMIENTO PAGASI');
+ok('las transferencias a concesionarios conservan 100% Banco', co.find(a=>a.nro==='CO-3').lineas[1].cuenta==='1102001 100% BANCO CTA. CTE Nº 68129');
 const dv=co.find(a=>a.monto===200);
 ok('devolución de un concesionario: al revés (DEBE banco, HABER Cartera)', dv.devolucion && dv.lineas[0].cuenta==='1104001 BINANCE' && dv.lineas[0].debe===200 && dv.lineas[1].haber===200 && dv.lineas[1].nombre==='HAOJIN');
 const t=Q.qbControlTotales(am.concat(co));
@@ -65,7 +67,7 @@ ok('no calcula el reparto; solo escribe el historial de descargas en config/qb-c
   const tru=Q.qbControlAmortizacion([doc('0000000842','JOSE RUMALDO')], ()=> 'Efectivo', ()=>true)[0];
   const ban=Q.qbControlAmortizacion([doc('0000000843','ANA')], ()=> 'Efectivo', ()=>false)[0];
   ok('Depósitos por contabilizar lleva el nombre del cliente también en el debe', /^1110002 /.test(tru.lineas[0].cuenta) && tru.lineas[0].nombre==='JOSE RUMALDO' && tru.lineas[1].nombre==='JOSE RUMALDO');
-  ok('las demás cuentas de banco siguen sin nombre en el debe', !/^1110002/.test(ban.lineas[0].cuenta) && ban.lineas[0].nombre==='' && ban.lineas[1].nombre==='ANA');
+  ok('Caja principal conserva el nombre del cliente en el haber', /^1101001\b/.test(ban.lineas[0].cuenta) && ban.lineas[0].nombre==='' && ban.lineas[1].nombre==='ANA');
   const as=[tru,ban], ya={ 'AM-0000000842': 52.6 };
   ok('solo lo nuevo: no trae lo ya descargado', Q.qbControlNuevos(as, ya).length===1 && Q.qbControlNuevos(as, ya)[0].nro==='AM-0000000843' && Q.qbControlNuevos(as, {}).length===2);
   ok('un asiento ya descargado cuyo monto cambió se avisa', Q.qbControlCambiados(as, { 'AM-0000000842': 50 }).length===1 && Q.qbControlCambiados(as, ya).length===0);
