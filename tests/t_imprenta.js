@@ -132,7 +132,7 @@ ok('lo fiscal de un documento: intereses y Protect con IVA, sin capital', I.impr
 ok('una factura emitida cuyo monto cambió (o cuyo cobro ya no está) requiere nota de crédito; igual, no', I.imprentaRequiereNC({ usd: 33.2 }, { lineas: [{ k: 'intereses', monto: 10 }] }) === true && I.imprentaRequiereNC({ usd: 33.2 }, null) === true && I.imprentaRequiereNC({ usd: 33.2 }, { lineas: [{ k: 'intereses', monto: 10 }, { k: 'protect', monto: 20, iva: 3.2 }] }) === false && I.imprentaRequiereNC(null, null) === false);
 ok('lo emitido se reparte en bloques de mil números', I._impBloque(1) === 0 && I._impBloque(1000) === 0 && I._impBloque(1001) === 1);
 ok('un cobro de una factura ya emitida en la imprenta no lo elimina nadie', (()=>{ const pg=src('logic/pagos.js'); return /imprentaEmitida\(nro\)\.then\(function\(reg\)\{\n        if\(reg\)\{ toast\('Este cobro está en la factura/.test(pg); })());
-ok('el ensayo arma las pendientes y suma por mes sin enviar nada', (()=>{ const a=im.indexOf('function imprentaEnsayo(){'), b=im.indexOf('// Lote: una por una'); const f=im.slice(a,b); return a>0 && b>a && !/imprentaLlamar|_impEmitir|_impGuardarEmitida/.test(f) && /Ensayo: no se envió nada/.test(f); })());
+ok('el ensayo arma las pendientes y suma por mes sin enviar nada', (()=>{ const a=im.indexOf('function imprentaEnsayo('), b=im.indexOf('// Lote: una por una'); const f=im.slice(a,b); return a>0 && b>a && !/imprentaLlamar|_impEmitir|_impGuardarEmitida/.test(f) && /Ensayo: no se reservó ni se envió nada/.test(f); })());
 ok('el PDF se guarda como CONTRATO-FECHA-NOMBRE-FACTURA', I.imprentaNombrePdf({ documento:{ DocumentoElectronico:{ InfoAdicional:[{Campo:'Contrato',Valor:'M-001'}], Encabezado:{ Comprador:{ RazonSocial:'José Peña, C.A.' } } } }, resumen:{ fechaCobro:'2026-12-02', numero:'0000000855' } }, '0000000855') === 'M-001-2026-12-02-JOSE PENA C A-0000000855.pdf');
 
 // ── Nota de crédito real (4-dic-2026: por el total de la factura) ──
@@ -142,4 +142,36 @@ ok('con la nota emitida la factura queda sin efecto: ya no pide otra y el cobro 
 ok('el bloqueo de eliminar mira solo producción', /doc\('imprenta-emitidas-' \+ _impBloque\(n\)\)\.get\(\)\.then\(function\(r\)\{ var g =/.test(im));
 ok('los documentos completos van en bloques de 150', I._impBloqueDoc(150) === 0 && I._impBloqueDoc(151) === 1);
 
-console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
+async function probarFechaDeLote(){
+  const vm=require('node:vm'), llamados=[], avisos=[];
+  const cobro={id:'PAG-8',cred:'M-1',fecha:'2026-12-08'};
+  const ctx={S:{pagos:[cobro],creds:[{id:'M-1'}],facturas:[],clientes:[]}, _qbNros:{},
+    _tasasHoy:()=> '2026-12-11', _tasasCargar:()=>Promise.resolve({}), _qbIndiceClientes:()=>({}),
+    _qbClienteDe:()=>({ficha:{}}), qbFacturas:()=>({docs:[{pagoId:cobro.id,cred:cobro.cred}],contado:[]}),
+    qbFacturasSinNumerar:()=>[{id:cobro.id,ids:[cobro.id],cred:cobro.cred,fecha:cobro.fecha,cobros:2},
+      {id:'PAG-NOV',ids:['PAG-NOV'],cred:'M-2',fecha:'2026-11-27',cobros:1}],
+    toast:m=>avisos.push(m)};
+  vm.createContext(ctx); vm.runInContext(im,ctx);
+  ctx._qbCtxNros=()=>({});
+  ctx.imprentaTasaCobro=p=>{ llamados.push(p.fecha); return {tasa:1021}; };
+  ctx.imprentaDocumento=o=>({documento:{},avisos:[],resumen:{fechaEmision:o.fechaEmision,fechaCobro:o.pago.fecha,
+    bs:1021,usd:1,exentoBs:1021,gravadoBs:0,ivaBs:0}});
+  ctx._imp.cfg={ambiente:'produccion'};
+  const normal=await ctx._impArmar(cobro.id);
+  const lote=await ctx._impArmar(cobro.id,{fechaEmision:'2026-12-11'});
+  ok('la fecha elegida para el lote conserva la fecha del cobro y la tasa consultada para ese cobro',
+    normal.resumen.fechaEmision==='2026-12-08' && lote.resumen.fechaEmision==='2026-12-11' &&
+    lote.resumen.fechaCobro==='2026-12-08' && llamados.join(',')==='2026-12-08,2026-12-08');
+  ctx._imp.periodo='2026-12';
+  ctx._imp.emitidas={500:{pago:ctx._impId(cobro.id)}};
+  ctx._impSalida=m=>avisos.push(m);
+  ctx._impEmitir=()=>{throw new Error('Un ensayo jamás emite');};
+  await ctx.imprentaEnsayo(true);
+  ok('la revisión sin numerar usa el mes elegido, muestra la fecha de hoy y avisa si un cobro ya aparece emitido',
+    avisos.at(-1).includes('1 factura por numerar · 2 cobros') && avisos.at(-1).includes('11/12/2026') &&
+    avisos.at(-1).includes('ya aparece en el registro de facturas emitidas') && !avisos.at(-1).includes('M-2'));
+  ok('la revisión no le asigna correlativo al pago', Object.keys(ctx._qbNros).length===0);
+}
+probarFechaDeLote().then(function(){
+  console.log(''); console.log(pass+' pruebas OK, '+fail+' fallas'); if(fail) process.exitCode=1;
+}).catch(function(e){ console.error(e); process.exitCode=1; });

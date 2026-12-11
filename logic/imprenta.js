@@ -430,12 +430,16 @@ function imprentaCajaHtml(docs){
         + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + bt('btn-g', 'imprentaProbar()', 'Probar conexión')
         + bt('btn-g', 'imprentaVer()', 'Ver la factura')
         + bt('btn-p', 'imprentaEnviar()', prod ? 'Emitir esta factura' : 'Enviar a pruebas')
-        + bt('btn-p', 'imprentaLote()', prod ? 'Emitir pendientes en lote' : 'Enviar pendientes en lote (pruebas)', 'Las siguientes sin emitir, en orden de número; se detiene en la primera que falle')
-        + bt('btn-g', 'imprentaEnsayo()', 'Ensayo: totales por mes', 'Arma todas las pendientes SIN enviar nada y suma lo que saldría por mes, para comparar con el Libro de Ventas')
+        + (prod && auto
+          ? '<button class="btn btn-p btn-sm" disabled title="La emisión automática está activa">Emitir pendientes en lote</button>'
+          : bt('btn-p', 'imprentaLote()', prod ? 'Emitir pendientes en lote' : 'Enviar pendientes en lote (pruebas)', 'Las siguientes sin emitir, en orden de número; se detiene en la primera que falle'))
+        + bt('btn-g', 'imprentaEnsayo()', 'Ensayo: totales por mes', 'Arma las pendientes numeradas sin enviarlas')
+        + (prod ? bt('btn-g', 'imprentaEnsayo(true)', 'Revisar sin numerar', 'Valida las facturas sin correlativo del mes para emitir con fecha de hoy') : '')
         + bt('btn-g', 'imprentaEstado()', 'Consultar estado')
         + bt('btn-g', 'imprentaPdf()', 'PDF')
         + (prod ? '' : bt('btn-g', 'imprentaAnular()', 'Anular')
-          + bt('btn-g', 'imprentaProbarProduccion()', 'Probar PRODUCCIÓN (solo consulta)', 'Solo se autentica y consulta la numeración cargada. No emite nada.')) + '</div></div>'))
+          + bt('btn-g', 'imprentaProbarProduccion()', 'Probar PRODUCCIÓN (solo consulta)', 'Solo se autentica y consulta la numeración cargada. No emite nada.')) + '</div></div>' + (prod ? '<label style="display:block;font-size:12px;margin-top:8px"><input type="checkbox" id="imp-lote-hoy"'
+        + (_imp.loteHoy ? ' checked' : '') + ' onchange="_imp.loteHoy=this.checked"> Usar la fecha de hoy en todas las facturas del lote manual</label>' : '')))
     + '<div id="imp-salida" style="margin-top:8px;font-size:11.5px;line-height:1.5">' + (_imp.salida || '') + '</div>'
     + _impEstadoHtml() + '</div></div>';
 }
@@ -574,7 +578,8 @@ function imprentaProbarProduccion(){
   }).catch(function(e){ _impSalida('<b style="color:var(--red)">No se pudo llamar al servidor:</b> ' + _impEsc(e && e.message)); });
 }
 // Busca el cobro por su número de factura o por su id y arma la factura con los datos que ya están en memoria
-function _impArmar(q0){
+function _impArmar(q0, opciones){
+  opciones = opciones || {};
   var q = _impTxt(q0 != null ? q0 : (document.getElementById('imp-nro') || {}).value); if(!q) return Promise.reject(new Error('Escribe el número de la factura o del cobro'));
   var nros = (typeof _qbNros !== 'undefined' && _qbNros) || {}, pago = null;
   var n = parseInt(q, 10);
@@ -604,8 +609,10 @@ function _impArmar(q0){
   return _tasasCargar(String(pago.fecha).slice(0, 10)).then(function(mapa){
     var t = imprentaTasaCobro(pago, mapa, _tasasHoy(), esBsPago);
     if(!t) throw new Error('No hay tasa BCV para el ' + _impDMY(pago.fecha));
-    var r = imprentaDocumento({ d: d, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: esBsPago,
-      fechaEmision: imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy()),   // la del cobro, o la primera que acepta la imprenta
+    // El correlativo simulado se usa solamente para validar el borrador sin efectos fiscales.
+    var fichaFactura = opciones.borrador ? Object.assign({}, d, { numero:'0000000001', sinNumero:false }) : d;
+    var r = imprentaDocumento({ d: fichaFactura, pago: pago, ficha: cli.ficha, nombreCredito: cred.cli, tasa: t.tasa, esBs: esBsPago,
+      fechaEmision: opciones.fechaEmision || imprentaFechaEmision(String(pago.fecha).slice(0, 10), _tasasHoy()),
       correoRespaldo: (_imp.cfg || {}).correoRespaldo || IMPRENTA_CORREO_RESPALDO, serie: _impSerie() });
     r.tasaInfo = t; return r;
   });
@@ -699,45 +706,60 @@ function imprentaPendientes(){
 }
 // Ensayo: arma TODAS las pendientes sin enviar nada y suma por mes lo que saldría, para compararlo con el Libro de
 // Ventas ya declarado antes de emitir (el contador, 3-dic-2026). Muestra también las que el lote no dejaría pasar.
-function imprentaEnsayo(){
+function imprentaEnsayo(sinNumerar){
   if(_imp.lote){ toast('Hay un lote en marcha', 'error'); return; }
-  var pend = imprentaPendientes(); if(!pend.length){ toast('No hay facturas numeradas pendientes', 'success'); return; }
+  if(!_qbNros){ toast('Espera a que cargue el historial de numeración.', 'info'); return; }
+  var periodo = _imp.periodo || _tasasHoy().slice(0,7);
+  var pend = sinNumerar ? qbFacturasSinNumerar(_qbCtxNros()).filter(function(x){ return x.fecha.slice(0,7)===periodo; }) : imprentaPendientes();
+  if(!pend.length){ toast(sinNumerar ? 'El mes no tiene facturas pendientes de numeración.' : 'No hay facturas numeradas pendientes', 'info'); return; }
+  var fechaEmision = sinNumerar || (_impProd() && _imp.loteHoy) ? _tasasHoy() : '';
+  var cobros = sinNumerar ? pend.reduce(function(total,x){ return total + x.cobros; },0) : 0;
+  var detalle = sinNumerar
+    ? pend.length + (pend.length===1 ? ' factura por numerar' : ' facturas por numerar') + ' · ' + cobros + (cobros===1 ? ' cobro.' : ' cobros.')
+    : pend.length + ' números pendientes, de la ' + _qbNroTxt(pend[0]) + ' a la ' + _qbNroTxt(pend[pend.length - 1]) + '.';
   _imp.lote = true; _imp.memoF = {};
   var mes = {}, malas = [], solo = [], movidas = 0;
+  var cobrosEmitidos = new Set(Object.values(_imp.emitidas || {}).map(function(f){ return f.pago; }).filter(Boolean));
   var fin = function(){
     _imp.lote = false; _imp.memoF = null;
     var td = 'padding:4px 7px;border:1px solid var(--rim2);font-size:11px;white-space:nowrap;text-align:right', ks = Object.keys(mes).sort();
-    _impSalida('<div><b>Ensayo: no se envió nada.</b> ' + pend.length + ' números pendientes, de la ' + _qbNroTxt(pend[0]) + ' a la ' + _qbNroTxt(pend[pend.length - 1]) + '. Así saldrían si se emiten HOY, por mes de la fecha de emisión:</div>'
+    _impSalida('<div><b>Ensayo: no se reservó ni se envió nada.</b> ' + detalle
+      + (fechaEmision ? ' Fecha de emisión del ensayo: ' + _impDMY(fechaEmision) + '.' : ' Totales por mes de emisión.') + '</div>'
       + '<table style="border-collapse:collapse;margin:6px 0"><tr>' + ['Mes de emisión', 'Facturas', 'Exento Bs', 'Base gravada Bs', 'IVA Bs', 'Total Bs', 'Total USD'].map(function(h){ return '<th style="' + td + ';font-weight:800;background:var(--bg)">' + h + '</th>'; }).join('') + '</tr>'
       + ks.map(function(k){ var m = mes[k]; return '<tr><td style="' + td + '">' + k.slice(5) + '/' + k.slice(0, 4) + '</td><td style="' + td + '">' + m.n + '</td><td style="' + td + '">' + _imp2(m.ex) + '</td><td style="' + td + '">' + _imp2(m.gr) + '</td><td style="' + td + '">' + _imp2(m.iva) + '</td><td style="' + td + '">' + _imp2(m.bs) + '</td><td style="' + td + '">' + _imp2(m.usd) + '</td></tr>'; }).join('') + '</table>'
-      + (movidas ? '<div style="color:var(--amber);font-weight:700">' + movidas + ' facturas son de cobros anteriores al ' + _impDMY(imprentaPrimeraFecha(_tasasHoy())) + ': la imprenta no acepta esa fecha y saldrían con fecha ' + _impDMY(imprentaPrimeraFecha(_tasasHoy())) + '. Cada día que pasa esa fecha se corre un día.</div>' : '')
+      + (movidas && !fechaEmision ? '<div style="color:var(--amber);font-weight:700">' + movidas + ' facturas son de cobros anteriores al ' + _impDMY(imprentaPrimeraFecha(_tasasHoy())) + ': la imprenta no acepta esa fecha y saldrían con fecha ' + _impDMY(imprentaPrimeraFecha(_tasasHoy())) + '. Cada día que pasa esa fecha se corre un día.</div>' : '')
       + (solo.length ? '<div>Solo capital, sin factura fiscal (' + solo.length + '): ' + _impEsc(solo.slice(0, 40).join(', ')) + (solo.length > 40 ? '…' : '') + '</div>' : '')
       + (malas.length ? '<div style="color:var(--red);font-weight:700">El lote se detendría en estas (' + malas.length + '):</div>' + _impPre(malas.slice(0, 200).join('\n')) : '<div style="color:var(--green);font-weight:700">Ninguna tiene avisos: el lote no se detendría por datos.</div>'));
   };
   var paso = function(i){
     if(i >= pend.length){ fin(); return; }
     if(i % 25 === 0) _impSalida('Armando ' + (i + 1) + ' de ' + pend.length + ' (no se envía nada)…');
-    var nro = _qbNroTxt(pend[i]);
-    _impArmar(String(pend[i])).then(function(r){
+    var nro = sinNumerar ? pend[i].cred + ' · ' + _impDMY(pend[i].fecha) : _qbNroTxt(pend[i]);
+    var ref = sinNumerar ? pend[i].id : String(pend[i]);
+    if(sinNumerar && pend[i].ids.some(function(id){ return cobrosEmitidos.has(_impId(id)); })){
+      malas.push(nro + ': uno de sus cobros ya aparece en el registro de facturas emitidas.');
+    }
+    return _impArmar(ref, { fechaEmision:fechaEmision, borrador:sinNumerar }).then(function(r){
       if(!r.documento){ if(r.avisos.some(function(x){ return /solo amortización/.test(x); })) solo.push(nro); else malas.push(nro + ': ' + r.avisos.join(' · ')); return; }
       if(r.avisos.length) malas.push(nro + ': ' + r.avisos.join(' · '));
       var s = r.resumen, k = String(s.fechaEmision).slice(0, 7), m = mes[k] || (mes[k] = { n: 0, ex: 0, gr: 0, iva: 0, bs: 0, usd: 0 });
       m.n++; m.ex = _impR2(m.ex + s.exentoBs); m.gr = _impR2(m.gr + s.gravadoBs); m.iva = _impR2(m.iva + s.ivaBs); m.bs = _impR2(m.bs + s.bs); m.usd = _impR2(m.usd + s.usd);
       if(s.fechaEmision !== s.fechaCobro) movidas++;
-    }).catch(function(e){ malas.push(nro + ': ' + ((e && e.message) || e)); }).then(function(){ paso(i + 1); });
+    }).catch(function(e){ malas.push(nro + ': ' + ((e && e.message) || e)); }).then(function(){ return paso(i + 1); });
   };
-  paso(0);
+  return paso(0);
 }
 // Lote: una por una y en orden de número; se detiene en la primera que la imprenta no acepte, para no dejar saltos
 function imprentaLote(){
   if(_imp.lote){ toast('Ya hay un lote en marcha', 'error'); return; }
   if(_impProd() && (_imp.modoEmision || {}).manual === false){ toast('La emisión automática está activa.', 'info'); return; }
   var prod = _impProd(), pend = imprentaPendientes();
+  var fechaEmision = prod && _imp.loteHoy ? _tasasHoy() : '';
   if(!prod){ var desde = parseInt(_impTxt((document.getElementById('imp-nro') || {}).value), 10) || 0; pend = pend.filter(function(n){ return n >= desde; }); }
   if(!pend.length){ toast('No hay facturas numeradas pendientes por emitir', 'success'); return; }
   var t = prompt((prod ? 'EMITIR EN LOTE · PRODUCCIÓN (facturas reales)' : 'Enviar en lote a PRUEBAS') + '\n\nFaltan ' + pend.length + ' facturas por emitir, desde la ' + _qbNroTxt(pend[0]) + '.\n¿Cuántas se emiten ahora, en orden? (máximo 200)', String(Math.min(20, pend.length)));
   var k = parseInt(t, 10); if(!(k > 0)) return; k = Math.min(k, 200, pend.length);
-  if(prod && !confirm('Se emiten ' + k + ' facturas REALES en PRODUCCIÓN, de la ' + _qbNroTxt(pend[0]) + ' a la ' + _qbNroTxt(pend[k - 1]) + '. Cada una gasta un número de control y no se puede borrar.\n\n¿Emitir?')) return;
+  if(prod && !confirm('Se emiten ' + k + ' facturas REALES en PRODUCCIÓN, de la ' + _qbNroTxt(pend[0]) + ' a la ' + _qbNroTxt(pend[k - 1]) + (fechaEmision ? ', con fecha de emisión ' + _impDMY(fechaEmision) + ' en todo el lote' : '') + '. Cada una gasta un número de control y no se puede borrar.\n\n¿Emitir?')) return;
   var cola = pend.slice(0, k), hechas = [], saltadas = [];
   _imp.lote = true;
   var fin = function(msg, mal){
@@ -747,9 +769,10 @@ function imprentaLote(){
   };
   var paso = function(i){
     if(i >= cola.length){ fin('Lote terminado.'); return; }
+    if(fechaEmision && fechaEmision !== _tasasHoy()){ fin('Cambió el día de emisión. Revisa las pendientes antes de continuar.', true); return; }
     var nro = _qbNroTxt(cola[i]);
     _impSalida('Emitiendo ' + _impEsc(nro) + ' (' + (i + 1) + ' de ' + cola.length + ')…');
-    _impArmar(String(cola[i])).then(function(r){
+    _impArmar(String(cola[i]), { fechaEmision:fechaEmision }).then(function(r){
       if(!r.documento){
         // Un número cuyo cobro quedó solo en capital no lleva factura fiscal: se anota y se sigue
         if(r.avisos.some(function(x){ return /solo amortización/.test(x); })){ saltadas.push(nro); return paso(i + 1); }
