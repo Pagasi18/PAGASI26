@@ -60,7 +60,7 @@ ok('el control del 03/04 cuenta facturado + capital = cobrado', /más el capital
 ok('el 07 se ve debajo del 03 y del 04, y no baja si el debe no cuadra con el haber', /typeof qbControlHtml === 'function' \? '<div style="margin-top:16px">' \+ qbControlHtml\(D\)/.test(qb) && /if\(Math\.abs\(t\.debe - t\.haber\) >= 0\.005\)\{ toast\('El debe y el haber no cuadran/.test(cc));
 ok('dos archivos: uno de amortización de clientes y otro de transferencias a concesionarios (QuickBooks no mezcla clientes y proveedores)', /Amortizacion de clientes/.test(Q.QBC_ARCHIVOS.amortizacion) && /Transferencias a concesionarios/.test(Q.QBC_ARCHIVOS.concesionarios) && /qbControlDescargar\(\\'amortizacion\\'\)/.test(cc) && /qbControlDescargar\(\\'concesionarios\\'\)/.test(cc) && /_qbcDescargarAmortizacion\(X\.periodo, X\.amortizacion, soloNuevo\)/.test(cc));
 ok('cada archivo cuadra por separado (debe = haber)', Q.qbControlTotales(am).debe===Q.qbControlTotales(am).haber && Q.qbControlTotales(co).debe===Q.qbControlTotales(co).haber);
-ok('no calcula el reparto; solo escribe el historial de descargas en config/qb-control-AAAA-MM', !/qbPartirPago|_metoRepartir|DB\.save|\.update\(/.test(cc) && (cc.match(/tx\.set\(/g)||[]).length===2 && /tx\.set\(refs\[i\], \{ amortizacion:/.test(cc) && /tx\.set\(ref, \{concesionarios: nuevos\}/.test(cc) && /doc\('qb-control-' \+ X\.periodo\)\.set\(datos/.test(cc));
+ok('no calcula el reparto; solo escribe el historial de descargas en config/qb-control-AAAA-MM', !/qbPartirPago|_metoRepartir|DB\.save|\.update\(/.test(cc) && (cc.match(/tx\.set\(/g)||[]).length===2 && /tx\.set\(refs\[i\], datos/.test(cc) && /tx\.set\(ref, \{concesionarios: nuevos\}/.test(cc) && /doc\('qb-control-' \+ X\.periodo\)\.set\(datos/.test(cc));
 // ── 3-dic-2026: nombre del cliente en Depósitos por contabilizar; solo lo nuevo ──
 (function(){
   const doc=(n,cli)=>({ numero:n, pagoId:'PAG-'+n, fecha:'2026-12-02', cliente:cli, cred:'M-1', lineas:[{k:'cartera',monto:52.6}] });
@@ -111,13 +111,14 @@ async function probarHistorial(){
   await assert.rejects(Q.qbControlReservarTransferencias(db,'2026-10',[co[0],co[0]]), /repetidos/);
   ok('no escribe el historial si el archivo tiene colisiones', escritos === 1);
 
-  const asientos = [{...a1, fecha:'2026-10-31'}, {...a1, fecha:'2026-11-01', nro:'AM-002'}, {...a1, fecha:'2026-11-02', nro:'AM-003', sinNumero:true}];
+  const asientos = [{...a1, fecha:'2026-10-31'}, {...a1, fecha:'2026-11-01', pagoId:'P2', nro:'AM-002', journalNuevo:'0000000002'}, {...a1, fecha:'2026-11-02', pagoId:'P3', nro:'AM-003', journalNuevo:'', sinNumero:true}];
   const meses = new Map([['qb-control-2026-10',{amortizacion:{[a1.nro]:20},concesionarios:{viaje:10}}]]);
   const dbRango = {
     collection(){return {doc:id=>id};},
     async runTransaction(fn){return fn({
       async get(mes){return {exists:meses.has(mes),data:()=>meses.get(mes)};},
-      set(mes,datos){const anterior=meses.get(mes)||{};meses.set(mes,{...anterior,amortizacion:{...anterior.amortizacion,...datos.amortizacion}});}
+      set(mes,datos){const anterior=meses.get(mes)||{};meses.set(mes,{...anterior,amortizacion:{...anterior.amortizacion,...datos.amortizacion},
+        amortizacionJournal:{...anterior.amortizacionJournal,...datos.amortizacionJournal}});}
     });}
   };
   const advertencia = await Q.qbControlReservarAmortizacion(dbRango, asientos, true, {});
@@ -126,6 +127,36 @@ async function probarHistorial(){
   const repetido = await Q.qbControlReservarAmortizacion(dbRango, asientos, true, {});
   const completo = await Q.qbControlReservarAmortizacion(dbRango, asientos, false, {});
   ok('el rango consulta y anota cada mes en el mismo historial de las descargas mensuales', rango.asientos.map(a=>a.nro).join()==='AM-002,AM-003' && repetido.asientos.length===0 && completo.repetidos===3 && meses.get('qb-control-2026-10').amortizacion[a1.nro]===20 && meses.get('qb-control-2026-10').concesionarios.viaje===10);
+  const reimpreso = await Q.qbControlReservarAmortizacion(dbRango, asientos, false, {repetidos:true,sinNumero:true});
+  ok('el 07 usa el número exacto de factura como Journal No, con ceros en los dos renglones',
+    Q.qbControlFilas(rango.asientos).map(f=>f[1]).join(',')==='0000000002,0000000002,AM-003,AM-003');
+  ok('una reimpresión conserva los identificadores previos, incluyendo los que llevaban AM-',
+    reimpreso.asientos.map(a=>a.journal).join(',')==='AM-0000000001,0000000002,AM-003');
+  await assert.rejects(Q.qbControlReservarAmortizacion(dbRango, [{...asientos[1],pagoId:'P9',nro:'AM-009'}],true,{}), /ya se usó/);
+  ok('el número de factura ya exportado en otra descarga del período no se puede reutilizar', !meses.get('qb-control-2026-11').amortizacion['AM-009']);
+  const antesAbono = {'AB-888':52.6};
+  const ahoraFactura = {...a1,pagoId:'PAG-888',nro:'AM-0000000311',journalNuevo:'0000000311'};
+  ok('un abono ya descargado conserva su identidad cuando se numera la factura', Q.qbControlNuevos([ahoraFactura],antesAbono).length===0);
+  const colision = [{...a1,fecha:'2026-12-10'}, {...a1,pagoId:'P9',nro:'AM-0000000009',fecha:'2026-12-11'}];
+  await assert.rejects(Q.qbControlReservarAmortizacion(dbRango,colision,true,{}), /repetidos/);
+  ok('dos asientos con mismo Journal No no escriben historial ni se mezclan', !meses.has('qb-control-2026-12'));
+
+  const auto = id=>({...a1,pagoId:id,nro:'AM-'+id,journalNuevo:'',automatico:true});
+  const parte = (id,fecha)=>({pagoId:id,fecha});
+  const emitida = (numero,partes)=>({numero,partes,modo:'produccion',estado:'emitida',numeroControl:'00-'+numero,motivo:'cuota'});
+  const asAuto = Q.qbControlVincularFacturas([auto('P1'),auto('P2'),auto('P3'),auto('P4')],[
+    emitida('0000001037',[parte('P1','2026-12-10'),{...parte('P2','2026-12-11'),completa:true}]),
+    emitida('0000001038',[parte('P3','2026-12-11')]),emitida('0000001039',[parte('P3','2026-12-11')]),
+    {...emitida('0000001040',[parte('P4','2026-12-11')]),estado:'pendiente'},
+    {...emitida('0000001041',[parte('P4','2026-12-11')]),modo:'demo'},
+    {...emitida('0000001042',[parte('P4','2026-12-11')]),numeroControl:''}
+  ]);
+  ok('varios cobros de una factura conservan sus asientos; el que cierra la cuota usa el número fiscal',
+    !asAuto[0].journalNuevo && asAuto[0].lineas[1].desc.endsWith('0000001037') && asAuto[1].journalNuevo==='0000001037');
+  ok('un cobro con varias facturas las referencia y conserva un solo asiento',
+    !asAuto[2].journalNuevo && asAuto[2].lineas[0].desc.endsWith('0000001038, 0000001039'));
+  ok('una emisión en pruebas o pendiente no se presenta como factura confirmada', !asAuto[3].journalNuevo);
+
 }
 
 probarHistorial().then(function(){

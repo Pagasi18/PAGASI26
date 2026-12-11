@@ -28,26 +28,55 @@ function qbcCuentaBanco(nombre, trujillo){
 }
 function _qbcDMY(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
 
+function _qbcNroAbono(id){
+  return 'AB-' + String(id).replace(/[^0-9A-Za-z]/g, '').replace(/^PAG/i, '');
+}
+
 // Los asientos de amortización: uno por cobro con capital. docs = las facturas de qbFacturas (03 + 04), con d.cliente.
 // metodoDe(pagoId) = la cuenta del sistema donde entró el cobro.
 function qbControlAmortizacion(docs, metodoDe, trujilloDe){
   return (docs || []).map(function(d){
     var cap = (typeof qbCapitalDe === 'function') ? qbCapitalDe(d) : 0; if(!(cap > 0.004)) return null;
-    // Con factura por cuota (3-dic-2026) el asiento sigue siendo uno por cobro. El cobro que dispara la factura lleva
-    // AM- y su número; un abono (va en la factura de otro cobro, o todavía espera su cuota) lleva AB- y el número del
-    // cobro, que no cambia nunca: así reimportar el mes no duplica el asiento cuando el abono reciba su factura.
+    // El número interno es el del historial de descargas. El Journal No del CSV
+    // puede usar el número de factura sin cambiar la identidad del asiento.
     var abono = d.rol === 'abono' || d.rol === 'pendiente';
     var banco = qbcCuentaBanco(metodoDe ? metodoDe(d.pagoId) : '', trujilloDe ? trujilloDe(d) : false);
     var es100Banco = banco.ok && /^1102001\b/.test(banco.cuenta);
     var nombre = d.cliente || '';
-    var desc = abono ? 'ABONO A CUOTA - AMORTIZACION FINANCIAMIENTO PAGASI' + (d.conNumero ? ' FACTURA ' + d.numero : '') : 'AMORTIZACION FINANCIAMIENTO PAGASI FACTURA ' + d.numero;
-    return { tipo: 'amortizacion', pagoId: d.pagoId, fecha: d.fecha, nro: abono ? 'AB-' + String(d.pagoId).replace(/[^0-9A-Za-z]/g, '').replace(/^PAG/i, '') : 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: nombre,
+    var factura = (d.conNumero || !d.rol && !d.sinNumero && !d.sinFactura) && /^\d+$/.test(d.numero) ? String(d.numero) : '';
+    var desc = (abono ? 'ABONO A CUOTA - ' : '') + 'AMORTIZACION FINANCIAMIENTO PAGASI'
+      + (factura ? ' FACTURA ' + factura : ' COBRO ' + d.pagoId);
+    return { tipo: 'amortizacion', pagoId: d.pagoId, fecha: d.fecha, nro: abono ? _qbcNroAbono(d.pagoId) : 'AM-' + d.numero,
+      journalNuevo: abono ? '' : factura, automatico:d.rol==='automatico', monto:cap, sinNumero:!!d.sinNumero, cuentaOk:banco.ok, nombre:nombre,
       lineas: [
         { cuenta: es100Banco ? '11 ACTIVO CORRIENTE' : banco.cuenta, debe: cap, haber: '', desc: desc, nombre: es100Banco || /^1110002\b/.test(banco.cuenta) ? nombre : '' },
         { cuenta: QBC_CUENTA_CARTERA, debe: '', haber: cap, desc: desc, nombre: nombre }
       ] };
   }).filter(Boolean).sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.nro).localeCompare(String(b.nro)); });
 }
+function qbControlVincularFacturas(asientos, documentos){
+  var porPago = new Map();
+  (documentos || []).forEach(function(d){
+    if(!d || d.modo!=='produccion' || d.estado!=='emitida' || !d.numeroControl || !/^\d+$/.test(d.numero)) return;
+    var partes = (d.partes || []).filter(function(p){ return p && p.pagoId; });
+    var ids = new Set(partes.map(function(p){ return String(p.pagoId); }));
+    var completos = new Set(partes.filter(function(p){ return p.completa===true; }).map(function(p){ return String(p.pagoId); }));
+    ids.forEach(function(id){
+      if(!porPago.has(id)) porPago.set(id, new Map());
+      porPago.get(id).set(String(d.numero), ids.size===1 || (d.motivo==='cuota' && completos.size===1 && completos.has(id)));
+    });
+  });
+  return asientos.map(function(a){
+    var facturas = a.automatico && porPago.get(String(a.pagoId));
+    if(!facturas) return a;
+    var numeros = Array.from(facturas.keys()).sort();
+    var journal = numeros.length===1 && facturas.get(numeros[0]) ? numeros[0] : '';
+    var desc = 'AMORTIZACION FINANCIAMIENTO PAGASI ' + (numeros.length===1 ? 'FACTURA ' : 'FACTURAS ') + numeros.join(', ');
+    return Object.assign({}, a, { journalNuevo:journal,
+      lineas:a.lineas.map(function(l){ return Object.assign({},l,{desc:desc}); }) });
+  });
+}
+
 // Los asientos de las transferencias a concesionarios del mes. movs = movimientos de Cuentas.
 // concDe(mov) = nombre del concesionario de ese movimiento ('' si no se sabe). cuentaAnticipos = la cuenta puente.
 function qbControlConcesionarios(movs, periodo, concDe, cuentaAnticipos){
@@ -104,7 +133,7 @@ function qbControlAnticiposReporte(datos){
 // Las filas del archivo: la fecha solo en la primera línea de cada asiento, como en la plantilla
 function qbControlFilas(asientos){
   var filas = [];
-  (asientos || []).forEach(function(a){ a.lineas.forEach(function(l, i){ filas.push([i === 0 ? _qbcDMY(a.fecha) : '', a.nro, l.cuenta, l.debe, l.haber, l.desc, l.nombre, QBC_VAT, '', '', QBC_MONEDA]); }); });
+  (asientos || []).forEach(function(a){ a.lineas.forEach(function(l, i){ filas.push([i === 0 ? _qbcDMY(a.fecha) : '', a.journal || a.nro, l.cuenta, l.debe, l.haber, l.desc, l.nombre, QBC_VAT, '', '', QBC_MONEDA]); }); });
   return filas;
 }
 function qbControlTotales(asientos){
@@ -127,19 +156,35 @@ function _qbcLeerBajados(periodo){
   _qbcBajados[periodo] = 'leyendo';
   db.collection('config').doc('qb-control-' + periodo).get().then(function(r){
     var a = (r && r.exists) ? r.data() : {};
-    _qbcBajados[periodo] = { amortizacion: a.amortizacion || {}, concesionarios: a.concesionarios || {} };
+    _qbcBajados[periodo] = { amortizacion:a.amortizacion || {}, amortizacionJournal:a.amortizacionJournal || {}, concesionarios:a.concesionarios || {} };
     if(typeof _qbRepintarTodo === 'function') _qbRepintarTodo();
   }).catch(function(){ delete _qbcBajados[periodo]; });
 }
 function _qbcYa(periodo, cual){ var b = _qbcBajados[periodo]; return (b && b !== 'leyendo') ? b[cual] : null; }
-function qbControlNuevos(asientos, ya){ return (asientos || []).filter(function(a){ return !ya || ya[a.nro] == null; }); }
-function qbControlCambiados(asientos, ya){ return (asientos || []).filter(function(a){ return ya && ya[a.nro] != null && Math.abs((+ya[a.nro] || 0) - a.monto) > 0.004; }); }
+function _qbcClaveDescargada(a, ya){
+  if(!ya) return '';
+  if(ya[a.nro] != null) return a.nro;
+  if(a.tipo!=='amortizacion' || !a.pagoId) return '';
+  var previos = [_qbcNroAbono(a.pagoId), 'AM-' + a.pagoId];
+  return previos.find(function(nro){ return ya[nro] != null; }) || '';
+}
+function qbControlNuevos(asientos, ya){ return (asientos || []).filter(function(a){ return !_qbcClaveDescargada(a,ya); }); }
+function qbControlCambiados(asientos, ya){
+  return (asientos || []).filter(function(a){
+    var clave = _qbcClaveDescargada(a,ya);
+    return clave && Math.abs((+ya[clave] || 0) - a.monto) > 0.004;
+  });
+}
+function _qbcJournal(a, anterior){
+  var clave = _qbcClaveDescargada(a, anterior.amortizacion);
+  return clave ? (anterior.amortizacionJournal || {})[clave] || clave : a.journalNuevo || a.nro;
+}
 
 // Se revisa una vez por asiento, no una vez por línea (Debe y Haber comparten número).
 function qbControlNumerosInvalidos(asientos){
   var vistos = new Set(), problemas = new Set();
   (asientos || []).forEach(function(a){
-    var numero = String(a.nro || '').trim().toUpperCase();
+    var numero = String(a.journal || a.nro || '').trim().toUpperCase();
     if(!numero || vistos.has(numero)) problemas.add(numero || '(sin número)');
     vistos.add(numero);
   });
@@ -175,13 +220,23 @@ function qbControlReservarAmortizacion(firestore, asientos, soloNuevo, confirmad
   var refs = meses.map(function(mes){ return firestore.collection('config').doc('qb-control-' + mes); });
   return firestore.runTransaction(async function(tx){
     var historiales = await Promise.all(refs.map(function(ref){ return tx.get(ref); }));
+    var nuevos = [], seleccion = [], journalsPrevios = new Set();
     var lotes = historiales.map(function(doc, i){
       var anterior = doc.exists ? doc.data() : {};
-      return qbControlNuevos(grupos.get(meses[i]), anterior.amortizacion);
+      var lote = [];
+      Object.values(anterior.amortizacionJournal || {}).forEach(function(journal){ journalsPrevios.add(journal); });
+      grupos.get(meses[i]).forEach(function(a){
+        var esNuevo = !_qbcClaveDescargada(a, anterior.amortizacion);
+        var fila = Object.assign({}, a, { journal:_qbcJournal(a,anterior) });
+        if(esNuevo){ lote.push(fila); nuevos.push(fila); }
+        if(esNuevo || !soloNuevo) seleccion.push(fila);
+      });
+      return lote;
     });
-    var nuevos = [].concat.apply([], lotes);
-    var seleccion = soloNuevo ? nuevos : asientos;
-    if(qbControlNumerosInvalidos(seleccion).length) throw new Error('Hay números de asiento repetidos o vacíos.');
+    if(qbControlNumerosInvalidos(asientos).length || qbControlNumerosInvalidos(seleccion).length) throw new Error('Hay números de asiento repetidos o vacíos.');
+    if(nuevos.some(function(a){ return a.journal!==a.nro && journalsPrevios.has(a.journal); })){
+      throw new Error('Hay un N° de factura que ya se usó como Journal No en otra descarga del período.');
+    }
     var total = qbControlTotales(seleccion);
     if(Math.abs(total.debe - total.haber) >= 0.005) throw new Error('El debe y el haber no cuadran.');
     var repetidos = !soloNuevo && !confirmados.repetidos ? asientos.length - nuevos.length : 0;
@@ -189,7 +244,10 @@ function qbControlReservarAmortizacion(firestore, asientos, soloNuevo, confirmad
     if(repetidos || sinNumero) return { repetidos: repetidos, sinNumero: sinNumero };
     lotes.forEach(function(lote, i){
       if(!lote.length) return;
-      tx.set(refs[i], { amortizacion: Object.fromEntries(lote.map(function(a){ return [a.nro, a.monto]; })) }, { merge: true });
+      var datos = { amortizacion: Object.fromEntries(lote.map(function(a){ return [a.nro, a.monto]; })) };
+      var journals = lote.filter(function(a){ return a.journal!==a.nro; });
+      if(journals.length) datos.amortizacionJournal = Object.fromEntries(journals.map(function(a){ return [a.nro, a.journal]; }));
+      tx.set(refs[i], datos, { merge: true });
     });
     return { asientos: seleccion };
   });
@@ -237,7 +295,9 @@ function qbControlHtml(D){
   var camb = qbControlCambiados(X.amortizacion, yaA).concat(qbControlCambiados(X.concesionarios, yaC));
   if(camb.length) avisos.push(camb.length + ' asiento(s) ya descargado(s) cambiaron de monto después: corrígelos a mano en QuickBooks → ' + camb.slice(0, 15).map(function(a){ return a.nro + ' (ahora ' + f(a.monto) + ')'; }).join(', ') + (camb.length > 15 ? '…' : ''));
   var bajado = function(ya, n, total){ return ya ? (total - n) + ' ya descargado(s) · ' + n + ' nuevo(s)' : '…'; };
-  var ver = X.filas.slice(0, 60);
+  var historial = { amortizacion:yaA, amortizacionJournal:_qbcYa(X.periodo,'amortizacionJournal') };
+  var vista = X.amortizacion.map(function(a){ return Object.assign({},a,{journal:_qbcJournal(a,historial)}); });
+  var ver = qbControlFilas(vista.concat(X.concesionarios)).slice(0, 60);
   return '<div class="card" style="margin-bottom:14px" data-noi18n><div class="ch" style="flex-wrap:wrap;gap:10px"><div><div class="ct">07 · Control de financiamiento</div>'
     + '<div class="cs">Asientos de diario de ' + esc(typeof _lbPeriodoVE === 'function' ? _lbPeriodoVE(X.periodo) : X.periodo) + ': el capital que amortiza cada cobro (ya no va en la factura) y las transferencias a los concesionarios · USD</div></div>'
     + '<div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap"><button class="btn btn-p btn-sm" onclick="qbControlDescargar(\'amortizacion\',true)" title="Solo los asientos que todavía no se han descargado">⬇ Amortización · solo lo nuevo' + (nA != null ? ' (' + nA + ')' : '') + '</button><button class="btn btn-g btn-sm" onclick="qbControlDescargar(\'amortizacion\')">Todo el mes</button>'
@@ -253,6 +313,7 @@ function qbControlHtml(D){
     + '<span style="color:var(--ink3)">Descargas de este mes</span><b>Amortización: ' + bajado(yaA, nA, X.amortizacion.length) + ' · Concesionarios: ' + bajado(yaC, nC, X.concesionarios.length) + '</b>'
     + ((nA || nC) ? '<span></span><span style="font-size:11px"><a href="javascript:void(0)" onclick="qbControlMarcar()">Ya registré en QuickBooks todo lo que hay hasta ahora: marcarlo como descargado, sin bajar archivo</a></span>' : '')
     + '<span style="color:var(--ink3)">Debe = Haber</span><b style="color:' + (Math.abs(t.debe - t.haber) < 0.005 ? 'var(--green)' : 'var(--red)') + '">' + f(t.debe) + ' = ' + f(t.haber) + (Math.abs(t.debe - t.haber) < 0.005 ? ' · CUADRA' : ' · REVISAR') + '</b></div>'
+    + '<p class="cs">El CSV de amortización usa el número de factura en el Journal No de asientos nuevos vinculados. Para los ya descargados conserva su número anterior. La consulta a Imprenta se hace al descargar.</p>'
     + (avisos.length ? '<div style="font-size:11.5px;color:var(--amber);font-weight:700;margin-bottom:8px;line-height:1.5">' + avisos.map(esc).join('<br>') + '</div>' : '')
     + (ver.length ? '<div style="overflow:auto;max-height:360px"><table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>' + QBC_ENC.slice(0, 7).map(function(h){ return '<th style="' + th + '">' + esc(h.trim()) + '</th>'; }).join('') + '</tr></thead><tbody>'
       + ver.map(function(r){ return '<tr' + (r[0] ? ' style="border-top:2px solid var(--rim)"' : '') + '>' + r.slice(0, 7).map(function(c, i){ return '<td style="' + td + ((i === 3 || i === 4) ? ';text-align:right' : '') + '">' + esc((i === 3 || i === 4) && c !== '' ? f(c) : c) + '</td>'; }).join('') + '</tr>'; }).join('')
@@ -295,6 +356,11 @@ async function _qbcDescargarAmortizacion(periodo, asientos, soloNuevo){
   if(typeof db === 'undefined' || !db){ toast('Se necesita conexión para verificar las descargas anteriores.', 'error'); return; }
   var confirmados = {};
   try {
+    var automaticos = asientos.filter(function(a){ return a.automatico; });
+    if(automaticos.length){
+      var fechaInicial = automaticos.reduce(function(fecha,a){ return a.fecha < fecha ? a.fecha : fecha; }, automaticos[0].fecha);
+      asientos = qbControlVincularFacturas(asientos, await DB.getImprentaControl(fechaInicial, hoyLocalISO()));
+    }
     var lote = await qbControlReservarAmortizacion(db, asientos, soloNuevo, confirmados);
     while(!lote.asientos){
       if(lote.repetidos && !confirm('El archivo incluye ' + lote.repetidos + ' asiento(s) ya descargado(s). Revisa cuáles faltan antes de importarlos a QuickBooks.\n\n¿Descargar de todas formas?')) return;
@@ -375,4 +441,4 @@ function qbControlMarcar(){
   }).catch(function(e){ toast('No se pudo marcar: ' + (e && e.message), 'error'); });
 }
 
-if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlAnticiposReporte: qbControlAnticiposReporte, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias, qbControlReservarAmortizacion: qbControlReservarAmortizacion };
+if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlVincularFacturas:qbControlVincularFacturas, qbControlConcesionarios: qbControlConcesionarios, qbControlAnticiposReporte: qbControlAnticiposReporte, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias, qbControlReservarAmortizacion: qbControlReservarAmortizacion };
