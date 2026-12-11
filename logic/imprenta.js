@@ -335,7 +335,8 @@ function imprentaUsdFiscal(d){
   return _impR2(((d && d.lineas) || []).filter(function(l){ return l && l.k !== 'igtf' && l.k !== 'cartera'; }).reduce(function(a, l){ return a + (Number(l.monto) || 0) + (Number(l.iva) || 0); }, 0));
 }
 // Una factura ya emitida cuyo contenido cambió después (se eliminó o editó un cobro): se corrige con nota de crédito
-function imprentaRequiereNC(reg, d){ return !!reg && !reg.nc && (!d || Math.abs(imprentaUsdFiscal(d) - (Number(reg.usd) || 0)) > 0.01); }
+// La comparación usa los grupos de cobros manuales. La emisión automática registra porciones de cuota por separado.
+function imprentaRequiereNC(reg, d){ return !!reg && !reg.nc && reg.automatico !== true && (!d || Math.abs(imprentaUsdFiscal(d) - (Number(reg.usd) || 0)) > 0.01); }
 function imprentaActiva(){ try { var m = typeof _marcaEmpresa === 'function' ? _marcaEmpresa() : null; return !!(m && m.marca === '26') && typeof isAdminUser === 'function' && isAdminUser(); } catch(e){ return false; } }
 function _impEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function _impCargarCfg(){
@@ -467,7 +468,8 @@ function _impEstadoHtml(){
       : r.nc ? '<span class="bdg b-b">Sin efecto: nota de crédito ' + _impEsc(_qbNroTxt(r.nc.n)) + ' (control ' + _impEsc(r.nc.c || '') + ')</span>'
       : pide ? '<span class="bdg b-r">Cambió: requiere nota de crédito (emitida por ' + _imp2(r.usd) + ' USD)</span>' : '<span class="bdg b-g">Emitida</span>';
     var accion = (r && !r.nc) ? '<button class="btn btn-g btn-sm" style="padding:2px 8px;font-size:10.5px" onclick="imprentaNCEmitir(' + n + ')">Nota de crédito</button>' : '';
-    return '<tr><td style="' + td + '">' + _impEsc(d.numero) + '</td><td style="' + td + '">' + _impEsc(d.cliente || '') + '</td><td style="' + td + ';text-align:right">' + (d._sinCobro ? '—' : _imp2(imprentaUsdFiscal(d))) + '</td>'
+    var usd = r && r.automatico === true ? _imp2(r.usd) : d._sinCobro ? '—' : _imp2(imprentaUsdFiscal(d));
+    return '<tr><td style="' + td + '">' + _impEsc(d.numero) + '</td><td style="' + td + '">' + _impEsc(d.cliente || '') + '</td><td style="' + td + ';text-align:right">' + usd + '</td>'
       + '<td style="' + td + '">' + (r ? _impEsc(r.c || '') : '') + '</td><td style="' + td + '">' + (r ? _impDMY(r.fe) : '') + '</td><td style="' + td + ';text-align:right">' + (r ? _imp2(r.bs) : '') + '</td>'
       + '<td style="' + td + '">' + estado + '</td><td style="' + td + '">' + accion + '</td></tr>';
   }).join('');
@@ -481,7 +483,7 @@ function _impEstadoHtml(){
   return '<details style="margin-top:8px"' + (nc.length ? ' open' : '') + '><summary style="cursor:pointer;font-size:11.5px;font-weight:700">Estado en la imprenta (' + amb + ') · este mes: ' + em.length + ' de ' + fact.length + ' emitidas'
     + (nc.length ? ' · <span style="color:var(--red)">' + nc.length + ' requieren nota de crédito</span>' : '') + ' · en total ' + total + ' emitidas</summary>'
     + '<div style="overflow:auto;max-height:340px;margin-top:6px"><table style="border-collapse:collapse;width:100%"><thead><tr>'
-    + ['N° factura', 'Cliente', 'USD hoy (intereses + Protect + IVA)', 'N° de control', 'Fecha de emisión', 'Bs emitidos', 'Estado', ''].map(function(h){ return '<th style="' + th + '">' + h + '</th>'; }).join('')
+    + ['N° factura', 'Cliente', 'USD (intereses + Protect + IVA)', 'N° de control', 'Fecha de emisión', 'Bs emitidos', 'Estado', ''].map(function(h){ return '<th style="' + th + '">' + h + '</th>'; }).join('')
     + '</tr></thead><tbody>' + (filas || '<tr><td colspan="8" style="' + td + ';color:var(--ink3)">No hay facturas numeradas en este mes.</td></tr>') + '</tbody></table></div></details>'
     + '<details style="margin-top:6px"' + (ncNros.length ? ' open' : '') + '><summary style="cursor:pointer;font-size:11.5px;font-weight:700">Notas de crédito emitidas (' + amb + '): ' + ncNros.length + '</summary>'
     + '<div style="overflow:auto;max-height:300px;margin-top:6px"><table style="border-collapse:collapse;width:100%"><thead><tr>'

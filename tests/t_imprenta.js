@@ -87,7 +87,7 @@ ok('Imprenta conserva el acceso de administrador y tiene pestaña propia, fuera 
   const c = {id:'CRED-1',cli:'CLIENTE'}, meses = [];
   const sesion = {S:{qbPeriodo:'2026-09'}, _tasasHoy:()=> '2026-12-09',
     _marcaEmpresa:()=>({marca:'26'}), isAdminUser:()=>true,
-    _qbCargarNros:()=>{}, _qbCtxNros:()=>({creds:[c],nros:{}}),
+    _qbCargarNros:()=>{}, _qbCtxNros:()=>({creds:[c],nros:{}}), _qbNroTxt:n=>String(n).padStart(10,'0'),
     qbFacturas:x=>{ meses.push(x.periodo); return {docs:[{numero:'0000000001',cred:c.id}],contado:[],credsFacturados:[c]}; },
     _qbIndiceClientes:()=>({}), _qbClienteDe:()=>({ficha:{nombre:'CLIENTE DE PRUEBA'}})};
   vm.createContext(sesion); vm.runInContext(im,sesion);
@@ -102,6 +102,15 @@ ok('Imprenta conserva el acceso de administrador y tiene pestaña propia, fuera 
       /name="imp-modo" value="manual" checked/.test(caja) && /name="imp-modo" value="automatico" disabled/.test(caja) &&
       /id="imp-modo-ayuda"/.test(caja) && caja.includes('imprentaLote()'));
   }
+  sesion._imp.emitidas = {
+    1037:{automatico:true, usd:43.34, bs:43948.49, fc:'2026-12-11', c:'00-00001037'},
+    1036:{usd:42, bs:42000, fc:'2026-12-10', c:'00-00001036'}
+  };
+  const estado = sesion._impEstadoHtml();
+  const filaAutomatica = estado.match(/<tr><td[^>]*>0000001037<\/td>.*?<\/tr>/)?.[0] || '';
+  ok('la factura automática aparece emitida con su importe registrado aunque no esté en los grupos manuales',
+    filaAutomatica.includes('43.34') && filaAutomatica.includes('>Emitida</span>') && !filaAutomatica.includes('requiere nota de crédito'));
+  ok('una factura manual ausente de los grupos conserva la alerta de nota de crédito', estado.includes('Cambió: requiere nota de crédito (emitida por 42.00 USD)'));
   sesion.isAdminUser = ()=>false;
   ok('Imprenta no renderiza controles para usuarios sin rol administrador', sesion._renderImprenta() === '');
 }
