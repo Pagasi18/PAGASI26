@@ -65,6 +65,10 @@ ok('…ya facturado: mismo N° de asiento, y la descripción dice la factura', a
 const Dnov=G.qbDatos(ctx(dos,{ nros:nrosDos, periodo:'2026-11' })), amNov=G.qbControlAmortizacion(Dnov.facturas.cobros, ()=> '100% Banco', ()=>false);
 ok('el cobro que completa lleva AM- y el N° de la factura, como siempre', amNov.length===1 && amNov[0].nro==='AM-0000000007' && Dnov.facturas.docs[0].numero==='0000000007' && !Dnov.facturas.docs[0].sinNumero);
 ok('capital de octubre + capital de noviembre + lo facturado = lo cobrado', r2(am[0].monto+amNov[0].monto+G._qbIngresoDe(Dnov.facturas.docs[0].lineas))===61);
+const cancelado=P('PAG-X','2026-10-29',10,{eliminado:true});
+const rango=G.qbDatosFacturas(ctx([P('PAG-Z','2026-10-27',1), ...dos, cancelado, P('PAG-Y','2026-11-05',1)],{nros:nrosDos,rangoCobros:{desde:'2026-10-28',hasta:'2026-11-04'}}));
+const amRango=G.qbControlAmortizacion(rango.facturas.cobros, ()=> '100% Banco');
+ok('el rango incluye ambas fechas por día de cobro, aunque crucen meses, y conserva cliente, capital y referencia', amRango.map(a=>a.nro).join()==='AB-A,AM-0000000007' && amRango[0].monto===amN[0].monto && amRango[1].monto===amNov[0].monto && amRango.every(a=>a.nombre && /FACTURA 0000000007$/.test(a.lineas[0].desc)));
 
 // 4) Un cobro que paga varias cuotas es UNA factura; quien redondea la cuota también la completa
 plan=G.qbNumerarPlan(ctx([P('PAG-1','2026-10-25',122)]));

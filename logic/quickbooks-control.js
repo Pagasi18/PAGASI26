@@ -164,6 +164,37 @@ function qbControlReservarTransferencias(firestore, periodo, asientos){
   });
 }
 
+function qbControlReservarAmortizacion(firestore, asientos, soloNuevo, confirmados){
+  var grupos = new Map();
+  asientos.forEach(function(a){
+    var mes = a.fecha.slice(0, 7);
+    if(!grupos.has(mes)) grupos.set(mes, []);
+    grupos.get(mes).push(a);
+  });
+  var meses = Array.from(grupos.keys());
+  var refs = meses.map(function(mes){ return firestore.collection('config').doc('qb-control-' + mes); });
+  return firestore.runTransaction(async function(tx){
+    var historiales = await Promise.all(refs.map(function(ref){ return tx.get(ref); }));
+    var lotes = historiales.map(function(doc, i){
+      var anterior = doc.exists ? doc.data() : {};
+      return qbControlNuevos(grupos.get(meses[i]), anterior.amortizacion);
+    });
+    var nuevos = [].concat.apply([], lotes);
+    var seleccion = soloNuevo ? nuevos : asientos;
+    if(qbControlNumerosInvalidos(seleccion).length) throw new Error('Hay números de asiento repetidos o vacíos.');
+    var total = qbControlTotales(seleccion);
+    if(Math.abs(total.debe - total.haber) >= 0.005) throw new Error('El debe y el haber no cuadran.');
+    var repetidos = !soloNuevo && !confirmados.repetidos ? asientos.length - nuevos.length : 0;
+    var sinNumero = !confirmados.sinNumero ? total.sinNumero : 0;
+    if(repetidos || sinNumero) return { repetidos: repetidos, sinNumero: sinNumero };
+    lotes.forEach(function(lote, i){
+      if(!lote.length) return;
+      tx.set(refs[i], { amortizacion: Object.fromEntries(lote.map(function(a){ return [a.nro, a.monto]; })) }, { merge: true });
+    });
+    return { asientos: seleccion };
+  });
+}
+
 // ── Pantalla: debajo de Exportar a QuickBooks ──
 function qbControlActivo(){ return typeof qbSinCapitalActivo === 'function' && qbSinCapitalActivo(); }
 function _qbcConcDe(m){
@@ -177,11 +208,14 @@ function _qbcConcDe(m){
   if(id && typeof _concGetById === 'function') c = _concGetById(id);
   return (c && c.nombre) || '';
 }
-function _qbcDatos(D){
-  D = D || (typeof _qbCalcular === 'function' ? _qbCalcular() : null); if(!D) return null;
+function _qbcAmortizacion(F){
   var porId = {}; ((typeof S !== 'undefined' && S.pagos) || []).forEach(function(p){ porId[String(p.id)] = p; });
   var credPorId = {}; ((typeof S !== 'undefined' && S.creds) || []).forEach(function(c){ credPorId[String(c.id)] = c; });
-  var am = qbControlAmortizacion(D.facturas.porCuota ? D.facturas.cobros : D.facturas.docs.concat(D.facturas.contado), function(id){ var p = porId[String(id)] || {}; return p.metodo || p.cuenta || ''; }, function(d){ return typeof qbEsTrujillo === 'function' && qbEsTrujillo(credPorId[String(d.cred)]); });
+  return qbControlAmortizacion(F.porCuota ? F.cobros : F.docs.concat(F.contado), function(id){ var p = porId[String(id)] || {}; return p.metodo || p.cuenta || ''; }, function(d){ return typeof qbEsTrujillo === 'function' && qbEsTrujillo(credPorId[String(d.cred)]); });
+}
+function _qbcDatos(D){
+  D = D || (typeof _qbCalcular === 'function' ? _qbCalcular() : null); if(!D) return null;
+  var am = _qbcAmortizacion(D.facturas);
   var co = qbControlConcesionarios((typeof S !== 'undefined' && S.movimientos) || [], D.st.periodo, _qbcConcDe, (typeof CUENTA_ANTICIPOS !== 'undefined') ? CUENTA_ANTICIPOS : '');
   var todos = am.concat(co);
   return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };
@@ -208,6 +242,11 @@ function qbControlHtml(D){
     + '<div class="cs">Asientos de diario de ' + esc(typeof _lbPeriodoVE === 'function' ? _lbPeriodoVE(X.periodo) : X.periodo) + ': el capital que amortiza cada cobro (ya no va en la factura) y las transferencias a los concesionarios · USD</div></div>'
     + '<div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap"><button class="btn btn-p btn-sm" onclick="qbControlDescargar(\'amortizacion\',true)" title="Solo los asientos que todavía no se han descargado">⬇ Amortización · solo lo nuevo' + (nA != null ? ' (' + nA + ')' : '') + '</button><button class="btn btn-g btn-sm" onclick="qbControlDescargar(\'amortizacion\')">Todo el mes</button>'
     + '<button class="btn btn-p btn-sm" onclick="qbControlDescargar(\'concesionarios\',true)" title="Solo los asientos que todavía no se han descargado">⬇ Concesionarios · solo lo nuevo' + (nC != null ? ' (' + nC + ')' : '') + '</button><button class="btn btn-g btn-sm" onclick="qbControlDescargar(\'concesionarios\')">Todo el mes</button></div></div>'
+    + '<form onsubmit="event.preventDefault();qbControlDescargarRango(this)" style="display:flex;gap:8px 12px;align-items:end;flex-wrap:wrap;padding:10px 0">'
+    + '<label class="fg">Desde <input class="fi" type="date" name="desde" required value="' + esc((S.qbAmortizacionRango || {}).desde || X.periodo + '-01') + '" onchange="qbControlGuardarRango(this.form)"></label>'
+    + '<label class="fg">Hasta <input class="fi" type="date" name="hasta" required value="' + esc((S.qbAmortizacionRango || {}).hasta || _qbFinMes(X.periodo)) + '" onchange="qbControlGuardarRango(this.form)"></label>'
+    + '<label style="font-size:12px;align-self:center"><input type="checkbox" name="soloNuevo" ' + ((S.qbAmortizacionRango || {}).soloNuevo !== false ? 'checked' : '') + ' onchange="qbControlGuardarRango(this.form)"> Solo lo nuevo</label>'
+    + '<button class="btn btn-g btn-sm" type="submit"' + (_qbcDescargandoRango ? ' disabled' : '') + '>Descargar amortización por rango</button></form>'
     + '<div style="display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:12px;margin:2px 0 10px;padding:10px 12px;background:var(--gs);border-radius:9px">'
     + '<span style="color:var(--ink3)">Capital amortizado por los cobros</span><b>' + f(t.amortizado) + ' · ' + X.amortizacion.length + ' asiento(s)</b>'
     + '<span style="color:var(--ink3)">Transferido a concesionarios (neto)</span><b>' + f(t.aConcesionarios) + ' · ' + X.concesionarios.length + ' asiento(s)</b>'
@@ -221,29 +260,70 @@ function qbControlHtml(D){
       : '<div style="font-size:12px;color:var(--ink3)">No hay asientos en este mes.</div>')
     + '</div>';
 }
+
+var _qbcDescargandoRango = false;
+function qbControlGuardarRango(form){
+  var campos = form.elements;
+  S.qbAmortizacionRango = { desde: campos.desde.value, hasta: campos.hasta.value, soloNuevo: campos.soloNuevo.checked };
+  return S.qbAmortizacionRango;
+}
+
+async function qbControlDescargarRango(form){
+  if(_qbcDescargandoRango || !qbControlActivo()) return;
+  var rango = qbControlGuardarRango(form), desde = rango.desde, hasta = rango.hasta;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || desde > hasta){ toast('Elige un rango válido de fechas de cobro.', 'error'); return; }
+  if(typeof db === 'undefined' || !db){ toast('Se necesita conexión para verificar las descargas anteriores.', 'error'); return; }
+  var boton = form.querySelector('button[type="submit"]');
+  _qbcDescargandoRango = true;
+  if(boton) boton.disabled = true;
+  try {
+    var ctx = Object.assign(_qbCtxNros(), { clientes: S.clientes || [], corte: _qbFinMesAnterior(desde.slice(0, 7)), rangoCobros: rango });
+    ctx.nros = await DB.getNrosFactura();
+    var asientos = _qbcAmortizacion(qbDatosFacturas(ctx).facturas);
+    await _qbcDescargarAmortizacion(desde + ' a ' + hasta, asientos, rango.soloNuevo);
+  } catch(err){
+    toast('No se pudo descargar el rango. ' + (err.message || ''), 'error');
+  } finally {
+    _qbcDescargandoRango = false;
+    if(boton) boton.disabled = false;
+    if(typeof _qbRepintarTodo === 'function') _qbRepintarTodo();
+  }
+}
+
+async function _qbcDescargarAmortizacion(periodo, asientos, soloNuevo){
+  if(!asientos.length){ toast('No hay amortizaciones de clientes en las fechas elegidas.', 'info'); return; }
+  if(typeof db === 'undefined' || !db){ toast('Se necesita conexión para verificar las descargas anteriores.', 'error'); return; }
+  var confirmados = {};
+  try {
+    var lote = await qbControlReservarAmortizacion(db, asientos, soloNuevo, confirmados);
+    while(!lote.asientos){
+      if(lote.repetidos && !confirm('El archivo incluye ' + lote.repetidos + ' asiento(s) ya descargado(s). Revisa cuáles faltan antes de importarlos a QuickBooks.\n\n¿Descargar de todas formas?')) return;
+      if(lote.sinNumero && !confirm(lote.sinNumero + ' cobro(s) todavía no tienen N° de factura. Su asiento usará el número del cobro.\n\n¿Descargar de todas formas?')) return;
+      if(lote.repetidos) confirmados.repetidos = true;
+      if(lote.sinNumero) confirmados.sinNumero = true;
+      lote = await qbControlReservarAmortizacion(db, asientos, soloNuevo, confirmados);
+    }
+    if(!lote.asientos.length){ toast('No hay amortizaciones nuevas en las fechas elegidas.', 'success'); return; }
+    _qbcExportarArchivo(periodo, 'amortizacion', soloNuevo, lote.asientos);
+    new Set(lote.asientos.map(function(a){ return a.fecha.slice(0, 7); })).forEach(function(mes){ delete _qbcBajados[mes]; });
+    if(typeof _qbRepintarTodo === 'function') _qbRepintarTodo();
+  } catch(err){
+    toast('No se pudo preparar la descarga de amortización. ' + (err.message || ''), 'error');
+  }
+}
 function qbControlDescargar(cual, soloNuevo){
   cual = cual === 'concesionarios' ? 'concesionarios' : 'amortizacion';
   var X = _qbcDatos(); if(!X){ toast('No se pudo calcular', 'error'); return; }
-  if(cual === 'concesionarios' && soloNuevo) return _qbcDescargarTransferenciasNuevas(X);
-  var ya = _qbcYa(X.periodo, cual), nombre = cual === 'concesionarios' ? 'transferencias a concesionarios' : 'amortizaciones de clientes';
+  if(cual === 'amortizacion') return _qbcDescargarAmortizacion(X.periodo, X.amortizacion, soloNuevo);
+  if(soloNuevo) return _qbcDescargarTransferenciasNuevas(X);
+  var ya = _qbcYa(X.periodo, cual);
   if(!ya){ toast('Todavía se está leyendo qué se descargó antes. Intenta en un momento.', 'error'); _qbcLeerBajados(X.periodo); return; }
-  var as = soloNuevo ? qbControlNuevos(X[cual], ya) : X[cual], t = qbControlTotales(as);
-  if(!as.length){ toast(soloNuevo ? 'No hay ' + nombre + ' nuevas desde la última descarga' : 'No hay ' + nombre + ' en este mes', soloNuevo ? 'success' : 'error'); return; }
+  var as = X.concesionarios, t = qbControlTotales(as);
+  if(!as.length){ toast('No hay transferencias a concesionarios en este mes.', 'error'); return; }
   if(qbControlNumerosInvalidos(as).length){ toast('Hay números de asiento repetidos o vacíos: no se baja el archivo', 'error'); return; }
   if(Math.abs(t.debe - t.haber) >= 0.005){ toast('El debe y el haber no cuadran: no se baja el archivo', 'error'); return; }
-  var repetidos = as.length - qbControlNuevos(as, ya).length;
-  if(!soloNuevo && cual === 'concesionarios' && !confirm('«Todo el mes» incluye asientos que podrían estar contabilizados en QuickBooks. Úsalo para conciliación. No importes el archivo completo sin verificar qué asientos faltan.\n\n¿Bajar todo el mes para revisar?')) return;
-  if(!soloNuevo && cual !== 'concesionarios' && repetidos && !confirm('«Todo el mes» trae ' + repetidos + ' asiento(s) que ya se descargaron antes: si los importas de nuevo en QuickBooks quedan duplicados.\n\nPara lo de hoy usa «solo lo nuevo».\n\n¿Bajar todo el mes de todas formas?')) return;
-  if(t.sinNumero && !confirm(t.sinNumero + ' cobro(s) de este mes todavía no tienen N° de factura: su asiento saldría con el número del cobro.\n\n¿Bajar el archivo de todas formas?')) return;
-  _qbcExportarArchivo(X.periodo, cual, soloNuevo, as);
-  if(cual === 'concesionarios') return; // El archivo de conciliación no consume el lote «solo lo nuevo».
-  // Se anota lo que se llevó (los que ya estaban conservan su monto anotado: así se sigue viendo si cambiaron)
-  var nuevos = {}; as.forEach(function(a){ if(ya[a.nro] == null){ nuevos[a.nro] = a.monto; ya[a.nro] = a.monto; } });
-  if(Object.keys(nuevos).length && typeof db !== 'undefined' && db){
-    var datos = {}; datos[cual] = nuevos;
-    db.collection('config').doc('qb-control-' + X.periodo).set(datos, { merge: true }).then(function(){ if(typeof _qbRepintarTodo === 'function') _qbRepintarTodo(); })
-      .catch(function(e){ toast('El archivo se bajó, pero no se pudo anotar la descarga: ' + (e && e.message), 'error'); });
-  }
+  if(!confirm('«Todo el mes» incluye asientos que podrían estar contabilizados en QuickBooks. Úsalo para conciliación. No importes el archivo completo sin verificar qué asientos faltan.\n\n¿Bajar todo el mes para revisar?')) return;
+  _qbcExportarArchivo(X.periodo, cual, false, as);
 }
 
 var _qbcReservandoTransferencias = new Set();
@@ -295,4 +375,4 @@ function qbControlMarcar(){
   }).catch(function(e){ toast('No se pudo marcar: ' + (e && e.message), 'error'); });
 }
 
-if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlAnticiposReporte: qbControlAnticiposReporte, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias };
+if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlConcesionarios: qbControlConcesionarios, qbControlAnticiposReporte: qbControlAnticiposReporte, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias, qbControlReservarAmortizacion: qbControlReservarAmortizacion };

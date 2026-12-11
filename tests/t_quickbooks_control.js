@@ -58,9 +58,9 @@ const qb=src('logic/quickbooks.js'), cc=src('logic/quickbooks-control.js'), h=sr
 ok('el 03 y el 04 ya no llevan la línea de capital, solo en PAGASI 26 (en 18 salen como siempre)', /if\(l\.k === QB_K_CAPITAL && qbSinCapitalActivo\(\)\) return;/.test(qb) && /function qbSinCapitalActivo\(\)\{ return typeof qbCorrelativoActivo === 'function' && qbCorrelativoActivo\(\); \}/.test(qb));
 ok('el control del 03/04 cuenta facturado + capital = cobrado', /más el capital \(va al 07, Control de financiamiento\) es igual a lo cobrado/.test(qb));
 ok('el 07 se ve debajo del 03 y del 04, y no baja si el debe no cuadra con el haber', /typeof qbControlHtml === 'function' \? '<div style="margin-top:16px">' \+ qbControlHtml\(D\)/.test(qb) && /if\(Math\.abs\(t\.debe - t\.haber\) >= 0\.005\)\{ toast\('El debe y el haber no cuadran/.test(cc));
-ok('dos archivos: uno de amortización de clientes y otro de transferencias a concesionarios (QuickBooks no mezcla clientes y proveedores)', /Amortizacion de clientes/.test(Q.QBC_ARCHIVOS.amortizacion) && /Transferencias a concesionarios/.test(Q.QBC_ARCHIVOS.concesionarios) && /qbControlDescargar\(\\'amortizacion\\'\)/.test(cc) && /qbControlDescargar\(\\'concesionarios\\'\)/.test(cc) && /var as = soloNuevo \? qbControlNuevos\(X\[cual\], ya\) : X\[cual\]/.test(cc));
+ok('dos archivos: uno de amortización de clientes y otro de transferencias a concesionarios (QuickBooks no mezcla clientes y proveedores)', /Amortizacion de clientes/.test(Q.QBC_ARCHIVOS.amortizacion) && /Transferencias a concesionarios/.test(Q.QBC_ARCHIVOS.concesionarios) && /qbControlDescargar\(\\'amortizacion\\'\)/.test(cc) && /qbControlDescargar\(\\'concesionarios\\'\)/.test(cc) && /_qbcDescargarAmortizacion\(X\.periodo, X\.amortizacion, soloNuevo\)/.test(cc));
 ok('cada archivo cuadra por separado (debe = haber)', Q.qbControlTotales(am).debe===Q.qbControlTotales(am).haber && Q.qbControlTotales(co).debe===Q.qbControlTotales(co).haber);
-ok('no calcula el reparto; solo escribe el historial de descargas en config/qb-control-AAAA-MM', !/qbPartirPago|_metoRepartir|DB\.save|\.update\(/.test(cc) && (cc.match(/\.set\(/g)||[]).length===3 && (cc.match(/doc\('qb-control-' \+ X\.periodo\)\.set\(/g)||[]).length===2 && /tx\.set\(ref, \{concesionarios: nuevos\}/.test(cc));
+ok('no calcula el reparto; solo escribe el historial de descargas en config/qb-control-AAAA-MM', !/qbPartirPago|_metoRepartir|DB\.save|\.update\(/.test(cc) && (cc.match(/tx\.set\(/g)||[]).length===2 && /tx\.set\(refs\[i\], \{ amortizacion:/.test(cc) && /tx\.set\(ref, \{concesionarios: nuevos\}/.test(cc) && /doc\('qb-control-' \+ X\.periodo\)\.set\(datos/.test(cc));
 // ── 3-dic-2026: nombre del cliente en Depósitos por contabilizar; solo lo nuevo ──
 (function(){
   const doc=(n,cli)=>({ numero:n, pagoId:'PAG-'+n, fecha:'2026-12-02', cliente:cli, cred:'M-1', lineas:[{k:'cartera',monto:52.6}] });
@@ -110,6 +110,22 @@ async function probarHistorial(){
   ok('preserva numeración y el historial de amortización', primera.asientos[0].nro === co[1].nro && historial.amortizacion['AM-123'] === 25);
   await assert.rejects(Q.qbControlReservarTransferencias(db,'2026-10',[co[0],co[0]]), /repetidos/);
   ok('no escribe el historial si el archivo tiene colisiones', escritos === 1);
+
+  const asientos = [{...a1, fecha:'2026-10-31'}, {...a1, fecha:'2026-11-01', nro:'AM-002'}, {...a1, fecha:'2026-11-02', nro:'AM-003', sinNumero:true}];
+  const meses = new Map([['qb-control-2026-10',{amortizacion:{[a1.nro]:20},concesionarios:{viaje:10}}]]);
+  const dbRango = {
+    collection(){return {doc:id=>id};},
+    async runTransaction(fn){return fn({
+      async get(mes){return {exists:meses.has(mes),data:()=>meses.get(mes)};},
+      set(mes,datos){const anterior=meses.get(mes)||{};meses.set(mes,{...anterior,amortizacion:{...anterior.amortizacion,...datos.amortizacion}});}
+    });}
+  };
+  const advertencia = await Q.qbControlReservarAmortizacion(dbRango, asientos, true, {});
+  ok('el rango avisa por cobros nuevos sin número antes de escribir el historial', advertencia.sinNumero===1 && !meses.has('qb-control-2026-11'));
+  const rango = await Q.qbControlReservarAmortizacion(dbRango, asientos, true, {sinNumero:true});
+  const repetido = await Q.qbControlReservarAmortizacion(dbRango, asientos, true, {});
+  const completo = await Q.qbControlReservarAmortizacion(dbRango, asientos, false, {});
+  ok('el rango consulta y anota cada mes en el mismo historial de las descargas mensuales', rango.asientos.map(a=>a.nro).join()==='AM-002,AM-003' && repetido.asientos.length===0 && completo.repetidos===3 && meses.get('qb-control-2026-10').amortizacion[a1.nro]===20 && meses.get('qb-control-2026-10').concesionarios.viaje===10);
 }
 
 probarHistorial().then(function(){

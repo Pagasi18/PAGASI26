@@ -654,7 +654,10 @@ function qbFacturas(ctx){
   var credPorId = {}, facPorPago = {}, venc = {};
   (ctx.creds || []).forEach(function(c){ if(c) credPorId[String(c.id)] = c; });
   (ctx.facturas || []).forEach(function(f){ if(f && f.pagoId && !f.anulada) facPorPago[String(f.pagoId)] = f; });
-  var delMes = (ctx.pagos || []).filter(function(p){ return _qbPagoVivo(p) && _lbEnPeriodo(p.fecha, ctx.periodo); });
+  var enPeriodo = function(fecha){
+    return ctx.rangoCobros ? _qbISO(fecha) >= ctx.rangoCobros.desde && _qbISO(fecha) <= ctx.rangoCobros.hasta : _lbEnPeriodo(fecha, ctx.periodo);
+  };
+  var delMes = (ctx.pagos || []).filter(function(p){ return _qbPagoVivo(p) && enPeriodo(p.fecha); });
   var iniciales = delMes.filter(_qbEsInicial);
   var cuotas = delMes.filter(function(p){ return !_qbEsInicial(p); })
     .sort(function(a, b){ return String(a.fecha).localeCompare(String(b.fecha)) || String(a.id).localeCompare(String(b.id)); });
@@ -676,8 +679,8 @@ function qbFacturas(ctx){
   // Una factura por cuota completada (PAGASI 26): la factura cae en el mes del cobro que completa la cuota
   credsFacturados.forEach(function(c){
     var R = _qbCreditoPorCuota(ctx, c, venc, facPorPago);
-    R.facturas.forEach(function(f){ if(_lbEnPeriodo(f.fecha, ctx.periodo)) docs.push(f); });   // todas en el 03 (ya no hay 04)
-    R.cobros.forEach(function(d){ if(_lbEnPeriodo(d.fecha, ctx.periodo)){ cobros.push(d); if(d.rol === 'pendiente') abonos.push(d); } });
+    R.facturas.forEach(function(f){ if(enPeriodo(f.fecha)) docs.push(f); });   // todas en el 03 (ya no hay 04)
+    R.cobros.forEach(function(d){ if(enPeriodo(d.fecha)){ cobros.push(d); if(d.rol === 'pendiente') abonos.push(d); } });
   });
   docs.sort(_qbOrdenNumero); cobros.sort(_qbOrdenPago); abonos.sort(_qbOrdenPago);
   return { docs: docs, contado: contado, iniciales: iniciales, sinCredito: sinCredito, credsFacturados: credsFacturados, cobros: cobros, abonos: abonos, porCuota: true };
@@ -849,11 +852,16 @@ function _qbFilasCompra(b){
 }
 
 // ══════════════ TODO JUNTO (lo que se ve y lo que se exporta) ══════════════
-function qbDatos(ctx){
+function qbDatosFacturas(ctx){
   _qbPagosDe(ctx, '');   // el índice de pagos por crédito, una sola vez para todo
   var F = qbFacturas(ctx);
   var C = qbClientes(Object.assign({}, ctx, { credsFacturados: F.credsFacturados }));
   F.docs.concat(F.contado, F.porCuota ? F.cobros : []).forEach(function(d){ var x = C.porCred[String(d.cred)]; d.cliente = x ? x.nombreQB : ''; });
+  return { facturas: F, clientes: C };
+}
+
+function qbDatos(ctx){
+  var datosFacturas = qbDatosFacturas(ctx), F = datosFacturas.facturas, C = datosFacturas.clientes;
   var varios = F.docs.filter(function(d){ return (d.pagoIds || []).length > 1; }), viejos = F.abonos.filter(function(d){ return d.fecha < _qbMasDias(ctx.hoy || new Date().toISOString().slice(0, 10), -30); });
   var filasPorCuota = F.porCuota ? [
     { concepto: 'Una factura por cuota completada (el contador, 3-dic-2026): facturas de este mes que juntan varios cobros', estado: varios.length + ' · ' + varios.reduce(function(a, d){ return a + d.pagoIds.length; }, 0) + ' cobros' },
