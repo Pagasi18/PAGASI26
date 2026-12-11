@@ -754,6 +754,12 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Proyección para Finanzas. La solicitud y el documento de la imprenta quedan en colecciones privadas.
+    match /imprentaAutoControl/{id} {
+      allow read: if esInterno() && (esAdmin() || permiso('reportes'));
+      allow write: if false;
+    }
+
     // Todo lo demas, bloqueado.
     match /{document=**} { allow read, write: if false; }
   }

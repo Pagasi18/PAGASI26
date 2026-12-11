@@ -40,7 +40,7 @@ function qbControlAmortizacion(docs, metodoDe, trujilloDe){
     var abono = d.rol === 'abono' || d.rol === 'pendiente';
     var banco = qbcCuentaBanco(metodoDe ? metodoDe(d.pagoId) : '', trujilloDe ? trujilloDe(d) : false);
     var desc = abono ? 'ABONO A CUOTA - AMORTIZACION FINANCIAMIENTO PAGASI' + (d.conNumero ? ' FACTURA ' + d.numero : '') : 'AMORTIZACION FINANCIAMIENTO PAGASI FACTURA ' + d.numero;
-    return { tipo: 'amortizacion', fecha: d.fecha, nro: abono ? 'AB-' + String(d.pagoId).replace(/[^0-9A-Za-z]/g, '').replace(/^PAG/i, '') : 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: d.cliente || '',
+    return { tipo: 'amortizacion', pagoId: d.pagoId, fecha: d.fecha, nro: abono ? 'AB-' + String(d.pagoId).replace(/[^0-9A-Za-z]/g, '').replace(/^PAG/i, '') : 'AM-' + d.numero, monto: cap, sinNumero: !!d.sinNumero, cuentaOk: banco.ok, nombre: d.cliente || '',
       // Depósitos por contabilizar (efectivo que luego se traslada al concesionario) lleva también el nombre del cliente:
       // en la conciliación es lo que identifica de quién era ese efectivo (el contador, 3-dic-2026).
       lineas: [{ cuenta: banco.cuenta, debe: cap, haber: '', desc: desc, nombre: /^1110002\b/.test(banco.cuenta) ? (d.cliente || '') : '' }, { cuenta: QBC_CUENTA_CARTERA, debe: '', haber: cap, desc: desc, nombre: d.cliente || '' }] };

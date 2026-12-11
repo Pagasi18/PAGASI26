@@ -370,7 +370,8 @@ function imprentaCambiarPeriodo(v){
   _impRepintarPeriodo();
 }
 function _renderImprenta(){
-  if(!imprentaActiva()) return '';
+  var control = typeof _impControlHtml === 'function' ? _impControlHtml() : '';
+  if(!imprentaActiva()) return control;
   var periodo = _impPeriodoNormal(S.imprentaPeriodo) ? S.imprentaPeriodo : _tasasHoy().slice(0, 7);
   _imp.periodo = periodo;
   _qbCargarNros();
@@ -378,7 +379,7 @@ function _renderImprenta(){
     + '<div class="cs">Facturación fiscal · The Factory HKA</div></div>'
     + '<label for="imp-periodo">Mes de los cobros <input class="fi" id="imp-periodo" type="month" value="' + periodo + '" onchange="imprentaCambiarPeriodo(this.value)"></label></div>'
     + '<p style="font-size:11px;color:var(--ink3)">El mes filtra la lista de estado. La emisión en lote y el ensayo abarcan todas las facturas numeradas pendientes.</p>'
-    + imprentaCajaHtml(_impDocumentosPeriodo(periodo)) + '</section>';
+    + imprentaCajaHtml(_impDocumentosPeriodo(periodo)) + '</section>' + control;
 }
 function imprentaCajaHtml(docs){
   if(!imprentaActiva()) return '';

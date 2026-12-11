@@ -2743,6 +2743,19 @@ DB.getNrosFactura = function(){
     var nros = {}; ds.forEach(function(d){ if(d.exists) Object.assign(nros, d.data().nros || {}); }); return nros;
   });
 };
+DB.getImprentaControl = function(desde, hasta){
+  if(!db) return Promise.reject(new Error('Sin conexión'));
+  return db.collection('imprentaAutoControl').where('fecha','>=',desde).where('fecha','<=',hasta).get({ source:'server' })
+    .then(function(snap){ return snap.docs.map(function(doc){ return Object.assign({},doc.data(),{id:doc.id}); }); });
+};
+DB.getImprentaHistorialAsientos = function(periodos){
+  if(!db) return Promise.reject(new Error('Sin conexión'));
+  return Promise.all(periodos.map(function(periodo){
+    return db.collection('config').doc('qb-control-' + periodo).get({ source:'server' }).then(function(doc){
+      return [periodo, doc.exists ? (doc.data().amortizacion || {}) : {}];
+    });
+  })).then(function(filas){ return new Map(filas); });
+};
 // Libro de Ventas: únicamente los bloques de producción. La consulta es de solo lectura.
 DB.getVentasImprenta = async function(periodo){
   if(!db) throw new Error('Sin conexión');
