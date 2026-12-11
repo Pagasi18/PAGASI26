@@ -260,16 +260,84 @@ function _dfEsServicios(c){
   var m = /^CRED-(\d+)$/.exec(String((c && c.id) || ''));
   return !!m && parseInt(m[1],10) <= _DF_SERVICIOS_HASTA;
 }
-// motos y total son los que ya usa el dashboard (precio − inicial, total del plan).
-// El Protect y el interés salen de _protectFinanzas, la misma cuenta del contrato
-// v3: interés al 12 % anual y Protect = monto financiado − principal de la moto.
-// El IVA es el 16 % del Precio Protect, aparte, como dice la cláusula 3.18.
+function _dfCentavos(monto){ return Math.round((Number(monto) || 0) * 100); }
+
 function _dfDesglose(c, motos, total){
-  var r2 = function(x){ return Math.round(x*100)/100; };
-  if(_dfEsServicios(c)) return { tipo:'servicios', motos:motos, protect:0, interes:0, servicios:Math.max(0, total-motos), total:total, iva:0 };
-  var F = (typeof _protectFinanzas==='function') ? _protectFinanzas(c) : null;
-  if(!F || !(F.MTA > 0)) return { tipo:'protect', motos:motos, protect:0, interes:Math.max(0, total-motos), servicios:0, total:total, iva:0 };
-  return { tipo:'protect', motos:motos, protect:F.protect, interes:F.intereses, servicios:0, total:F.MTA, iva:r2(F.protect*_DF_IVA_PROTECT) };
+  var D = { tipo:'protect', version:'Pagasi Protect', protect:0, interes:0, servicios:0, gasto:0, iva:0, ivaGasto:0 };
+  if(_dfEsServicios(c)){
+    D.tipo = 'servicios'; D.version = 'Servicios'; D.servicios = Math.max(0, total-motos);
+    return D;
+  }
+  var version = typeof _contratoVersionDe === 'function' ? _contratoVersionDe(c) : 'protect';
+  var variante = version === 'ga' && typeof _gaVarianteDe === 'function' ? _gaVarianteDe(c) : '';
+  var fecha = String(c.fecha || '').slice(0,10);
+  if(typeof _CONTRATO_GA_FISCAL_DESDE !== 'undefined' && fecha >= _CONTRATO_GA_FISCAL_DESDE
+      && typeof _contratoGaAqui === 'function' && _contratoGaAqui()
+      && (!c.contratoVersion || c.contratoVersion==='ga')
+      && ['anexo','consolidado','fiscal'].indexOf(c.contratoTexto)===-1){
+    D.tipo = 'revision'; D.version = 'Por verificar';
+    return D;
+  }
+  if(variante === 'fiscal'){
+    var fiscal = _gaFiscalFinanzas(c);
+    D.tipo = 'fiscal'; D.version = 'Gasto administrativo · Revisión fiscal';
+    if(!fiscal.descuadre){
+      D.plan = fiscal;
+      D.interes = fiscal.intereses; D.gasto = fiscal.gasto; D.ivaGasto = fiscal.iva;
+    } else {
+      D.tipo = 'revision'; D.version += ' · Plan por verificar';
+    }
+    return D;
+  }
+  var F = typeof _protectFinanzas === 'function' ? _protectFinanzas(c) : null;
+  var cargo = F && F.MTA > 0 ? F.protect : 0;
+  D.interes = F && F.MTA > 0 ? F.intereses : Math.max(0, total-motos);
+  if(version === 'ga'){
+    D.tipo = 'ga';
+    D.version = variante === 'consolidado' ? 'Gasto administrativo · USD consolidado' : 'Gasto administrativo · Anexo USD';
+    D.gasto = cargo;
+  } else {
+    D.protect = cargo; D.iva = _dfCentavos(cargo*_DF_IVA_PROTECT)/100;
+  }
+  return D;
+}
+
+function _dfPartes(monto){
+  return { monto:monto, capital:0, interes:0, protect:0, ivaProtect:0,
+    gasto:0, ivaGasto:0, servicios:0, cargos:0, sinDesglosar:0 };
+}
+
+// Lee las aplicaciones que ya determina el ledger y las presenta con el Anexo A del contrato.
+// El acumulado de cada cuota preserva los centavos cuando se completa con varios abonos.
+function _dfFiscalPorPago(c, plan, pagos){
+  var partes = new Map();
+  if(typeof CreditoLedger === 'undefined') return partes;
+  var estado = CreditoLedger.generarEstadoCredito(c, pagos, { liquidacionActiva:false });
+  estado.cuotas.forEach(function(q){
+    var fila = plan.filas[q.numero-1];
+    if(!fila || !(q.monto > 0) || !(fila.cuota > 0)) return;
+    var cuota = _dfCentavos(q.monto), base = _dfCentavos(fila.cuota);
+    var capital = _dfCentavos(fila.capital), interes = _dfCentavos(fila.interes);
+    var iva = _dfCentavos(fila.iva), cargos = _dfCentavos(q.cargo);
+    var acumulado = 0, anterior = _dfPartes(0);
+    q.aplicaciones.forEach(function(a){
+      acumulado += _dfCentavos(a.monto);
+      var actual = _dfPartes(acumulado);
+      actual.cargos = Math.round(acumulado*cargos/cuota);
+      var sinCargos = Math.min(base, acumulado-actual.cargos);
+      var principalEInteres = Math.round(sinCargos*(capital+interes)/base);
+      actual.capital = capital+interes > 0 ? Math.round(principalEInteres*capital/(capital+interes)) : 0;
+      actual.interes = principalEInteres-actual.capital;
+      var gastoBruto = sinCargos-principalEInteres;
+      actual.ivaGasto = base > capital+interes ? Math.round(gastoBruto*iva/(base-capital-interes)) : 0;
+      actual.gasto = gastoBruto-actual.ivaGasto;
+      var P = partes.get(a.pagoId) || _dfPartes(0);
+      ['capital','interes','gasto','ivaGasto','cargos'].forEach(function(k){ P[k] += actual[k]-anterior[k]; });
+      partes.set(a.pagoId, P);
+      anterior = actual;
+    });
+  });
+  return partes;
 }
 
 function _dfDatos(){
@@ -283,32 +351,87 @@ function _dfDatos(){
   var interes = function(c){ return Math.max(0, totalPI(c)-principal(c)); };
   var saldo = function(c){ return (typeof getCreditoSaldoPendiente==='function') ? (getCreditoSaldoPendiente(c)||0) : 0; };
   var sum = function(arr, fn){ return arr.reduce(function(a,c){ return a+fn(c); },0); };
-  // Cuotas cobradas en el rango (sin iniciales), divididas principal/interés
-  // proporcionalmente al plan de cada crédito (principal/total)
-  var pagos = _concFiltrar(S.pagos||[]).filter(function(p){ return p && !p.eliminado && p.estado==='confirmado' && !p.esInicial && p.tipoOperacion!=='inicial_credito' && enR(p.fecha); });
-  var credIdx = {}; (S.creds||[]).forEach(function(c){ if(c) credIdx[c.id]=c; });
-  var _desg = {};
-  var desglose = function(c){ return _desg[c.id] || (_desg[c.id] = _dfDesglose(c, principal(c), totalPI(c))); };
-  // Lo que no es principal se reparte según el contrato del crédito: interés y
-  // Protect en su misma proporción, o todo a otros servicios (hasta el CRED-498).
+  var historial = (S.pagos||[]).filter(function(p){
+    return p && (p.estado || 'confirmado') === 'confirmado' && !p.esInicial && p.tipoOperacion !== 'inicial_credito';
+  });
+  var pagos = _concFiltrar(historial).filter(function(p){ return !p.eliminado && p.estado==='confirmado' && enR(p.fecha); });
+  var porCredito = new Map();
+  historial.forEach(function(p){
+    if(p.eliminado && p.mantenerEnAmortizacion !== true) return;
+    var id = String(p.cred);
+    if(!porCredito.has(id)) porCredito.set(id, []);
+    porCredito.get(id).push(p);
+  });
+  var credIdx = Object.create(null);
+  (S.creds||[]).forEach(function(c){ if(c) credIdx[c.id]=c; });
+  var planes = new Map(), partesFiscales = new Map(), cargos = new Map();
+  var desglose = function(c){
+    if(!planes.has(c.id)) planes.set(c.id, _dfDesglose(c, principal(c), totalPI(c)));
+    return planes.get(c.id);
+  };
+  // La distribución histórica se conserva, con los cargos separados del capital de la moto.
   var partirResto = function(c, resto){
     var D = c ? desglose(c) : null;
-    if(!D || D.tipo!=='protect') return { interes:0, protect:0, servicios:resto };
-    var w = D.interes + D.protect;
-    var ci = w>0 ? resto*D.interes/w : resto;
-    return { interes:ci, protect:resto-ci, servicios:0 };
+    var P = { interes:0, protect:0, gasto:0, servicios:0, sinDesglosar:0 };
+    if(!D || D.tipo==='revision') P.sinDesglosar = resto;
+    else if(D.tipo==='servicios') P.servicios = resto;
+    else {
+      var peso = D.interes + D.protect + D.gasto + D.ivaGasto;
+      P.interes = peso>0 ? resto*D.interes/peso : resto;
+      if(D.tipo==='protect') P.protect = resto-P.interes;
+      else P.gasto = resto-P.interes;
+    }
+    return P;
   };
-  var cuotasTot=0, cuotasPrin=0, cuotasInt=0, cuotasInteres=0, cuotasProtect=0, cuotasServicios=0;
+  var partirPago = function(p){
+    var monto = _dfCentavos(p.monto), P = _dfPartes(monto), c = credIdx[p.cred];
+    if(!c || c.eliminado || c.estado==='cancelado' || !(monto>0)){
+      P.sinDesglosar = monto; P.version = 'Por verificar'; return P;
+    }
+    var D = desglose(c), lista = porCredito.get(String(c.id)) || [];
+    P.version = D.version;
+    if(D.tipo==='fiscal'){
+      if(!partesFiscales.has(c.id)) partesFiscales.set(c.id, _dfFiscalPorPago(c,D.plan,lista));
+      Object.assign(P, partesFiscales.get(c.id).get(p.id) || {});
+      P.monto = monto;
+      P.sinDesglosar = monto-P.capital-P.interes-P.gasto-P.ivaGasto-P.cargos;
+      return P;
+    }
+    if(D.tipo==='revision'){ P.sinDesglosar = monto; return P; }
+    if(!cargos.has(c.id)) cargos.set(c.id, typeof cargosPorPago==='function' ? cargosPorPago(c,lista) : {});
+    P.cargos = Math.max(0,Math.min(monto,_dfCentavos(cargos.get(c.id)[p.id])));
+    var base = monto-P.cargos, tt = totalPI(c);
+    P.capital = tt>0 ? Math.round(base*Math.min(1,principal(c)/tt)) : 0;
+    var resto = base-P.capital, pt = partirResto(c,resto);
+    P.interes = Math.round(pt.interes);
+    if(D.tipo==='protect'){
+      var bruto = resto-P.interes;
+      P.protect = Math.round(bruto/(1+_DF_IVA_PROTECT)); P.ivaProtect = bruto-P.protect;
+    } else if(D.tipo==='ga') P.gasto = resto-P.interes;
+    else P.servicios = resto;
+    return P;
+  };
+  var pagoDetalle = new Map(), acumulado = _dfPartes(0), gastoFiscalCobrado = 0;
   pagos.forEach(function(p){
-    var m = parseFloat(p.monto)||0; cuotasTot += m;
-    var c = credIdx[p.cred]; var ratio = 0;
-    if(c){ var pr=principal(c), tt=totalPI(c); ratio = tt>0 ? pr/tt : 0; }
-    // lo que el cobro pagó de un cargo extra (aceite…) es capital que vuelve, no interés ni servicios
-    var cgD = (c && typeof cargoDePago==='function') ? cargoDePago(c, p) : 0;
-    if(cgD > 0){ cuotasPrin += cgD; m = m - cgD; }
-    cuotasPrin += m*ratio; cuotasInt += m*(1-ratio);
-    var pt = partirResto(c, m*(1-ratio));
-    cuotasInteres += pt.interes; cuotasProtect += pt.protect; cuotasServicios += pt.servicios;
+    var P = partirPago(p);
+    pagoDetalle.set(p, P);
+    if(P.version==='Gasto administrativo · Revisión fiscal') gastoFiscalCobrado += P.gasto;
+    Object.keys(acumulado).forEach(function(k){ acumulado[k] += P[k]; });
+  });
+  var hoy = hoyLocalISO(), capitalPorCredito = new Map();
+  creds.forEach(function(c){
+    var D = desglose(c);
+    if(D.tipo==='revision') return;
+    var anteriores = (porCredito.get(String(c.id)) || []).filter(function(p){
+      return String(p.fecha || '').slice(0,10) <= hoy
+        && ((!p.eliminado && p.estado==='confirmado') || p.mantenerEnAmortizacion === true);
+    });
+    capitalPorCredito.set(c.id, sum(anteriores,function(p){ return (pagoDetalle.get(p) || partirPago(p)).capital; }));
+  });
+  var principalDetalle = creds.map(function(c){
+    var pr = _dfCentavos(principal(c)), cobrado = capitalPorCredito.get(c.id);
+    return { c:c, version:desglose(c).version, financiado:pr, cobrado:cobrado,
+      pendiente:cobrado===undefined ? null : pr-cobrado };
   });
   // Iniciales cobradas en el rango
   var iniciales = _concFiltrar(S.pagos||[]).filter(function(p){ return p && !p.eliminado && p.estado==='confirmado' && (p.esInicial||p.tipoOperacion==='inicial_credito') && enR(p.fecha); });
@@ -331,20 +454,30 @@ function _dfDatos(){
   var finProtect = sum(creds,function(c){ return desglose(c).protect; });
   var intReal = sum(creds,function(c){ return desglose(c).interes; });
   var servPactado = sum(creds,function(c){ return desglose(c).servicios; });
+  var gastoPactado = sum(creds,function(c){ return desglose(c).gasto; });
   return {
     desde:desde, hasta:hasta, enR:enR, credIdx:credIdx,
     creds:creds, activos:activos, enMora:enMora, pagos:pagos,
     principal:principal, totalPI:totalPI, interes:interes, saldo:saldo,
-    desglose:desglose, partirResto:partirResto,
+    desglose:desglose, pagoDetalle:pagoDetalle, principalDetalle:principalDetalle,
+    principalPendiente:sum(principalDetalle,function(r){ return r.pendiente || 0; })/100,
+    principalPorVerificar:sum(principalDetalle,function(r){ return r.pendiente===null ? r.financiado : 0; })/100,
+    nPorVerificar:principalDetalle.filter(function(r){ return r.pendiente===null; }).length,
+    gastoPactado:gastoPactado,
+    ivaGastoPactado:sum(creds,function(c){ return desglose(c).ivaGasto; }),
+    nGasto:creds.filter(function(c){ var D=desglose(c); return D.tipo==='ga'||D.tipo==='fiscal'; }).length,
     nProtect:creds.filter(function(c){ return desglose(c).tipo==='protect'; }).length,
     nServicios:creds.filter(function(c){ return desglose(c).tipo==='servicios'; }).length,
     hayServicios:(S.creds||[]).some(_dfEsServicios),
-    finProtect:finProtect, finMF:sum(creds,principal)+finProtect,
+    finProtect:finProtect, finMF:sum(creds,principal)+finProtect+sum(creds,function(c){ var D=desglose(c); return D.tipo==='ga'?D.gasto:0; }),
     intReal:intReal, protectPactado:finProtect, servPactado:servPactado,
-    ingresosTot:intReal+finProtect+servPactado,
+    ingresosTot:intReal+finProtect+servPactado+gastoPactado,
     ivaProtect:sum(creds,function(c){ return desglose(c).iva; }),
-    cuotasInteres:cuotasInteres, cuotasProtect:cuotasProtect, cuotasServicios:cuotasServicios,
-    ivaCobrado:cuotasProtect*_DF_IVA_PROTECT,
+    cuotasInteres:acumulado.interes/100, cuotasProtect:acumulado.protect/100,
+    ivaProtectCobrado:acumulado.ivaProtect/100,
+    cuotasGasto:acumulado.gasto/100, gastoFiscalCobrado:gastoFiscalCobrado/100, ivaGastoCobrado:acumulado.ivaGasto/100,
+    cuotasServicios:acumulado.servicios/100, cuotasCargos:acumulado.cargos/100,
+    cuotasSinDesglosar:acumulado.sinDesglosar/100,
     finTotal:sum(creds,principal), finActivos:sum(activos,principal),
     cxcTotal:cxcTot, cxcActivos:sum(activos,saldo),
     cxcPrin:sum(creds,saldoPrin), cxcInt:sum(creds,saldoInt),
@@ -358,7 +491,7 @@ function _dfDatos(){
     ticketProm: creds.length ? (sum(creds,principal)/creds.length) : 0,
     cuotaProm: activos.length ? (sum(activos,function(c){ return parseFloat(c.cuotaQ||c.cuota)||0; })/activos.length) : 0,
     nOrig:creds.length, nOrigAct:activos.length, nCompletados:completados, nRecuperados:recuperados,
-    cuotasTot:cuotasTot, cuotasPrin:cuotasPrin, cuotasInt:cuotasInt,
+    cuotasTot:acumulado.monto/100, cuotasPrin:acumulado.capital/100,
     inicialesTot:inicialesTot, nIniciales:iniciales.length,
     nMora:enMora.length, moraBalance:sum(enMora,saldo),
     moraInt:sum(enMora,function(c){ return parseFloat(c.moraMonto)||0; }),
@@ -428,6 +561,7 @@ function _renderDashFin(){
   };
   var pct = function(v){ return (Math.round(v*10)/10).toFixed(1).replace('.0','')+'%'; };
   var pendChips = function(prin, inte, prot, serv){
+    if(d.nGasto || d.nPorVerificar) return null;
     var ch = [['Principal pend.',fmt(prin),'var(--p1)'],['Interés pend.',fmt(inte),'var(--amber)'],['Protect pend.',fmt(prot),'var(--p1)']];
     if(d.hayServicios) ch.push(['Otros servicios pend.',fmt(serv),'var(--amber)']);
     return ch;
@@ -466,9 +600,9 @@ function _renderDashFin(){
     + card({lbl:'Total financiado principal (Pagasi Protect solo)', valor:fmt(d.finProtect), color:'var(--p1)', rep:'fin_protect',
         chips:[['Créditos con Protect',String(d.nProtect)]],
         desc:'El Precio Pagasi Protect que se financia junto con la moto, según el contrato de cada crédito.'+(d.hayServicios?' Los créditos hasta el CRED-498 no tienen Protect.':'')})
-    + card({lbl:'Total financiado principal (Pagasi Protect + motos)', valor:fmt(d.finMF), color:'var(--p1)', rep:'fin_mf',
+    + card({lbl:(d.nGasto?'Monto financiado según contrato':'Total financiado principal (Pagasi Protect + motos)'), valor:fmt(d.finMF), color:'var(--p1)', rep:'fin_mf',
         chips:[['Motos',fmt(d.finTotal)],['Protect',fmt(d.finProtect)]],
-        desc:'Las dos cosas juntas: el principal de las motos más el Pagasi Protect. Es el Monto Financiado de los contratos.'})
+        desc:'Incluye los conceptos financiados en cada contrato. En la revisión fiscal solo se financia la moto.'})
     + card({lbl:'Financiado — solo activos', valor:fmt(d.finActivos), color:'var(--p1)', rep:'fin_act',
         chips:[['Créditos activos',String(d.nOrigAct),'var(--green)'],['Cuota prom.',fmt(d.cuotaProm)]],
         desc:'El principal de los créditos que siguen vigentes (activos + en mora). Es tu exposición actual de capital.'})
@@ -479,7 +613,7 @@ function _renderDashFin(){
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px">'
     + card({lbl:'Interés pactado — monto real del contrato', valor:fmt(d.intReal), color:'var(--amber)', rep:'ingresos',
         chips:[['Créditos con Protect',String(d.nProtect)]],
-        desc:'Los Intereses Financieros del contrato: 12% anual sobre el monto financiado (moto + Protect).'+(d.hayServicios?' Los créditos hasta el CRED-498 no tienen interés: lo suyo es otros servicios.':'')})
+        desc:'Interés según el monto financiado de cada contrato. En la revisión fiscal se calcula sobre el principal de la moto.'+(d.hayServicios?' Los créditos hasta el CRED-498 no tienen interés: lo suyo es otros servicios.':'')})
     + card({lbl:'Pagasi Protect pactado', valor:fmt(d.protectPactado), color:'var(--p1)', rep:'ingresos',
         chips:[['IVA aparte (16%)',fmt(d.ivaProtect)]],
         desc:'El Precio Pagasi Protect de los contratos: lo que la cuota cobra por encima de la moto y del interés.'})
@@ -487,21 +621,27 @@ function _renderDashFin(){
         chips:[['Créditos',String(d.nServicios)]],
         desc:d.hayServicios
           ? 'Créditos hasta el CRED-498: todo lo que el cliente paga por encima del principal de la moto es servicio (ese contrato no tenía interés ni Pagasi Protect).'
-          : 'En esta compañía todos los créditos son con Pagasi Protect, así que no hay otros servicios.'})
-    + card({lbl:'Ingresos totales — Pagasi Protect + intereses + otros servicios', valor:fmt(d.ingresosTot), color:'var(--green)', rep:'ingresos',
+          : 'El período no incluye créditos del régimen de otros servicios.'})
+    + card({lbl:'Gastos administrativos pactados', valor:fmt(d.gastoPactado), color:'var(--p1)', rep:'ingresos',
+        chips:[['Créditos',String(d.nGasto)],['IVA revisión fiscal',fmt(d.ivaGastoPactado)]],
+        desc:'Importe pactado en los contratos con gasto administrativo. La revisión fiscal muestra su IVA por separado.'})
+    + card({lbl:(d.nGasto?'Ingresos totales pactados':'Ingresos totales — Pagasi Protect + intereses + otros servicios'), valor:fmt(d.ingresosTot), color:'var(--green)', rep:'ingresos',
         chips:[['Protect',fmt(d.protectPactado)],['Intereses',fmt(d.intReal)],['Otros servicios',fmt(d.servPactado)]],
         desc:'Todo lo que ganas por encima del principal de las motos. No incluye el IVA, que es del SENIAT.'})
     + card({lbl:'IVA — 16% de Pagasi Protect', valor:fmt(d.ivaProtect), color:'var(--red)', rep:'ingresos',
-        chips:[['Del Protect cobrado en el período',fmt(d.ivaCobrado),'var(--red)']],
+        chips:[['Del Protect cobrado en el período',fmt(d.ivaProtectCobrado),'var(--red)']],
         desc:'El 16% del Precio Pagasi Protect. Según la cláusula 3.18 del contrato el IVA va aparte de las cuotas, y no es ingreso de Pagasi: se le debe al SENIAT.'})
     + '</div>'
 
     // ══ SECCIÓN 2: CUENTAS POR COBRAR ══
     + secTitle('Cuentas por cobrar','Lo que te deben hoy — saldo pendiente al día')
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px">'
+    + card({lbl:'Principal pendiente (motos)', valor:fmt(d.principalPendiente), color:'var(--p1)', rep:'principal_pendiente',
+        chips:d.nPorVerificar?[['Créditos por verificar',String(d.nPorVerificar),'var(--amber)'],['Principal financiado por verificar',fmt(d.principalPorVerificar)]]:null,
+        desc:'Principal financiado de las motos menos principal cobrado de esos mismos créditos hasta hoy.'})
     + card({lbl:'CxC total — todo lo pendiente', valor:fmt(d.cxcTotal), color:'var(--amber)', rep:'cxc_total',
         chips:pendChips(d.cxcPrin, d.cxcResto.interes, d.cxcResto.protect, d.cxcResto.servicios),
-        desc:'Todo lo que falta por cobrar del cohorte (cuotas restantes de cada crédito, según el motor de amortización). Dividido en principal de la moto, interés, Pagasi Protect'+(d.hayServicios?' y otros servicios':'')+' pendientes.'})
+        desc:'Todo lo que falta por cobrar del cohorte (cuotas restantes de cada crédito, según el motor de amortización). Reúne el saldo de las cuotas pendientes según el registro de cobranza.'})
     + card({lbl:'CxC solo activos — todo lo pendiente', valor:fmt(d.cxcActivos), color:'var(--amber)', rep:'cxc_act',
         chips:pendChips(d.cxcActPrin, d.cxcResto.actInteres, d.cxcResto.actProtect, d.cxcResto.actServicios),
         desc:'Lo pendiente solo de créditos vigentes (activos + mora). Es tu cartera cobrable real — la que gestiona cobranza cada quincena.'})
@@ -518,18 +658,25 @@ function _renderDashFin(){
         desc:'Suma de todas las cuotas confirmadas en el rango (no incluye iniciales). Es tu flujo de cobranza del período.'})
     + card({lbl:'Cuotas cobradas — porción principal (motos)', valor:fmt(d.cuotasPrin), color:'var(--p1)', rep:'cuotas',
         chips:[['% del cobro',pct(d.cuotasTot>0?d.cuotasPrin/d.cuotasTot*100:0)]],
-        desc:'La parte de cada cuota que devuelve tu capital de la moto. Se calcula proporcional al plan de cada crédito (principal ÷ total).'})
+        desc:'Capital de la moto recuperado de los pagos del período.'})
     + card({lbl:'Cuotas cobradas — porción solo interés', valor:fmt(d.cuotasInteres), color:'var(--amber)', rep:'cuotas',
         chips:[['% del cobro',pct(d.cuotasTot>0?d.cuotasInteres/d.cuotasTot*100:0)]],
         desc:'El monto real de interés que entró: la parte de cada cuota que corresponde a los Intereses Financieros de su contrato.'})
     + card({lbl:'Cuotas cobradas — porción Pagasi Protect', valor:fmt(d.cuotasProtect), color:'var(--p1)', rep:'cuotas',
-        chips:[['% del cobro',pct(d.cuotasTot>0?d.cuotasProtect/d.cuotasTot*100:0)],['IVA 16%',fmt(d.ivaCobrado),'var(--red)']],
-        desc:'La parte de cada cuota que paga el Pagasi Protect de su contrato. El IVA (16%) va aparte.'})
+        chips:[['IVA',fmt(d.ivaProtectCobrado),'var(--red)']],
+        desc:'Base del Protect cobrado en el período, con su IVA en el desglose.'})
+    + card({lbl:'Cuotas cobradas — Gastos administrativos', valor:fmt(d.cuotasGasto), color:'var(--p1)', rep:'cuotas',
+        chips:[['Contratos anteriores',fmt(d.cuotasGasto-d.gastoFiscalCobrado)],['Revisión fiscal',fmt(d.gastoFiscalCobrado)],['IVA revisión fiscal',fmt(d.ivaGastoCobrado),'var(--red)']],
+        desc:'Gastos administrativos cobrados según el contrato de cada crédito.'})
+    + (d.cuotasCargos ? card({lbl:'Cuotas cobradas — Cargos adicionales', valor:fmt(d.cuotasCargos), color:'var(--p1)', rep:'cuotas',
+        desc:'Parte de los cobros aplicada a cargos adicionales registrados en el crédito.'}) : '')
+    + (d.cuotasSinDesglosar ? card({lbl:'Cuotas cobradas — Sin desglosar', valor:fmt(d.cuotasSinDesglosar), color:'var(--amber)', rep:'cuotas',
+        desc:'Pagos con contrato por verificar o saldos sin aplicar a una cuota.'}) : '')
     + card({lbl:'Cuotas cobradas — porción otros servicios', valor:fmt(d.cuotasServicios), color:'var(--amber)', rep:'cuotas',
         chips:[['% del cobro',pct(d.cuotasTot>0?d.cuotasServicios/d.cuotasTot*100:0)]],
         desc:d.hayServicios
           ? 'Lo que entró por encima del principal en los créditos hasta el CRED-498, que eran solo servicios.'
-          : 'En esta compañía todos los créditos son con Pagasi Protect, así que aquí no entra nada.'})
+          : 'En el período no se registraron cobros del régimen de otros servicios.'})
     + card({lbl:'Iniciales cobradas', valor:fmt(d.inicialesTot), color:'var(--green)', rep:'orig',
         chips:[['Iniciales',String(d.nIniciales)]],
         desc:'Cuotas iniciales recibidas en el rango. No son financiamiento: son el pago de entrada de cada moto.'})
@@ -564,8 +711,7 @@ function _renderDashFin(){
     + '</div>'
     + '</div>'
 
-    // ══ Nota metodológica ══
-    + '<div style="font-size:11px;color:var(--ink3);background:var(--gs);border:1px solid var(--rim2);border-radius:10px;padding:11px 14px;line-height:1.6;margin-top:16px"><b style="color:var(--ink2)">Cómo se calcula:</b> Principal (motos) = precio de venta − inicial · Pagasi Protect e interés salen del contrato de cada crédito: interés al 12% anual sobre el monto financiado, y Protect = monto financiado − principal de la moto · IVA = 16% del Pagasi Protect, aparte (cláusula 3.18)'+(d.hayServicios?' · Hasta el CRED-498 todo lo que se paga por encima del principal es otros servicios':'')+' · CxC = cuotas restantes según el motor de amortización (respeta pagos parciales y días de gracia) · La división de cada cuota cobrada es proporcional al plan de su crédito · Los créditos cancelados quedan fuera del cohorte.</div>';
+    + '<div style="font-size:11px;color:var(--ink3);background:var(--gs);border:1px solid var(--rim2);border-radius:10px;padding:11px 14px;line-height:1.6;margin-top:16px">Los cobros se filtran por su fecha y se muestran según el contrato del crédito. Cuando un abono fiscal cubre parte de una cuota, el reporte estima el desglose en proporción a su Anexo A. El principal pendiente usa los cobros de la misma cohorte hasta hoy.</div>';
 }
 
 // ── Reporte detallado por indicador (PDF con membrete Pagasi) ──
@@ -627,12 +773,13 @@ function dfReporte(key, formato){
   var d = _dfDatos();
   var perLbl = (d.desde||d.hasta) ? ((d.desde||'inicio')+' → '+(d.hasta||'hoy')) : 'Todo el histórico';
   var titulos = {
+    principal_pendiente:'Principal pendiente (motos)',
     fin_total:'Total financiado principal (motos)', cxc_total:'Cuentas por cobrar — todo lo pendiente',
     fin_protect:'Total financiado principal (Pagasi Protect solo)', fin_mf:'Total financiado principal (Pagasi Protect + motos)',
     fin_act:'Total financiado — solo créditos activos', cxc_act:'Cuentas por cobrar — solo activos',
     orig:'Créditos originados', orig_act:'Créditos originados activos',
-    ingresos:'Ingresos pactados — interés, Pagasi Protect, otros servicios e IVA',
-    cuotas:'Cuotas cobradas (total, principal, interés, Pagasi Protect y otros servicios)', mora:'Mora — créditos, balance e intereses'
+    ingresos:'Ingresos pactados por contrato',
+    cuotas:'Cuotas cobradas por contrato', mora:'Mora — créditos, balance e intereses'
   };
   var horizontal = false;
   var titulo = titulos[key]||'Reporte';
@@ -644,26 +791,41 @@ function dfReporte(key, formato){
   // sección = { titulo, headers:[...], rows:[[...]], total:[...], nums:[índices de columnas numéricas] }
   var secciones = [];
   if(key==='cuotas'){
-    var tot=0, tp=0, ti=0, tpr=0, tsv=0, tiva=0, rows=[];
-    d.pagos.slice().sort(function(a,b){ return String(a.fecha||'').localeCompare(String(b.fecha||'')); }).forEach(function(p){
-      var m=parseFloat(p.monto)||0; var c=d.credIdx[p.cred]; var ratio=0;
-      if(c){ var pr=d.principal(c), tt=d.totalPI(c); ratio=tt>0?pr/tt:0; }
-      var mp=m*ratio, pt=d.partirResto(c, m*(1-ratio));
-      // El contador, 27-nov-2026: "cuando sumas los conceptos y el IVA, no cuadra con el monto pagado". Este reporte
-      // ponía el Protect completo y además un 16 % "aparte" que nadie le cobra al cliente. Aquí el IVA va DENTRO del
-      // Protect (regla de Adam del 23-sep-2026, la misma de QuickBooks): base = Protect ÷ 1,16 e IVA = el resto, así
-      // Principal + Interés + Protect + Otros + IVA = lo pagado. Solo este reporte: las tarjetas del dashboard no cambian.
-      var prBase=Math.round(pt.protect/(1+_DF_IVA_PROTECT)*100)/100, iva=pt.protect-prBase;
-      tot+=m; tp+=mp; ti+=pt.interes; tpr+=prBase; tsv+=pt.servicios; tiva+=iva;
-      // "Recibido en": como se cobro la cuota (Adam, 11-sep-2026). "N° Referencia":
-      // el numero de la transferencia o comprobante (Adam, 14-sep-2026). Mismos datos
-      // y mismos nombres que el formulario de pago. La referencia va como TEXTO para
-      // que no se pierdan los ceros a la izquierda.
-      rows.push([p.fecha||'', p.id, p.cred||'', p.cli||'', p.metodo||p.cuenta||'—', String(p.referencia||'').trim()||'—', m, mp, pt.interes, prBase, pt.servicios, iva]);
+    var columnas = ['monto','capital','interes','protect','servicios','ivaProtect','gasto','ivaGasto','cargos','sinDesglosar'];
+    var totales = _dfPartes(0);
+    var rows = d.pagos.slice().sort(function(a,b){ return String(a.fecha||'').localeCompare(String(b.fecha||'')); }).map(function(p){
+      var P = d.pagoDetalle.get(p);
+      columnas.forEach(function(k){ totales[k] += P[k]; });
+      return [p.fecha||'',p.id,p.cred||'',p.cli||'',p.metodo||p.cuenta||'—',String(p.referencia||'').trim()||'—']
+        .concat(columnas.map(function(k){ return P[k]/100; }), [P.version]);
     });
     secciones.push({ titulo:'Detalle de cuotas cobradas ('+d.pagos.length+')',
-      headers:['Fecha','Pago','Crédito','Cliente','Recibido en','N° Referencia','Monto','Principal (moto)','Interés','Pagasi Protect (sin IVA)','Otros servicios','IVA 16% (dentro del Protect)'],
-      rows:rows, nums:[6,7,8,9,10,11], total:['TOTAL','','','','','',tot,tp,ti,tpr,tsv,tiva] });
+      headers:['Fecha','Pago','Crédito','Cliente','Recibido en','N° Referencia','Monto','Principal (moto)','Interés',
+        'Pagasi Protect (sin IVA)','Otros servicios','IVA 16% (dentro del Protect)','Gastos administrativos','IVA gasto administrativo',
+        'Cargos adicionales','Sin desglosar','Contrato'],
+      rows:rows, nums:columnas.map(function(k,i){ return 6+i; }),
+      total:['TOTAL','','','','',''].concat(columnas.map(function(k){ return totales[k]/100; }), ['']) });
+    if(rows.some(function(r){ return r[r.length-1]==='Gasto administrativo · Revisión fiscal'; })){
+      secciones.push({ titulo:'Criterio de consulta', headers:['Abonos parciales de revisión fiscal'],
+        rows:[['El reporte estima el desglose del abono en proporción a los conceptos del Anexo A de la cuota.']], nums:[] });
+    }
+    horizontal = true;
+  } else if(key==='principal_pendiente'){
+    var totalFin = 0, totalCob = 0, totalPorVerificar = 0;
+    var rows = d.principalDetalle.map(function(r){
+      if(r.pendiente===null) totalPorVerificar += r.financiado;
+      else { totalFin += r.financiado; totalCob += r.cobrado; }
+      return [r.c.id,r.c.fecha||'',r.c.cli||'',r.version,r.financiado/100,
+        r.pendiente===null ? 'Por verificar' : r.cobrado/100,
+        r.pendiente===null ? 'Por verificar' : r.pendiente/100];
+    });
+    secciones.push({ titulo:'Principal de motos al día de hoy',
+      headers:['Crédito','Fecha de crédito','Cliente','Contrato','Principal financiado','Principal cobrado','Principal pendiente'],
+      rows:rows, nums:[4,5,6], total:['TOTAL VERIFICADO','','','',totalFin/100,totalCob/100,d.principalPendiente] });
+    if(d.nPorVerificar) secciones.push({ titulo:'Principal financiado por verificar', headers:['Créditos','Principal financiado'],
+      rows:[[d.nPorVerificar,totalPorVerificar/100]], nums:[1] });
+    if(d.nGasto) secciones.push({ titulo:'Criterio de consulta', headers:['Principal cobrado'],
+      rows:[['En abonos parciales de revisión fiscal, el principal cobrado se estima según el Anexo A de la cuota.']], nums:[] });
     horizontal = true;
   } else if(key==='mora'){
     secciones.push({ titulo:'Resumen', headers:['Créditos en mora','Balance en mora (P+I)','Intereses por mora'],
@@ -725,21 +887,20 @@ function dfReporte(key, formato){
     var conIva = (key==='ingresos'||key==='fin_protect');
     if(key==='ingresos'){
       secciones.push({ titulo:'Resumen',
-        headers:['Interés pactado (monto real del contrato)','Pagasi Protect pactado','Ingreso por otros servicios','Ingresos totales (Protect + intereses + otros servicios)','IVA 16% de Pagasi Protect (aparte)'],
-        rows:[[d.intReal, d.protectPactado, d.servPactado, d.ingresosTot, d.ivaProtect]], nums:[0,1,2,3,4] });
+        headers:['Interés pactado','Pagasi Protect pactado','Gastos administrativos','Otros servicios','Ingresos totales','IVA Protect (aparte)','IVA gasto administrativo'],
+        rows:[[d.intReal,d.protectPactado,d.gastoPactado,d.servPactado,d.ingresosTot,d.ivaProtect,d.ivaGastoPactado]], nums:[0,1,2,3,4,5,6] });
     }
-    // Cada crédito con las partes de su contrato (Servicios hasta el CRED-498 en
-    // la PAGASI 18; Pagasi Protect desde el CRED-499 y en toda la PAGASI 26).
-    var cols = ['f','pr','mf','it','sv'].concat(conIva?['iva']:[]).concat(['tt','cob','sal']);
+    var cols = ['f','pr','ga','mf','it','sv'].concat(conIva?['iva','ivaGa']:[]).concat(['tt','cob','sal']);
     var T = {}; cols.forEach(function(k){ T[k]=0; });
     var rowsC=[];
     lista.slice().sort(function(a,b){ return String(a.fecha||'').localeCompare(String(b.fecha||'')); }).forEach(function(c){
       var D=d.desglose(c), f=d.principal(c);
-      var v = { f:f, pr:D.protect, mf:f+D.protect, it:D.interes, sv:D.servicios, iva:D.iva, tt:d.totalPI(c), cob:cobradoDe(c.id), sal:d.saldo(c) };
+      var v = { f:f, pr:D.protect, ga:D.gasto, mf:f+D.protect+(D.tipo==='ga'?D.gasto:0), it:D.interes,
+        sv:D.servicios, iva:D.iva, ivaGa:D.ivaGasto, tt:d.totalPI(c), cob:cobradoDe(c.id), sal:d.saldo(c) };
       cols.forEach(function(k){ T[k]+=v[k]; });
-      rowsC.push([c.id, c.fecha||'', c.cli||'', c.estado||'', D.tipo==='protect'?'Pagasi Protect':'Servicios'].concat(cols.map(function(k){ return v[k]; })));
+      rowsC.push([c.id, c.fecha||'', c.cli||'', c.estado||'', D.version].concat(cols.map(function(k){ return v[k]; })));
     });
-    var hdr = { f:'Principal (moto)', pr:'Pagasi Protect', mf:'Moto + Protect', it:'Interés', sv:'Otros servicios', iva:'IVA 16% Protect', tt:'Total a pagar', cob:'Cobrado', sal:'Saldo' };
+    var hdr = { f:'Principal (moto)', pr:'Pagasi Protect', ga:'Gastos administrativos', mf:'Monto financiado', it:'Interés', sv:'Otros servicios', iva:'IVA 16% Protect', ivaGa:'IVA gasto administrativo', tt:'Total a pagar', cob:'Cobrado', sal:'Saldo' };
     secciones.push({ titulo:'Detalle de créditos ('+lista.length+')',
       headers:['Crédito','Fecha','Cliente','Estado','Contrato'].concat(cols.map(function(k){ return hdr[k]; })),
       rows:rowsC, nums:cols.map(function(k,i){ return 5+i; }),
@@ -775,7 +936,7 @@ function dfReporte(key, formato){
   secciones.forEach(function(sec){
     html += '<h3>'+esc(sec.titulo)+'</h3><table><tr>'+sec.headers.map(function(h){ return '<th>'+esc(h)+'</th>'; }).join('')+'</tr>';
     sec.rows.forEach(function(r){
-      html += '<tr>'+r.map(function(v,i){ return '<td>'+(sec.nums.indexOf(i)>=0 ? money(v) : esc(v))+'</td>'; }).join('')+'</tr>';
+      html += '<tr>'+r.map(function(v,i){ return '<td>'+(sec.nums.indexOf(i)>=0 && typeof v==='number' ? money(v) : esc(v))+'</td>'; }).join('')+'</tr>';
     });
     if(sec.total){
       html += '<tr>'+sec.total.map(function(v,i){
