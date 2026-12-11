@@ -9,6 +9,7 @@ const { lineaVentas, NUMERO_VENTAS_WEB_ID, textoLista, telDe } = require('../fun
 const PROYECTOS = { '26': 'pagasi26-65ced', '18': 'pagasi-v2' };
 const ARCHIVO = 'migracion_chats_ventas_4242177798';
 const MAX_OPERACIONES = 450;
+const CHATS_EN_PARALELO = 24;
 const estadoCobranza = new Set(['comprobante', 'adjunto_revisar', 'promesa', 'no_puede_pagar', 'queja']);
 
 function reciboId(id) {
@@ -191,7 +192,7 @@ async function main() {
     const origenes = agrupar([...idsPorTel.keys()].map(tel => db.collection('conversaciones').doc('wa:' + tel)), 200);
     for (const partida of origenes) {
       const existentes = (await db.getAll(...partida)).filter(d => d.exists && d.get('canal') === 'whatsapp');
-      for (const lote of agrupar(existentes, aplicar ? 5 : 12)) {
+      for (const lote of agrupar(existentes, CHATS_EN_PARALELO)) {
         const resultados = await Promise.allSettled(lote.map(d => {
           const tel = d.id.slice(3);
           return migrarChat(db, d.ref, tel, idsPorTel.get(tel), empresa, aplicar);
