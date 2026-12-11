@@ -392,6 +392,12 @@ function imprentaCajaHtml(docs){
     + (prod ? '<span class="bdg b-r">PRODUCCIÓN · facturas reales ante el SENIAT</span>' : '<span class="bdg b-a">Ambiente de pruebas (' + IMPRENTA_AMBIENTE + ') · sin valor fiscal</span>')
     + (_imp.cfg ? '<span style="margin-left:auto">' + (prod ? bt('btn-g', 'imprentaAmbiente(false)', 'Volver a pruebas') : bt('btn-g', 'imprentaAmbiente(true)', 'Pasar a PRODUCCIÓN', 'Desde ese momento cada envío es una factura real')) + '</span>' : '') + '</div>'
     + '<div id="imp-cuerpo"' + (min ? ' style="display:none"' : '') + '>'
+    + '<fieldset aria-describedby="imp-modo-ayuda" style="border:0;margin:8px 0;padding:0">'
+    + '<legend style="padding:0;font-size:12px;font-weight:600">Modo de emisión</legend>'
+    + '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;margin:4px 0">'
+    + '<label><input type="radio" name="imp-modo" value="manual" checked> Manual</label>'
+    + '<label style="color:var(--ink3)"><input type="radio" name="imp-modo" value="automatico" disabled> Automático</label></div>'
+    + '<div id="imp-modo-ayuda" style="font-size:11px;color:var(--ink3)">Emisión automática pendiente de habilitación.</div></fieldset>'
     + '<div style="font-size:11px;color:var(--ink3);margin:4px 0 8px;line-height:1.45">' + (prod
       ? 'Cada envío es una <b>factura fiscal real</b>: gasta un número de control y no se puede borrar (se corrige con nota de crédito). Solo intereses y Pagasi Protect, en bolívares, a la tasa del día del pago.'
       : 'Envía la factura de un cobro a la imprenta de pruebas, con los mismos montos del archivo 03. En bolívares, a la tasa del día del pago. Nada de esto llega al SENIAT: el PDF sale con la marca «sin valor comercial».') + '</div>'

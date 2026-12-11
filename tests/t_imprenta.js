@@ -95,6 +95,13 @@ ok('Imprenta conserva el acceso de administrador y tiene pestaña propia, fuera 
     sesion._renderImprenta().includes('imp-periodo') && meses[0] === '2026-12' &&
     sesion._imp.docs[0].cliente === 'CLIENTE DE PRUEBA' && sesion._imp.docs[0].numero === '0000000001' &&
     sesion.S.qbPeriodo === '2026-09');
+  for (const ambiente of ['demo', 'produccion']) {
+    sesion._imp.cfg = {ambiente}; sesion._imp.url = 'https://ejemplo.invalid';
+    const caja = sesion.imprentaCajaHtml();
+    ok('Modo Manual activo y Automático bloqueado en ' + ambiente,
+      /name="imp-modo" value="manual" checked/.test(caja) && /name="imp-modo" value="automatico" disabled/.test(caja) &&
+      /id="imp-modo-ayuda"/.test(caja) && caja.includes('imprentaLote()'));
+  }
   sesion.isAdminUser = ()=>false;
   ok('Imprenta no renderiza controles para usuarios sin rol administrador', sesion._renderImprenta() === '');
 }
