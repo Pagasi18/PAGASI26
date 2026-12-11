@@ -70,7 +70,7 @@ ctx.S.pagos = [
 ];
 ctx.S.pagosSort = { col:'fecha', dir:'desc' };
 const h = String(ctx.PG.pagos());
-const celda = (h.match(/<td class="tds" style="white-space:nowrap">2026-09-18<div style="font-size:9.5px;opacity:.75">([^<]*)<\/div><\/td>/) || [])[1] || '';
+const celda = (h.match(/<td class="tds" data-label="Fecha">2026-09-18<div style="font-size:9.5px;opacity:.75">([^<]*)<\/div><\/td>/) || [])[1] || '';
 ok('la tabla muestra la hora debajo de la fecha', tiene(celda, '10:12') || tiene(celda, '8:56'));
 const i1012 = h.indexOf('PAG-1789740740903'), i856 = h.indexOf('PAG-1789736201484'), i17 = h.indexOf('PAG-1789650000000');
 ok('fecha de mas nueva a mas vieja: dentro del 18, primero el de las 10:12', i1012 > -1 && i1012 < i856 && i856 < i17);

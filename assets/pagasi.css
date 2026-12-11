@@ -2912,3 +2912,41 @@ button.qv-c:focus-visible{outline:2px solid var(--p1);outline-offset:2px}
   .inv-busca{flex:1 1 100%}
   .inv-selects{width:100%}.inv-selects .inv-sel{flex:1 1 46%;max-width:none}
 }
+
+/* Registro de pagos de Cobranza */
+.cobranza-cuotas-cabecera,.cobranza-cuotas-acciones{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cobranza-cuotas-cabecera:has(+[hidden]){margin-bottom:0}
+.cobranza-registro{container-type:inline-size}
+.cobranza-registro .cobranza-registro-tabla{margin:0;padding:0;overflow:visible}
+.cobranza-registro .cobranza-registro-tabla table{width:100%;min-width:0;table-layout:fixed}
+.cobranza-registro-tabla col:nth-child(1){width:8%}
+.cobranza-registro-tabla col:nth-child(2){width:13%}
+.cobranza-registro-tabla col:nth-child(3){width:6%}
+.cobranza-registro-tabla col:nth-child(4){width:8%}
+.cobranza-registro-tabla col:nth-child(5){width:12%}
+.cobranza-registro-tabla col:nth-child(6){width:6%}
+.cobranza-registro-tabla col:nth-child(7){width:9%}
+.cobranza-registro-tabla col:nth-child(8){width:8%}
+.cobranza-registro-tabla col:nth-child(9){width:7%}
+.cobranza-registro-tabla col:nth-child(10){width:6%}
+.cobranza-registro-tabla col:nth-child(11){width:8%}
+.cobranza-registro-tabla col:nth-child(12){width:9%}
+.cobranza-registro-tabla :is(th,td){padding:9px 5px;overflow-wrap:anywhere;white-space:normal}
+.cobranza-registro-tabla th{letter-spacing:.055em}
+.cobranza-registro-tabla td{font-size:11.5px}
+.cobranza-registro-tabla .bdg{padding-inline:5px;max-width:100%}
+.cobranza-registro-tabla .cobranza-pago-monto div,.cobranza-registro-tabla .cobranza-pago-tipo span{white-space:normal!important}
+.cobranza-pago-acciones{display:flex;gap:4px;flex-wrap:wrap}
+.cobranza-pago-acciones .btn{padding-inline:6px}
+.cobranza-numero-factura{color:var(--p1);font-weight:700;font-variant-numeric:tabular-nums}
+
+@container (max-width:920px){
+  .cobranza-registro-tabla :is(table,thead,tbody){display:block}
+  .cobranza-registro-tabla colgroup{display:none}
+  .cobranza-registro-tabla thead tr{display:flex;flex-wrap:wrap;background:var(--surf2)}
+  .cobranza-registro-tabla thead th{display:block;flex:0 1 auto;padding:6px 8px;border:0}
+  .cobranza-registro-tabla tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:9px 12px;padding:12px 8px;border-bottom:1px solid var(--rim)}
+  .cobranza-registro-tabla tbody td{min-width:0;padding:0;border:0}
+  .cobranza-registro-tabla tbody td[data-label]::before{display:block;content:attr(data-label);margin-bottom:2px;color:var(--ink3);font-size:10px;font-weight:700}
+  .cobranza-registro-tabla tbody td[colspan]{grid-column:1/-1}
+}

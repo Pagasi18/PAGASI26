@@ -766,9 +766,10 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Proyección para Finanzas. La solicitud y el documento de la imprenta quedan en colecciones privadas.
+    // Proyección fiscal. Cobranza lee las referencias de producción para identificar el número de cada pago.
     match /imprentaAutoControl/{id} {
-      allow read: if esInterno() && (esAdmin() || permiso('reportes'));
+      allow read: if esInterno() && (esAdmin() || permiso('reportes')
+        || ((permiso('pagos') || permiso('cobranza')) && resource.data.modo == 'produccion'));
       allow write: if false;
     }
     match /imprentaAutomatica/estado {

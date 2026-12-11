@@ -28,6 +28,31 @@ function _pagoHoraTxt(p){
   return dia === String(p.fecha||'').slice(0,10) ? h : 'reg. '+d.getDate()+'/'+(d.getMonth()+1)+' · '+h;
 }
 
+function pagosPlegarCuotas(boton){
+  S.cuotasPlegadas = !S.cuotasPlegadas;
+  document.getElementById('cobranza-cuotas-contenido').hidden = S.cuotasPlegadas;
+  boton.setAttribute('aria-expanded', String(!S.cuotasPlegadas));
+  boton.textContent = S.cuotasPlegadas ? 'Expandir tabla' : 'Minimizar tabla';
+}
+
+var _pagosDejarDeVerFacturas;
+function pagosFacturasFuera(){
+  if(_pagosDejarDeVerFacturas) _pagosDejarDeVerFacturas();
+  _pagosDejarDeVerFacturas = null;
+}
+function pagosFacturasAlPintar(){
+  pagosFacturasFuera();
+  var celdas = Array.from(document.querySelectorAll('#cobranza-registro-pagos [data-pago-factura]'));
+  if(!celdas.length || !DB.verNumerosFacturaPagos || !S.currentUser || typeof qbCorrelativoActivo!=='function' || !qbCorrelativoActivo()) return;
+  var creditos = celdas.map(function(celda){ return celda.dataset.creditoFactura; }).filter(Boolean);
+  _pagosDejarDeVerFacturas = DB.verNumerosFacturaPagos(creditos, function(numeros){
+    celdas.forEach(function(celda){
+      var lista = numeros.get(celda.dataset.pagoFactura) || [];
+      celda.textContent = lista.length ? lista.join(', ') : '—';
+    });
+  });
+}
+
 PG.pagos = function(){
   const allPagos = _concFiltrar(S.pagos||[]).filter(p=>!p.eliminado);
   const confs = allPagos.filter(p=>p.estado==='confirmado');
@@ -378,10 +403,12 @@ PG.pagos = function(){
 
   <!-- Cuotas Próximas / Críticos / Mora Total -->
   <div class="card" style="margin-bottom:12px">
-    <div class="ch" style="margin-bottom:10px">
+    <div class="ch cobranza-cuotas-cabecera">
       <div><div class="ct">${_cobTab==='criticos'?'Críticos':_cobTab==='iloc'?'Ilocalizables':_cobTab==='total'?'Mora Total':'Cuotas Próximas'}</div><div class="cs">${_cobTab==='criticos'?'Créditos con más de 30 días de atraso · peor primero':_cobTab==='iloc'?'Clientes marcados con la nota "Ilocalizable" · se agregan desde la columna Notas':_cobTab==='total'?'Todos los créditos con al menos 1 día de atraso · incluye acuerdos, críticos e ilocalizables':'Próximos 30 días + todos los atrasados · más urgentes primero'}</div></div>
-      <span class="bdg ${(_cobTab==='acuerdos'?_acuList.length:proximasCuotas.length)>0?'b-a':'b-g'}">${_cobTab==='acuerdos'?_acuList.length:proximasCuotas.length}</span>
+      <div class="cobranza-cuotas-acciones"><span class="bdg ${(_cobTab==='acuerdos'?_acuList.length:proximasCuotas.length)>0?'b-a':'b-g'}">${_cobTab==='acuerdos'?_acuList.length:proximasCuotas.length}</span>
+        <button type="button" class="btn btn-g btn-sm" aria-controls="cobranza-cuotas-contenido" aria-expanded="${!S.cuotasPlegadas}" onclick="pagosPlegarCuotas(this)">${S.cuotasPlegadas?'Expandir tabla':'Minimizar tabla'}</button></div>
     </div>
+    <div id="cobranza-cuotas-contenido"${S.cuotasPlegadas?' hidden':''}>
     ${_cobTabs}
     ${_cobTab==='acuerdos' ? _acuHtml : `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <input type="text" id="cuotasQ" value="${String(S.cuotasQ||'').replace(/</g,'&lt;').replace(/"/g,'&quot;')}" placeholder="Buscar cliente, crédito o modelo..." oninput="liveSearchCuotas(this.value)" style="flex:1;min-width:190px;border:1px solid var(--rim);border-radius:8px;padding:6px 10px;font-size:12px;font-family:var(--f);background:var(--surf);color:var(--ink)">
@@ -445,6 +472,8 @@ PG.pagos = function(){
       </table></div>
       ${pgControls('cuotas',proximasCuotas.length,50,'pgNav')}`
     }`}
+  </div>
+
   </div>
 
   <!-- Filtro por fecha + buscador -->
@@ -518,12 +547,13 @@ PG.pagos = function(){
     </table></div>`}
   </div>
   ` : `
-  <div class="card">
+  <div class="card cobranza-registro" id="cobranza-registro-pagos">
     <div class="ch">
       <div><div class="ct">Registro de pagos</div><div class="cs">${filtered.length} resultado${filtered.length!==1?'s':''}</div></div>
       ${pagosEliminados.length>0?`<button class="btn btn-g btn-sm" onclick="setPagosTab('archivados')" style="">Ver archivados · ${pagosEliminados.length}</button>`:''}
     </div>
-    <div class="tw"><table>
+    <div class="tw cobranza-registro-tabla"><table>
+    <colgroup><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>
     <thead><tr>
       ${_thSort(_ps,'setPagosSort','id','ID')}
       ${_thSort(_ps,'setPagosSort','cli','Cliente')}
@@ -534,7 +564,7 @@ PG.pagos = function(){
       ${_thSort(_ps,'setPagosSort','metodo','Recibido en')}
       ${_thSort(_ps,'setPagosSort','cobrador','Cobrador')}
       ${_thSort(_ps,'setPagosSort','estado','Estado')}
-      <th>Recibo</th><th></th>
+      <th>Recibo</th><th>N° de factura</th><th>Acciones</th>
     </tr></thead>
     <tbody>${(()=>{const _pp=pgGet('pagos');return filtered.slice((_pp-1)*50,_pp*50).map(p=>{
       var fac = (S.facturas||[]).find(function(f){ return f.pagoId === p.id; });
@@ -552,20 +582,21 @@ PG.pagos = function(){
       }
       var _tp = _tipoPago(p);
       return `<tr style="cursor:pointer${_tp==='inicial'?';background:rgba(124,58,237,.035)':''}" onclick="abrirDetallePago('${p.id}')">
-      <td class="tdm" style="font-family:var(--fd)">${p.id}</td>
-      <td class="tdm">${pgEsc(p.cli)}</td>
-      <td class="tds">${p.cred}</td>
-      <td class="tds" style="white-space:nowrap">${p.fecha}${(function(){var h=_pagoHoraTxt(p);return h?`<div style="font-size:9.5px;opacity:.75">${h}</div>`:'';})()}</td>
-      <td style="color:var(--green);font-weight:800;font-family:var(--fd)">${fmt(p.monto)}${typeof mmEtiquetaHtml==='function'?mmEtiquetaHtml(p):''}</td>
-      <td>${_tipoPagoBdg(_tp)}</td>
-      <td class="tds">${p.metodo}</td>
-      <td class="tds">${p.cobrador}</td>
-      <td><span class="bdg ${sbg(p.estado)}">${p.estado}</span></td>
-      <td>${facCol}</td>
-      <td onclick="event.stopPropagation()"><div style="display:flex;gap:4px">${p.estado==='pendiente'?`<button class="btn btn-s btn-xs" onclick="confirmarPago('${p.id}')">✓</button>`:''}${isAdminUser()?`<button class="btn btn-p btn-xs" onclick="openEditPago('${p.id}')" title="Editar">Editar</button>`:''}<button class="btn btn-d btn-xs" onclick="confirmarDelPago('${p.id}')" title="Eliminar">Eliminar</button></div></td>
+      <td class="tdm" data-label="ID" style="font-family:var(--fd)">${p.id}</td>
+      <td class="tdm" data-label="Cliente">${pgEsc(p.cli)}</td>
+      <td class="tds" data-label="Crédito">${p.cred}</td>
+      <td class="tds" data-label="Fecha">${p.fecha}${(function(){var h=_pagoHoraTxt(p);return h?`<div style="font-size:9.5px;opacity:.75">${h}</div>`:'';})()}</td>
+      <td class="cobranza-pago-monto" data-label="Monto" style="color:var(--green);font-weight:800;font-family:var(--fd)">${fmt(p.monto)}${typeof mmEtiquetaHtml==='function'?mmEtiquetaHtml(p):''}</td>
+      <td data-label="Tipo" class="cobranza-pago-tipo">${_tipoPagoBdg(_tp)}</td>
+      <td class="tds" data-label="Recibido en">${p.metodo}</td>
+      <td class="tds" data-label="Cobrador">${p.cobrador}</td>
+      <td data-label="Estado"><span class="bdg ${sbg(p.estado)}">${p.estado}</span></td>
+      <td data-label="Recibo">${facCol}</td>
+      <td data-label="N° de factura"><span class="cobranza-numero-factura" data-pago-factura="${pgEsc(p.id)}" data-credito-factura="${pgEsc(p.cred||p.creditoId||'')}">—</span></td>
+      <td data-label="Acciones" onclick="event.stopPropagation()"><div class="cobranza-pago-acciones">${p.estado==='pendiente'?`<button class="btn btn-s btn-xs" onclick="confirmarPago('${p.id}')">✓</button>`:''}${isAdminUser()?`<button class="btn btn-p btn-xs" onclick="openEditPago('${p.id}')" title="Editar">Editar</button>`:''}<button class="btn btn-d btn-xs" onclick="confirmarDelPago('${p.id}')" title="Eliminar">Eliminar</button></div></td>
     </tr>`;
     }).join('')})()}
-    ${filtered.length===0?`<tr><td colspan="11" style="text-align:center;padding:30px 0;color:var(--ink3);font-size:13px">Sin pagos con este filtro</td></tr>`:''}
+    ${filtered.length===0?`<tr><td colspan="12" style="text-align:center;padding:30px 0;color:var(--ink3);font-size:13px">Sin pagos con este filtro</td></tr>`:''}
     </tbody>
   </table></div>
   </div>

@@ -2746,6 +2746,36 @@ DB.getNrosFactura = function(){
     return nros;
   });
 };
+DB.verNumerosFacturaPagos = function(creditos, actualizar){
+  if(!db) return function(){};
+  var manuales = new Map(), automaticas = new Map();
+  function publicar(){
+    var numeros = new Map();
+    function agregar(pagoId, numero){
+      var texto = _qbNroTxt(numero);
+      if(!pagoId || !texto) return;
+      if(!numeros.has(pagoId)) numeros.set(pagoId, new Set());
+      numeros.get(pagoId).add(texto);
+    }
+    manuales.forEach(function(nros){ Object.keys(nros).forEach(function(id){ agregar(id, nros[id]); }); });
+    automaticas.forEach(function(docs){ docs.forEach(function(doc){
+      var factura = doc.data();
+      (factura.partes || []).forEach(function(parte){ agregar(parte.pagoId, factura.numero); });
+    }); });
+    numeros.forEach(function(lista, id){ numeros.set(id, Array.from(lista).sort()); });
+    actualizar(numeros);
+  }
+  var error = function(e){ console.warn('Cobranza: no se pudieron leer los números de factura.', e.code || e.message); };
+  var cancelar = _nrosFacturaRefs().map(function(ref){
+    return ref.onSnapshot(function(doc){ manuales.set(ref.id, doc.exists ? doc.data().nros || {} : {}); publicar(); }, error);
+  });
+  var ids = Array.from(new Set(creditos));
+  for(let i=0;i<ids.length;i+=30){
+    cancelar.push(db.collection('imprentaAutoControl').where('modo','==','produccion').where('creditoId','in',ids.slice(i,i+30))
+      .onSnapshot(function(snap){ automaticas.set(i, snap.docs); publicar(); }, error));
+  }
+  return function(){ cancelar.forEach(function(detener){ detener(); }); };
+};
 DB.getImprentaModo = function(){
   if(!db) return Promise.resolve(null);
   return db.collection('imprentaAutomatica').doc('estado').get({ source:'server' }).then(function(d){ return d.exists ? d.data() : null; });
@@ -3821,9 +3851,11 @@ function nav(p){
   // WhatsApp e Instagram viven dentro de Redes sociales (22-oct-2026): abre esa pestaña
   if(p === 'whatsapp' || p === 'instagram'){ window._rsTab = p; window._rsVista = 'bandeja'; p = 'redes'; }
   if(typeof closeMobileMenu==='function') closeMobileMenu();
+  if(p!=='pagos' && p!=='cobranza' && typeof pagosFacturasFuera==='function') pagosFacturasFuera();
   // Verificar permiso
   if(S.currentUser){
     if(!hasModuleAccess(p)){
+      if(typeof pagosFacturasFuera==='function') pagosFacturasFuera();
       document.querySelectorAll('.si').forEach(function(e){e.classList.remove('on');});
       $('pgT').textContent = 'Sin acceso'; if($('pgT-mob')) $('pgT-mob').textContent='Sin acceso';
       $('cnt').innerHTML = '<div class="empty" style="padding:80px 20px;text-align:center"><div style="font-size:48px;margin-bottom:14px;opacity:0.4">🔒</div><div class="e-tt" style="font-size:18px;font-weight:800;margin-bottom:8px">Acceso restringido</div><div style="font-size:13px;color:var(--ink3);line-height:1.6;max-width:380px;margin:0 auto">No tienes permiso para ver este módulo.<br>Contacta al administrador.</div></div>';
@@ -3904,6 +3936,7 @@ function nav(p){
     }
     else {
       $('cnt').innerHTML=fn(); wtInjectDataLabels();
+      if((p==='pagos' || p==='cobranza') && typeof pagosFacturasAlPintar==='function') pagosFacturasAlPintar();
       if(p==='finanzas'){
         setTimeout(function(){ if(typeof renderFinIngChart==='function') renderFinIngChart(); }, 150);
         setTimeout(function(){ if(typeof renderFinIngChart==='function') renderFinIngChart(); }, 600);
@@ -4819,6 +4852,7 @@ function cambiarPasswordPerfil() {
 }
 
 function doLogout() {
+  if(typeof pagosFacturasFuera==='function') pagosFacturasFuera();
   if(typeof pgMobileMenuClose==='function')pgMobileMenuClose({navigation:true});
   // Log antes de cerrar (mientras S.currentUser aún existe)
   try { if(typeof logActividad === 'function') logActividad('logout','auth',(S.currentUser&&S.currentUser.uid)||'',null); } catch(e){}
