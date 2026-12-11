@@ -168,11 +168,11 @@ form.crep_desde = elemento({ value:'2026-11-01' }); form.crep_hasta = elemento({
 ctx._concGenerarReporte('C-CHA', 'excel');
 const filaDe = t => (libro || []).find(r => String(r[0]).indexOf(t) === 0) || [];
 ok('el Excel de Chacao lista solo las motos de Chacao', libro.filter(r => /^M-\d/.test(String(r[0]))).map(r => r[0]).join() === 'M-2,M-3,M-4');
-ok('...con el saldo compartido del grupo (3.000) en vez del de la sede sola (−800)', filaDe('— SALDO COMPARTIDO DEL GRUPO MARCA —')[1] === 3000 && !libro.some(r => /SALDO GLOBAL DE LA SEDE/.test(String(r[0]))));
+ok('...con el saldo compartido del grupo (3.000) en vez del de la sede sola (−800)', filaDe('— SALDO COMPARTIDO DEL GRUPO MARCA AL 2026-11-30 —')[1] === 3000 && !libro.some(r => /SALDO DE LA SEDE AL 2026-11-30/.test(String(r[0]))));
 ok('...y lo que pone cada sede, que suma el saldo del grupo',
   filaDe('MARCA La Yaguara')[3] === 4400 && filaDe('MARCA Chacao')[3] === -800 && filaDe('MARCA Otra Zona')[3] === -600 && filaDe('TOTAL DEL GRUPO')[3] === 3000);
 ctx._concGenerarReporte('C-TOR', 'excel');
-ok('el Excel de una sede suelta queda como estaba', filaDe('— SALDO GLOBAL DE LA SEDE —')[1] === 1400 && !libro.some(r => /COMPARTIDO/.test(String(r[0]))));
+ok('el Excel de una sede suelta queda como estaba', filaDe('— SALDO DE LA SEDE AL 2026-11-30 —')[1] === 1400 && !libro.some(r => /COMPARTIDO/.test(String(r[0]))));
 let pdf = '';
 ctx._abrirVentanaImpresion = (t, h) => { pdf = h; };
 ctx._concGenerarReporte('C-CHA', 'pdf');
@@ -243,6 +243,44 @@ general = null; avisos.length = 0;
 ctx._concExportarReportes('excel');
 ok('el reporte general exige acceso al módulo de Concesionarios', !general && avisos.some(m => /No tienes acceso/.test(m)));
 S.currentUser = { uid:'u-admin', nombre:'Adam', rol:'Administrador' };
+
+// El cierre acumula lo anterior al período y excluye lo fechado después.
+datos(); grupo('MARCA', TRES);
+S.concesionarios.find(c=>c.id==='C-YAG').anticipos.push(ant('ANT-OCT', 1250, '2026-10-23'));
+S.concesionarios.find(c=>c.id==='C-CHA').anticipos.push(
+  ant('ANT-CIERRE', 200, '2026-11-30T23:59:59-04:00'), ant('ANT-DIC', 4000, '2026-12-01'));
+S.concesionarios.find(c=>c.id==='C-TOR').anticipos.push(ant('ANT-DIC-TORO', 1000, '2026-12-01'));
+S.creds.push(cred('M-20','C-YAG','2026-10-24'), cred('M-21','C-YAG','2026-11-30T08:00:00-04:00'),
+  cred('M-22','C-CHA','2026-12-01'), cred('M-23','C-TOR','2026-12-02'));
+periodoGeneral('mes','2026-11');
+ctx._concExportarReportes('excel');
+const grupoNoviembre = general.find(h=>h.name.includes('Chacao'));
+const resumenNoviembre = general[0].rows;
+ok('el Excel de noviembre acumula octubre, incluye el 30 con hora y excluye diciembre del saldo compartido',
+  grupoNoviembre.rows.find(r=>String(r[0]).includes('SALDO COMPARTIDO DEL GRUPO MARCA AL 2026-11-30'))[1]===3250
+  && grupoNoviembre.rows.find(r=>r[0]==='TOTAL DEL GRUPO')[3]===3250
+  && !JSON.stringify(general).includes('ANT-DIC'));
+ok('el resumen de noviembre suma saldos propios al corte una sola vez y fecha la columna',
+  resumenNoviembre.some(r=>r[0]==='Saldo al corte' && r[1]==='2026-11-30')
+  && resumenNoviembre.some(r=>r[6] && r[6].v==='Saldo propio al corte USD')
+  && resumenNoviembre.at(-1)[6].v===4650);
+ok('el resumen del período deja octubre fuera de los movimientos de noviembre',
+  resumenNoviembre.at(-1)[2].v===7 && resumenNoviembre.at(-1)[4].v===8200
+  && !JSON.stringify(general).includes('M-20') && JSON.stringify(general).includes('M-21'));
+ctx._concExportarReportes('pdf');
+ok('el PDF usa el mismo corte en el resumen, las sedes y el grupo',
+  pdf.includes('Resumen por sede · Saldo al 2026-11-30') && pdf.includes('Saldo compartido del grupo MARCA al 2026-11-30')
+  && pdf.includes('Saldo de la sede al 2026-11-30') && pdf.includes('$3250.00') && !pdf.includes('M-22'));
+const rangoHojas = (tipo, desde, hasta) => {
+  periodoGeneral(tipo,desde);
+  if(hasta) form.crep_general_hasta = elemento({value:hasta});
+  ctx._concExportarReportes('excel');
+  return general[0].rows.at(-1)[6].v;
+};
+ok('el corte diario y por rango usa como saldo final el último día seleccionado',
+  rangoHojas('dia','2026-11-30')===4650 && rangoHojas('rango','2026-11-17','2026-11-30')===4650);
+ok('el corte anual incluye diciembre y el saldo de la pantalla conserva su cálculo habitual',
+  rangoHojas('ano','2026')===8450 && fin('C-CHA').saldo===6650 && fin('C-TOR').saldo===1800);
 
 // ════════ 5. La ventana "Saldos compartidos": Adam elige las sedes ════════
 datos(); guardados.length = 0; avisos.length = 0;

@@ -930,13 +930,19 @@ function _concCostoSalida(cr){
 }
 
 // Lo de UNA sede sola: sus anticipos y sus motos, sin mirar a nadie mas.
-function _concFinanzasPropias(cid){
+function _concFinanzasPropias(cid, hasta){
   var c = _concGetById(cid) || {};
-  var anticipos = Array.isArray(c.anticipos) ? c.anticipos.filter(function(a){ return a && !a.eliminado; }) : [];
+  // Un saldo al corte acumula desde el primer movimiento hasta la fecha elegida.
+  var entraAlCorte = function(fecha){
+    if(!hasta) return true;
+    var dia = String(fecha || '').slice(0,10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(dia) && dia <= hasta;
+  };
+  var anticipos = Array.isArray(c.anticipos) ? c.anticipos.filter(function(a){ return a && !a.eliminado && entraAlCorte(a.fecha); }) : [];
   var enviado = anticipos.reduce(function(s,a){ return s + (parseFloat(a.monto)||0); }, 0);
   // Motos que salieron = créditos de esta sede (cancelados no consumen: la venta se anuló)
   var creds = (S.creds||[]).filter(function(cr){
-    return cr && !cr.eliminado && cr.concesionarioId === cid && cr.estado !== 'cancelado';
+    return cr && !cr.eliminado && cr.concesionarioId === cid && cr.estado !== 'cancelado' && entraAlCorte(cr.fecha);
   });
   var consumido = creds.reduce(function(s,cr){ return s + _concCostoSalida(cr); }, 0);
   return { anticipos: anticipos, creds: creds, enviado: enviado, consumido: consumido, saldo: enviado - consumido };
@@ -1001,8 +1007,8 @@ function _concSedeDeAnticipo(fin, a){
 // El saldo que manda en todas las pantallas. Sede suelta: lo suyo. Sede de un grupo: lo
 // de TODO el grupo (anticipos, motos y saldo), y en `propio` lo que le toca a ella sola,
 // que es lo que se suma en los totales para no contar el mismo dinero tres veces.
-function _concFinanzasDe(cid){
-  var mio = _concFinanzasPropias(cid);
+function _concFinanzasDe(cid, hasta){
+  var mio = _concFinanzasPropias(cid, hasta);
   var propio = { enviado: mio.enviado, consumido: mio.consumido, saldo: mio.saldo };
   var ids = _concSedesDeSaldo(cid);
   if(ids.length < 2){
@@ -1012,7 +1018,7 @@ function _concFinanzasDe(cid){
   var out = { anticipos: [], creds: [], enviado: 0, consumido: 0, saldo: 0,
               propio: propio, compartido: true, grupo: _concGrupoNombreDe(cid), sedes: ids };
   ids.forEach(function(id){
-    var f = (id === String(cid||'')) ? mio : _concFinanzasPropias(id);
+    var f = (id === String(cid||'')) ? mio : _concFinanzasPropias(id, hasta);
     f.anticipos.forEach(function(a){ out.anticipos.push(a); });
     f.creds.forEach(function(cr){ out.creds.push(cr); });
     out.enviado += f.enviado; out.consumido += f.consumido;
@@ -1722,10 +1728,10 @@ function _concClientesReporte(){
 function _concDatosReporte(c, r, cliDe, visibles){
   var sedesDelGrupo = _concSedesDeSaldo(c.id);
   var comp = sedesDelGrupo.length > 1 && (!visibles || sedesDelGrupo.every(function(id){ return visibles.has(id); }));
-  var suyo = _concFinanzasPropias(c.id);
-  var fin = comp ? _concFinanzasDe(c.id) : suyo;
+  var suyo = _concFinanzasPropias(c.id, r.hasta);
+  var fin = comp ? _concFinanzasDe(c.id, r.hasta) : suyo;
   var desglose = comp ? fin.sedes.map(function(id){
-    var f = id === String(c.id) ? suyo : _concFinanzasPropias(id);
+    var f = id === String(c.id) ? suyo : _concFinanzasPropias(id, r.hasta);
     return { nombre:_concNombreSede(id), enviado:f.enviado, consumido:f.consumido, saldo:f.saldo };
   }) : [];
   var enR = function(fecha){ var dia = String(fecha || '').slice(0,10); return dia >= r.desde && dia <= r.hasta; };
@@ -1747,6 +1753,7 @@ function _concFilasReporte(datos, generado){
   var aoa = [];
   aoa.push(['REPORTE DE CONCESIONARIO', c.nombre]);
   aoa.push(['Período', r.lbl]);
+  aoa.push(['Saldo al corte', r.hasta]);
   aoa.push(['Generado', generado]);
   aoa.push([]);
   aoa.push(['RESUMEN']);
@@ -1755,18 +1762,18 @@ function _concFilasReporte(datos, generado){
   aoa.push(['Precio de venta total (período)', n2(ventaP)]);
   aoa.push(['Anticipos enviados (período)', n2(antTotalP)]);
   if(comp){
-    aoa.push(['— SALDO COMPARTIDO DEL GRUPO '+String(fin.grupo).toUpperCase()+' —', n2(fin.saldo)]);
-    aoa.push(['Total enviado histórico (todo el grupo)', n2(fin.enviado)]);
-    aoa.push(['Total consumido histórico — lo que puso Pagasi (todo el grupo)', n2(fin.consumido)]);
+    aoa.push(['— SALDO COMPARTIDO DEL GRUPO '+String(fin.grupo).toUpperCase()+' AL '+r.hasta+' —', n2(fin.saldo)]);
+    aoa.push(['Total enviado hasta el corte (todo el grupo)', n2(fin.enviado)]);
+    aoa.push(['Total consumido hasta el corte — lo que puso Pagasi (todo el grupo)', n2(fin.consumido)]);
     aoa.push([]);
     aoa.push(['LO QUE PONE CADA SEDE AL SALDO COMPARTIDO']);
     aoa.push(['Sede','Enviado','Consumido','Diferencia']);
     desglose.forEach(function(d){ aoa.push([d.nombre, n2(d.enviado), n2(d.consumido), n2(d.saldo)]); });
     aoa.push(['TOTAL DEL GRUPO', n2(fin.enviado), n2(fin.consumido), n2(fin.saldo)]);
   } else {
-    aoa.push(['— SALDO GLOBAL DE LA SEDE —', n2(fin.saldo)]);
-    aoa.push(['Total enviado histórico', n2(fin.enviado)]);
-    aoa.push(['Total consumido histórico — lo que puso Pagasi', n2(fin.consumido)]);
+    aoa.push(['— SALDO DE LA SEDE AL '+r.hasta+' —', n2(fin.saldo)]);
+    aoa.push(['Total enviado hasta el corte', n2(fin.enviado)]);
+    aoa.push(['Total consumido hasta el corte — lo que puso Pagasi', n2(fin.consumido)]);
   }
   aoa.push([]);
   aoa.push(['MOTOS QUE SALIERON']);
@@ -1802,7 +1809,7 @@ function _concHtmlReporte(datos, generado){
     + '<h3>Resumen del período</h3>'
     + '<table><tr><th>Motos que salieron</th><th>Costo consumido</th><th>Venta total</th><th>Anticipos enviados</th></tr>'
     + '<tr><td>'+credsP.length+'</td><td>$'+costoP.toFixed(2)+'</td><td>$'+ventaP.toFixed(2)+'</td><td>$'+antTotalP.toFixed(2)+'</td></tr></table>'
-    + '<h3>'+(comp ? 'Saldo compartido del grupo '+esc(fin.grupo) : 'Saldo global de la sede')+'</h3>'
+    + '<h3>'+(comp ? 'Saldo compartido del grupo '+esc(fin.grupo) : 'Saldo de la sede')+' al '+esc(r.hasta)+'</h3>'
     + (comp ? '<div style="font-size:11px;color:#555;margin-bottom:6px">Estas sedes llevan un solo saldo: un anticipo a cualquiera le suma al grupo y una venta en cualquiera se lo descuenta.</div>' : '')
     + '<table><tr><th>Total enviado</th><th>Consumido (lo que puso Pagasi)</th><th>SALDO DISPONIBLE</th></tr>'
     + '<tr><td>$'+fin.enviado.toFixed(2)+'</td><td>−$'+fin.consumido.toFixed(2)+'</td><td style="font-weight:900;'+(fin.saldo<0?'color:#c0392b':'color:#0a7a4b')+'">$'+fin.saldo.toFixed(2)+'</td></tr></table>'
@@ -1891,7 +1898,7 @@ function _concAbrirExportarReportes(){
     + '<div class="fgr" id="crep_general_campo_rango" style="display:none">'
     + '<div class="fg"><label for="crep_general_rango">Desde</label><input class="fi" id="crep_general_rango" type="date" value="'+hoy+'"></div>'
     + '<div class="fg"><label for="crep_general_hasta">Hasta</label><input class="fi" id="crep_general_hasta" type="date" value="'+hoy+'"></div></div>'
-    + '<div style="font-size:12px;color:var(--ink2)">Incluye el resumen por sede, las motos que salieron y los anticipos del período.</div>';
+    + '<div style="font-size:12px;color:var(--ink2)">Incluye las motos y anticipos del período y el saldo acumulado hasta el último día del corte.</div>';
   $('mft').innerHTML = '<button type="button" class="btn btn-g" onclick="closeM()">Cerrar</button>'
     + '<button type="button" class="btn btn-g" onclick="_concExportarReportes(\'pdf\')">Imprimir / PDF</button>'
     + (hasModuleAccess('reportes') ? '<button type="button" class="btn btn-g" onclick="_concExportarReportes(\'asientos\')">CSV de asientos</button>' : '')
@@ -1921,7 +1928,7 @@ function _concRangoExportar(tipo, valor, hasta){
 function _concResumenReportes(datos){
   var sumar = function(get){ return datos.reduce(function(s,d){ return s + get(d); }, 0); };
   return {
-    encabezado:['Sede','Ciudad','Motos en el período','Venta total USD','Anticipos del período USD','Consumido del período USD','Saldo propio actual USD'],
+    encabezado:['Sede','Ciudad','Motos en el período','Venta total USD','Anticipos del período USD','Consumido del período USD','Saldo propio al corte USD'],
     filas:datos.map(function(d){ return [d.c.nombre||d.c.id, d.c.ciudad||'', d.credsP.length, d.ventaP, d.antTotalP, d.costoP, d.suyo.saldo]; }),
     total:['TOTAL','', sumar(function(d){return d.credsP.length;}), sumar(function(d){return d.ventaP;}),
       sumar(function(d){return d.antTotalP;}), sumar(function(d){return d.costoP;}), sumar(function(d){return d.suyo.saldo;})]
@@ -1951,7 +1958,7 @@ function _concExportarReportes(formato){
       return { v:numerico ? Math.round(v*100)/100 : v, s:numerico ? (total ? 'totalMonto' : 'montoSimple') : (total ? 'totalEtiqueta' : 'normal') };
     }); };
     var hojas = [{name:'Resumen', cols:[32,18,18,20,24,24,24], rows:[
-      [{v:'CONCESIONARIOS',s:'titulo'}], ['Período',r.lbl], ['Generado',generado], [],
+      [{v:'CONCESIONARIOS',s:'titulo'}], ['Período',r.lbl], ['Saldo al corte',r.hasta], ['Generado',generado], [],
       resumen.encabezado.map(function(v){ return {v:v,s:'encabezado'}; })
     ].concat(resumen.filas.map(function(f){return estiloFila(f,false);}), [estiloFila(resumen.total,true)])}];
     datos.forEach(function(d, i){
@@ -1962,7 +1969,7 @@ function _concExportarReportes(formato){
     return;
   }
   var esc = _concEscReporte;
-  var html = '<h3>Resumen por sede</h3><table><thead><tr>'
+  var html = '<h3>Resumen por sede · Saldo al '+esc(r.hasta)+'</h3><table><thead><tr>'
     + resumen.encabezado.map(function(x){return '<th>'+esc(x)+'</th>';}).join('') + '</tr></thead><tbody>'
     + resumen.filas.concat([resumen.total]).map(function(f, k){
       return '<tr'+(k===resumen.filas.length?' style="font-weight:800"':'')+'>'+f.map(function(v,i){
