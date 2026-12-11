@@ -455,6 +455,7 @@ function _dfDatos(){
   var intReal = sum(creds,function(c){ return desglose(c).interes; });
   var servPactado = sum(creds,function(c){ return desglose(c).servicios; });
   var gastoPactado = sum(creds,function(c){ return desglose(c).gasto; });
+  var gastoFinanciado = sum(creds,function(c){ var D=desglose(c); return D.tipo==='ga'?D.gasto:0; });
   return {
     desde:desde, hasta:hasta, enR:enR, credIdx:credIdx,
     creds:creds, activos:activos, enMora:enMora, pagos:pagos,
@@ -469,7 +470,7 @@ function _dfDatos(){
     nProtect:creds.filter(function(c){ return desglose(c).tipo==='protect'; }).length,
     nServicios:creds.filter(function(c){ return desglose(c).tipo==='servicios'; }).length,
     hayServicios:(S.creds||[]).some(_dfEsServicios),
-    finProtect:finProtect, finMF:sum(creds,principal)+finProtect+sum(creds,function(c){ var D=desglose(c); return D.tipo==='ga'?D.gasto:0; }),
+    finProtect:finProtect, gastoFinanciado:gastoFinanciado, finMF:sum(creds,principal)+finProtect+gastoFinanciado,
     intReal:intReal, protectPactado:finProtect, servPactado:servPactado,
     ingresosTot:intReal+finProtect+servPactado+gastoPactado,
     ivaProtect:sum(creds,function(c){ return desglose(c).iva; }),
@@ -601,7 +602,7 @@ function _renderDashFin(){
         chips:[['Créditos con Protect',String(d.nProtect)]],
         desc:'El Precio Pagasi Protect que se financia junto con la moto, según el contrato de cada crédito.'+(d.hayServicios?' Los créditos hasta el CRED-498 no tienen Protect.':'')})
     + card({lbl:(d.nGasto?'Monto financiado según contrato':'Total financiado principal (Pagasi Protect + motos)'), valor:fmt(d.finMF), color:'var(--p1)', rep:'fin_mf',
-        chips:[['Motos',fmt(d.finTotal)],['Protect',fmt(d.finProtect)]],
+        chips:[['Motos',fmt(d.finTotal)],['Protect',fmt(d.finProtect)]].concat(d.gastoFinanciado?[['Gasto administrativo financiado',fmt(d.gastoFinanciado)]]:[]),
         desc:'Incluye los conceptos financiados en cada contrato. En la revisión fiscal solo se financia la moto.'})
     + card({lbl:'Financiado — solo activos', valor:fmt(d.finActivos), color:'var(--p1)', rep:'fin_act',
         chips:[['Créditos activos',String(d.nOrigAct),'var(--green)'],['Cuota prom.',fmt(d.cuotaProm)]],
@@ -775,7 +776,7 @@ function dfReporte(key, formato){
   var titulos = {
     principal_pendiente:'Principal pendiente (motos)',
     fin_total:'Total financiado principal (motos)', cxc_total:'Cuentas por cobrar — todo lo pendiente',
-    fin_protect:'Total financiado principal (Pagasi Protect solo)', fin_mf:'Total financiado principal (Pagasi Protect + motos)',
+    fin_protect:'Total financiado principal (Pagasi Protect solo)', fin_mf:d.nGasto?'Monto financiado según contrato':'Total financiado principal (Pagasi Protect + motos)',
     fin_act:'Total financiado — solo créditos activos', cxc_act:'Cuentas por cobrar — solo activos',
     orig:'Créditos originados', orig_act:'Créditos originados activos',
     ingresos:'Ingresos pactados por contrato',
