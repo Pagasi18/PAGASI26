@@ -36,6 +36,9 @@ function setUsersTab(tab){
 function toggleRolePerm(rol, modKey){
   if(!isAdminUser()){ toast('Solo administradores pueden modificar la matriz','error'); return; }
   if(rol === 'Administrador'){ toast('El Administrador siempre tiene acceso total','info'); return; }
+  if(rol === 'Vendedor Concesionario' && (modKey === 'contratos' || modKey === 'contratos_sede')){
+    toast('Autoriza la consulta de contratos por persona en «Quién ve qué».','info'); return;
+  }
   if(!db){ toast('Requiere conexión','error'); return; }
   if(!Array.isArray(ROL_PERMISOS[rol])) ROL_PERMISOS[rol] = [];
   var idx = ROL_PERMISOS[rol].indexOf(modKey);
@@ -151,6 +154,9 @@ function _usersTabRolesHTML(){
            return '<tr style="transition:background .12s" onmouseover="this.style.background=\'var(--surf2)\'" onmouseout="this.style.background=\'\'">'
              +'<td style="padding:9px 14px;font-size:12px;font-weight:600;color:var(--ink);position:sticky;left:0;background:inherit;border-right:1px solid var(--rim)">'+m.label+'</td>'
              +roles.map(function(r){
+               if(r==='Vendedor Concesionario' && m.id==='contratos'){
+                 return '<td style="text-align:center;font-size:11px" title="Se autoriza por persona en «Quién ve qué»">Individual</td>';
+               }
                var hasAccess = (ROL_PERMISOS[r]||[]).indexOf(m.id)>=0;
                var isAdmin = r==='Administrador';
                // El rol Administrador siempre tiene acceso a todo: no se puede editar.
@@ -307,6 +313,7 @@ function _usersRenderList(){
     var info = ROLES_INFO[u.rol] || {color:'#888', icon:'?'};
     var esMio = S.currentUser && S.currentUser.uid === u.uid;
     var mods = (u.permisos||[]).filter(function(p){return !EXTRA_PERMS[p] && p!=='whatsapp' && p!=='instagram';}).length;
+    if(u.rol === 'Vendedor Concesionario') mods = modulosVendedorSede(u).length;
     var lastTxt = 'Nunca';
     var lastColor = 'var(--ink3)';
     var isOnline = false;
@@ -498,6 +505,7 @@ function openUserPanel(uid){
   }
 
   var perms = Array.isArray(u.permisos) ? u.permisos : [];
+  if(u.rol === 'Vendedor Concesionario') perms = modulosVendedorSede(u);
   var permCount = perms.filter(function(p){return !EXTRA_PERMS[p] && p!=='whatsapp' && p!=='instagram';}).length;
 
   var stats = el('div', { cls:'up-stats' });
@@ -1099,6 +1107,9 @@ function _invSelectRol(rol){
   if(modList){
     var preset = (ROL_PERMISOS[rol] || []);
     modList.querySelectorAll('input[type=checkbox]').forEach(function(cb){
+      if(cb.value === 'contratos' || cb.value === 'contratos_sede'){
+        cb.value = rol === 'Vendedor Concesionario' ? 'contratos_sede' : 'contratos';
+      }
       cb.checked = preset.indexOf(cb.value) >= 0;
     });
   }
@@ -1244,6 +1255,15 @@ function _euCondicionesToggle(cb){
   var cat = document.querySelector('#mbd input[type=checkbox][value="catalogo"]');
   if(cat) cat.checked = true;
 }
+function _euTipoContratos(rol){
+  var cb = $('eu_contratos');
+  if(!cb) return;
+  var sede = rol === 'Vendedor Concesionario';
+  var permiso = sede ? 'contratos_sede' : 'contratos';
+  // Cambiar de rol no convierte una consulta de sede en acceso general ni al revés.
+  if(cb.value !== permiso){ cb.value = permiso; cb.checked = false; }
+  $('eu_contratos_txt').textContent = sede ? 'Contratos (consulta de sus sedes)' : 'Contratos';
+}
 function editarUsuario(uid){
   if(!db){ toast('Requiere Firebase activo','error'); return; }
   db.collection('usuarios').doc(uid).get().then(function(doc){
@@ -1254,6 +1274,13 @@ function editarUsuario(uid){
     // 'whatsapp' e 'instagram' no se marcan: son los canales que miran las Reglas y salen de
     // Redes Ventas / Redes Cobranza al guardar (1-nov-2026)
     var modCheckboxes=Object.keys(PGL).filter(function(key){ return key !== 'whatsapp' && key !== 'instagram'; }).map(function(key){
+      if(key === 'contratos'){
+        var sede = u.rol === 'Vendedor Concesionario';
+        var permiso = sede ? 'contratos_sede' : 'contratos';
+        return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer">'
+          +'<input type="checkbox" id="eu_contratos" value="'+permiso+'" '+((u.permisos||[]).includes(permiso)?'checked':'')+' style="accent-color:var(--p1)">'
+          +'<span id="eu_contratos_txt">'+(sede?'Contratos (consulta de sus sedes)':'Contratos')+'</span></label>';
+      }
       var checked=(u.permisos||[]).includes(key);
       return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer">'
         +'<input type="checkbox" value="'+key+'" '+(checked?'checked':'')+' style="accent-color:var(--p1)"> '+PGL[key]+'</label>';
@@ -1294,13 +1321,13 @@ function editarUsuario(uid){
       concSection = ''
         + '<div style="margin-top:14px;padding:12px;background:var(--gs);border-radius:10px;border:1px solid var(--rim2)">'
         + '<div style="font-size:12.5px;font-weight:700">Concesionarios asignados</div>'
-        + '<div style="font-size:10.5px;color:var(--ink3);margin-top:5px;line-height:1.5">Aún no has creado concesionarios. Para asignar al usuario a una sede específica, primero <a href="#" onclick="closeM();nav(\'concesionarios\');return false" style="color:var(--p1)">crea concesionarios</a>. Mientras tanto, este usuario ve todos los datos (vista global).</div>'
+        + '<div style="font-size:10.5px;color:var(--ink3);margin-top:5px;line-height:1.5">Aún no has creado concesionarios. Para asignar al usuario a una sede específica, primero <a href="#" onclick="closeM();nav(\'concesionarios\');return false" style="color:var(--p1)">crea concesionarios</a>. Sin sedes asignadas, el vendedor de concesionario no ve contratos.</div>'
         + '</div>';
     } else {
       concSection = ''
         + '<div style="margin-top:14px;padding:12px;background:var(--gs);border-radius:10px;border:1px solid var(--rim2)">'
         + '<div style="font-size:12.5px;font-weight:700">Concesionarios asignados</div>'
-        + '<div style="font-size:10.5px;color:var(--ink3);margin-top:3px;line-height:1.5"><b>Solo para Vendedor Concesionario.</b> A cualquier otro rol (Cobrador, Vendedor, Empleado) marcarle sedes lo deja viendo UNA sede a la vez: el dashboard, los clientes y los créditos le salen vacíos o a medias (5-nov-2026, Prisila). Marca a qué sedes tiene acceso. Si no marcas ninguna y el rol es Administrador/Gerente, ve todos. Para roles inferiores, sin asignación → ve todos los datos (vista global).</div>'
+        + '<div style="font-size:10.5px;color:var(--ink3);margin-top:3px;line-height:1.5"><b>Solo para Vendedor Concesionario.</b> A cualquier otro rol, asignarle sedes puede limitarle los listados. El vendedor de concesionario solo ve datos de las sedes marcadas. Para consultar sus contratos necesita también el permiso de Contratos.</div>'
         + '<div style="margin-top:10px;display:grid;gap:5px;max-height:180px;overflow-y:auto;padding:4px">'
         + concListaActivos.map(function(cc){
             var checked = asignadosUsr.indexOf(cc.id) !== -1;
@@ -1331,7 +1358,7 @@ function editarUsuario(uid){
       +'<input class="fi" id="eu_cargo" maxlength="40" placeholder="Archivologa, Gerente de Cobranzas, Analista de Contratos..." value="'+String(u.cargo||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')+'">'
       +'<div style="font-size:10.5px;color:var(--ink3);margin-top:4px">Si lo dejas vacio se sigue viendo el rol, como hasta ahora.</div></div>'
       +'<div class="fg"><label>🌐 Idioma del sistema para este usuario</label>'+(typeof pgIdiomaSelectHTML==='function'?pgIdiomaSelectHTML('eu_idioma',u.idioma):'')+'</div>'
-      +'<div class="fg"><label>Rol — manda en los permisos; no se lo mostramos a nadie mas</label><select class="fs" id="eu_rol">'
+      +'<div class="fg"><label>Rol — manda en los permisos; no se lo mostramos a nadie mas</label><select class="fs" id="eu_rol" onchange="_euTipoContratos(this.value)">'
       +(function(){
         // Oferta de roles disponibles — incluimos el rol actual aunque sea legacy, para no perderlo por error
         var roles = ['Administrador','Gerente','Empleado','Contador','Vendedor Concesionario'];
@@ -1342,7 +1369,7 @@ function editarUsuario(uid){
           else if(r==='Administrador') label = 'Administrador — acceso total';
           else if(r==='Gerente') label = 'Gerente — gestión operativa';
           else if(r==='Contador') label = 'Contador — reportes y contabilidad';
-          else if(r==='Vendedor Concesionario') label = 'Vendedor Concesionario — solo calculadora, clientes y solicitudes';
+          else if(r==='Vendedor Concesionario') label = 'Vendedor Concesionario — solo sus sedes';
           else if(r==='Cobrador'||r==='Vendedor') label = r+' (legacy — migra a Empleado)';
           return '<option value="'+r+'" '+(u.rol===r?'selected':'')+'>'+label+'</option>';
         }).join('');
@@ -2025,7 +2052,6 @@ var QV_ESPECIALES = [{ id:'perm_delete', label:'Borrar registros' }, { id:'perm_
 var QV_GRUPO_CORTO = { Principal:'Inicio' };   // un grupo de una sola columna no cabe con su nombre largo
 // Claves viejas que hoy abren la misma pantalla: se dan y se quitan junto con la de la columna
 var QV_GEMELOS = { pagos:'cobranza', reportes:'conta' };
-var QV_VC = ['motos','clientes','creditos','calculadora'];
 var _qv = { q:'', mod:'', guardando:{}, ultimo:null };
 
 function _qvEsc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
@@ -2049,7 +2075,7 @@ function qvTiene(u, key){
   if(!u) return false;
   if(_qvEsAdmin(u)) return true;
   var p = Array.isArray(u.permisos) ? u.permisos : [];
-  if(u.rol === 'Vendedor Concesionario') return QV_VC.indexOf(key) > -1;
+  if(u.rol === 'Vendedor Concesionario') return modulosVendedorSede(u).includes(key);
   if(key === 'redes' || key === 'redescob'){
     if(p.indexOf('redes') > -1 || p.indexOf('redescob') > -1) return p.indexOf(key) > -1;
     return key === 'redes' ? (p.indexOf('whatsapp') > -1 || p.indexOf('instagram') > -1) : p.indexOf('whatsapp') > -1;
@@ -2057,10 +2083,10 @@ function qvTiene(u, key){
   return p.indexOf(key) > -1;
 }
 // Por qué no se puede tocar la fila ('' = sí se puede)
-function _qvBloqueo(u){
+function _qvBloqueo(u, key){
   if(!isAdminUser()) return 'Solo un administrador cambia permisos.';
   if(_qvEsAdmin(u)) return 'Es administrador: tiene todo. Para quitarle algo hay que cambiarle el rol.';
-  if(u && u.rol === 'Vendedor Concesionario') return 'Vendedor de concesionario: su rol solo deja Motos, Clientes, Créditos y Calculadora.';
+  if(u && u.rol === 'Vendedor Concesionario' && key !== 'contratos') return 'El vendedor de concesionario tiene acceso fijo a Motos, Clientes, Créditos y Calculadora. Solo se puede cambiar la consulta de contratos de sus sedes.';
   return '';
 }
 // Los permisos que quedan al dar (dar = true) o quitar un módulo, como los guarda «Editar permisos»
@@ -2068,6 +2094,11 @@ function qvPermisosNuevos(u, key, dar){
   var p = (Array.isArray(u.permisos) ? u.permisos : []).slice(), extra = [];
   var quitar = function(k){ p = p.filter(function(x){ return x !== k; }); };
   var poner = function(k){ if(p.indexOf(k) < 0) p.push(k); };
+  if(u.rol === 'Vendedor Concesionario' && key === 'contratos'){
+    quitar('contratos');
+    if(dar) poner('contratos_sede'); else quitar('contratos_sede');
+    return { permisos:p, extra:[] };
+  }
   // Alguien de antes del 1-nov (sin 'redes' ni 'redescob'): primero se escribe lo que hoy ve de Redes;
   // si no, al guardar perdería los canales que le daban acceso.
   if(p.indexOf('redes') < 0 && p.indexOf('redescob') < 0){
@@ -2089,7 +2120,7 @@ function qvPermisosNuevos(u, key, dar){
 function qvCambiar(uid, key){
   var u = (_usersCache || []).find(function(x){ return x && x.uid === uid; });
   if(!u) return;
-  var b = _qvBloqueo(u); if(b){ toast(b, 'info'); return; }
+  var b = _qvBloqueo(u, key); if(b){ toast(b, 'info'); return; }
   if(_qv.guardando[uid]) return;   // un cambio a la vez por persona
   var dar = !qvTiene(u, key), r = qvPermisosNuevos(u, key, dar);
   var texto = (dar ? 'Le diste ' : 'Le quitaste ') + '<b>' + _qvEsc(_qvEtiqueta(key)) + '</b> a <b>' + _qvEsc(_qvNombre(u)) + '</b>'
@@ -2142,7 +2173,8 @@ function _qvGente(){
 function _qvAbrir(uid){ return (isAdminUser() ? 'editarUsuario' : 'openUserPanel') + '(\'' + _qvEsc(uid) + '\')'; }
 function _qvSub(u){ return _qvEsc(u.cargo || u.rol || '') + (u.suspendido ? ' · suspendido' : ''); }
 function _qvCelda(u, c, chip){
-  var si = qvTiene(u, c.id), bloq = _qvBloqueo(u), ocupado = !!_qv.guardando[u.uid];
+  var si = qvTiene(u, c.id), bloq = _qvBloqueo(u, c.id), ocupado = !!_qv.guardando[u.uid];
+  if(u.rol === 'Vendedor Concesionario' && c.id === 'contratos') c = {id:c.id, label:'Contratos (consulta de sus sedes)'};
   var cls = (chip ? 'qv-chip ' : 'qv-c ') + (si ? 'qv-si' : 'qv-no') + (bloq ? ' qv-fijo' : '') + (ocupado ? ' qv-ocupado' : '');
   var dentro = chip ? (si ? '✓ ' : '') + _qvEsc(c.label) : (si ? '✓' : '<i></i>');
   var dice = _qvEsc(_qvNombre(u)) + ': ' + _qvEsc(c.label) + (si ? ', tiene acceso' : ', no tiene acceso');

@@ -160,7 +160,7 @@ ok('si otra ventana ocupa el pie, las flechas desaparecen y las teclas no la toc
 // ════════ 5. El enganche ════════
 const pagos = src('logic/pagos.js'), fAm = pagos.slice(pagos.indexOf('function openAmort(id){'), pagos.indexOf('\n}\n', pagos.indexOf('function openAmort(id){')));
 ok('openAmort pinta las flechas después de armar el pie y antes de mostrar la ventana', fAm.indexOf("$('mft').innerHTML=") > 0 && fAm.indexOf("if(typeof detNavPintar==='function') detNavPintar(id);") > fAm.indexOf("$('mft').innerHTML=") && fAm.indexOf("$('ov').style.display='flex'") > fAm.indexOf('detNavPintar(id)'));
-ok('el listado de Contratos sigue abriendo el detalle con el número en data-id', /data-id="'\+idE\+'" style="cursor:pointer" onclick="openAmort\(this\.dataset\.id\)"/.test(src('modules/contratos.js')));
+ok('para el personal interno la fila sigue abriendo el detalle con el número en data-id', /data-id="M-4" style="cursor:pointer" onclick="openAmort\(this\.dataset\.id\)"/.test(ctx.PG.contratos()));
 ok('el pie de las ventanas pasa a otra línea cuando los botones no caben (antes los de la izquierda quedaban tapados)', /\.m-ft\{[^}]*display:flex;flex-wrap:wrap;[^}]*justify-content:flex-end/.test(src('assets/pagasi.css')));
 ok('las flechas de «Ver contrato» siguen como estaban', typeof ctx.ctrNavIr === 'function' && ctx.ctrNavVecino(['M-4', 'M-3', 'M-2'], 'M-3', -1) === 'M-2' && ctx.ctrNavVecino(['M-4', 'M-3', 'M-2'], 'M-3', 1) === 'M-4');
 

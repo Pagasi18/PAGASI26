@@ -75,6 +75,42 @@ const limpiar = () => { pedidos.length = 0; ctx._rtStarted = false; if (typeof c
   S.currentUser.concesionarios = [];
   ok('sin sedes asignadas no ve nada (consulta valida con una sede que no existe)', JSON.stringify(ctx._sedesDeVendConc()) === '["__sin_sede__"]');
 
+  // Una marca de la versión anterior no otorga el nuevo acceso de consulta.
+  const lateral = elemento();
+  doc.querySelector = sel => sel === '.sb-nav' ? lateral : null;
+  const menu = () => { ctx.renderSidebar(); return lateral.innerHTML; };
+  const movil = () => ctx.pgMobileMenuEntries().some(g => g.keys.includes('contratos'));
+  S.currentUser.permisos.push('contratos');
+  ok('sin autorización individual no entra ni aparece en el menú', !ctx.hasModuleAccess('contratos') && !menu().includes('data-nav="contratos"') && !movil());
+  S.currentUser.permisos = ['motos','clientes','creditos','contratos_sede'];
+  ok('Contratos se habilita en computadora y teléfono', ctx.hasModuleAccess('contratos') && menu().includes('data-nav="contratos"') && movil());
+  ok('no se conceden otros módulos', ['pagos','reportes','config','users','gps','aprobaciones'].every(k => !ctx.hasModuleAccess(k)));
+  const credito = (id, sede, extra) => Object.assign({ id, cli:'Demo', clienteId:'CLI1', concesionarioId:sede, fecha:'2026-12-01', estado:'activo', contratoVersion:'ga' }, extra);
+  const adj = path => [{ id:'wz_doc_contrato', path }];
+  S.creds = [credito('M-1','A',{mora:15,documentos:adj('clientes/CLI1/documentos/wz_doc_contrato_1.pdf')}),
+    credito('M-2','B'), credito('M-3','A',{estado:'pendiente_revision'}), credito('M-4','A',{eliminado:true}),
+    credito('M-5','A',{estado:'cancelado',rechazadoEn:'2026-12-02'}), credito('M-6',null)];
+  S.concesionarioActivo = null;
+  ok('sin sede no hay contratos aunque queden datos en memoria', ctx._contratosDeSede().length===0);
+  S.currentUser.concesionarios = ['A'];
+  const pantalla = ctx.PG.contratos();
+  ok('solo lista contratos de su sede y la fila abre la consulta', /data-id="M-1"[^>]+onclick="verContratoById\(this.dataset.id\)"/.test(pantalla) && !/M-[2-6]/.test(pantalla));
+  ok('sin acciones de administración ni exportaciones', !/openAmort|exportarCSV|descargarContrato|imprimirContratos|sel-cred|Generador de Contrato/.test(pantalla));
+  ok('sin mora calculada a falta de pagos', !/En mora/.test(pantalla));
+  ok('solo abre el adjunto inequívoco del cliente del crédito', !!ctx._contratoAdjuntoDe('M-1') && !ctx._contratoAdjuntoDe('M-2'));
+  S.creds[0].documentos = adj('clientes/OTRO/documentos/wz_doc_contrato_2.pdf');
+  ok('un adjunto de otro cliente queda fuera', !ctx._contratoAdjuntoDe('M-1'));
+  let abiertos = [];
+  ctx._htmlContratoGA = id => 'Documento ' + id;
+  ctx._mostrarContratoOverlay = (id, html) => abiertos.push(html);
+  ctx.verContratoById('M-1'); ctx.verContratoById('M-2'); ctx.verContratoById('M-3'); ctx.verContratoById('M-404');
+  ok('no abre contratos ajenos, pendientes ni inexistentes por número', abiertos.join() === 'Documento M-1');
+  S.currentUser.concesionarios.push('B'); S.concesionarioActivo = 'B';
+  ok('respeta la sede elegida entre varias asignadas', ctx._contratosDeSede().map(c=>c.id).join() === 'M-2');
+  S.currentUser.permisos = ['creditos']; ctx.verContratoById('M-2');
+  ok('al retirar el acceso ya no abre el documento', abiertos.length===1 && !movil() && !menu().includes('data-nav="contratos"'));
+  S.creds = []; S.concesionarioActivo = null;
+
   // ── 2. Un empleado interno sigue igual que siempre ──
   S.currentUser = { uid: 'e1', nombre: 'Empleada', rol: 'Empleado', concesionarios: ['C-BT'], permisos: ['dash','clientes','creditos','pagos'] };
   ok('para el personal interno no hay filtro por sede', ctx._sedesDeVendConc() === null);

@@ -1266,17 +1266,20 @@ function _creditosDeLaFecha(fecha){
   }).sort(function(a,b){ return String(a.id||'').localeCompare(String(b.id||'')); });
 }
 
+function _htmlContratoDelCredito(c){
+  var v = _contratoVersionDe(c);
+  if(v==='ga' && typeof _htmlContratoGA==='function') return _htmlContratoGA(c.id);
+  if(v==='protect' && typeof _htmlContratoProtect==='function') return _htmlContratoProtect(c.id);
+  if(v==='dra' && typeof _htmlContratosDRA==='function') return _htmlContratosDRA(c.id);
+  return _htmlContratoAgenteCobro(true, c.id);
+}
 function _htmlContratosDelDia(fecha){
   var lista = _creditosDeLaFecha(fecha);
   if(!lista.length) return null;
   var salto = '<div style="page-break-before:always;break-before:page;height:0"></div>';
   var partes = [];
   for(var i=0;i<lista.length;i++){
-    var _v = _contratoVersionDe(lista[i]);
-    var h = (_v==='ga' && typeof _htmlContratoGA==='function') ? _htmlContratoGA(lista[i].id)
-          : (_v==='protect' && typeof _htmlContratoProtect==='function') ? _htmlContratoProtect(lista[i].id)
-          : (_v==='dra' && typeof _htmlContratosDRA==='function') ? _htmlContratosDRA(lista[i].id)
-          : _htmlContratoAgenteCobro(true, lista[i].id);
+    var h = _htmlContratoDelCredito(lista[i]);
     if(h) partes.push((i?salto:'') + h);
   }
   return partes.length ? partes.join('') : null;
@@ -1297,7 +1300,30 @@ function imprimirContratosDelDia(fecha){
   _abrirVentanaImpresion('Contratos '+f+' ('+lista.length+')', html, {sinHeader:true});
 }
 
+// Firestore ya restringe las lecturas por sede. Volver a comprobar la asignación
+// al abrir cada documento, incluso al navegar con las flechas o cambiar de sede.
+function _contratosDeSede(){
+  if(!isVendedorConcesionarioRole() || !hasModuleAccess('contratos')) return [];
+  var sedes = S.currentUser.concesionarios;
+  if(!Array.isArray(sedes) || !sedes.length) return [];
+  return (S.creds || []).filter(function(c){
+    return c && c.id && !c.eliminado && c.concesionarioId && sedes.includes(c.concesionarioId)
+      && (!S.concesionarioActivo || S.concesionarioActivo === c.concesionarioId)
+      && !c.rechazadoEn && c.estado !== 'pendiente_revision' && c.estado !== 'rechazado';
+  });
+}
 function verContratoById(credId){
+  if(typeof isVendedorConcesionarioRole === 'function' && isVendedorConcesionarioRole()){
+    var lista = _contratosDeSede();
+    var credito = lista.find(function(c){ return String(c.id) === String(credId); });
+    if(!credito){ cerrarContratoOverlay(); toast('Contrato no disponible en esta sede.','info'); return; }
+    var documento = _htmlContratoDelCredito(credito);
+    if(!documento){ cerrarContratoOverlay(); toast('No se pudo abrir el contrato.','error'); return; }
+    _ctrNav.ids = ctrNavIdsDelListado();
+    _ctrNav.actual = String(credito.id);
+    _mostrarContratoOverlay(credito.id, documento);
+    return;
+  }
   function go(){
     // El credito se busca SIEMPRE, no solo cuando falta en la lista. Antes estaba
     // declarado dentro del if: si el credito ya estaba en el desplegable, 'c' llegaba
@@ -1390,10 +1416,17 @@ function _ctrOvEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, fun
 function _contratoAdjuntoDe(credId){
   var lista = S.creds || [];
   var c = lista.find(function(x){ return x && String(x.id)===String(credId); });
+  var soloSede = typeof isVendedorConcesionarioRole === 'function' && isVendedorConcesionarioRole();
+  if(soloSede && !_contratosDeSede().includes(c)) return null;
   var docs = c && Array.isArray(c.documentos) ? c.documentos : [];
   var firmados = docs.filter(function(d){ return d && d.id==='wz_doc_contrato' && /^clientes\//.test(d.path||''); });
   if(firmados.length!==1) return null;
   var adjunto = firmados[0];
+  if(soloSede){
+    var partes = adjunto.path.split('/');
+    if(!c.clienteId || partes.length !== 4 || partes[1] !== String(c.clienteId)
+        || !['docs','documentos'].includes(partes[2]) || !/^wz_doc_contrato_/.test(partes[3])) return null;
+  }
   var compartido = lista.some(function(x){
     return x && x!==c && Array.isArray(x.documentos) && x.documentos.some(function(d){ return d && d.path===adjunto.path; });
   });
@@ -1406,6 +1439,7 @@ function abrirAdjuntoContrato(credId){
 }
 
 function _mostrarContratoOverlay(credId, html){
+  var soloSede = typeof isVendedorConcesionarioRole === 'function' && isVendedorConcesionarioRole();
   var ov = document.getElementById('contrato-overlay');
   if(!ov){
     ov = document.createElement('div');
@@ -1429,7 +1463,7 @@ function _mostrarContratoOverlay(credId, html){
     +   '<div style="font-weight:800;font-size:14px">Contrato · ' + _ctrOvEsc(credId) + '</div>'
     +   '<div style="display:flex;gap:8px">'
     + (_contratoAdjuntoDe(credId) ? '<button class="btn btn-g btn-xs" data-id="' + _ctrOvEsc(credId) + '" onclick="abrirAdjuntoContrato(this.dataset.id)">Ver contrato firmado adjunto</button>' : '')
-    +     '<button data-id="' + _ctrOvEsc(credId) + '" onclick="descargarContratoPDFById(this.dataset.id)" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>'
+    + (soloSede ? '' : '<button data-id="' + _ctrOvEsc(credId) + '" onclick="descargarContratoPDFById(this.dataset.id)" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>')
     +     '<button onclick="cerrarContratoOverlay()" style="background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;padding:8px 13px;font-weight:700;font-size:12px;cursor:pointer">✕ Cerrar</button>'
     +   '</div>'
     + '</div>'

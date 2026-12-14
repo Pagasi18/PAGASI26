@@ -91,6 +91,7 @@ function pgMobileMenuOpen(){
     var grid=pgNavElement('div','pg-menu-grid');
     group.keys.forEach(function(key){
       var label=pgMobileModuleLabel(key),hint=PG_MENU_HINTS[key]||'Abrir '+label.toLowerCase();
+      if(key==='contratos' && isVendedorConcesionarioRole()) hint='Consultar contratos de tus sedes';
       var button=pgNavElement('button','pg-menu-item');button.type='button';button.dataset.module=key;button.dataset.search=[label,hint,PGL[key],key].join(' ');
       if(S.page===key){button.classList.add('is-current');button.setAttribute('aria-current','page');}
       var pic=pgNavElement('span','pg-menu-icon');pic.innerHTML=pgNavIcon(key)||pgNavIcon('centro');pic.setAttribute('aria-hidden','true');button.appendChild(pic);

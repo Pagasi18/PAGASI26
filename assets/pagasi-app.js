@@ -3242,7 +3242,7 @@ var ROL_PERMISOS = {
   Contador: ['dash','centro','pagos','reportes','cuentas'],
   // Empleado general: hace casi todo excepto config/users
   Empleado: ['dash','centro','clientes','motos','creditos','pagos','cobranza','redes','redescob','whatsapp','instagram','contratos','notif'],
-  // Vendedor Concesionario: solo calculadora (motos), clientes y solicitudes (creditos)
+  // Vendedor Concesionario: Contratos se habilita individualmente, nunca por defecto.
   // Los créditos que crea quedan en estado 'pendiente_revision' hasta que admin apruebe
   'Vendedor Concesionario': ['motos','clientes','creditos'],
   // Aliado (17-oct-2026): el dueno de un concesionario aliado. No entra al sistema: su cuenta
@@ -3258,7 +3258,7 @@ var ROLES_INFO = {
   Vendedor: { desc:'Capta clientes y crea solicitudes de crédito. No ve cobranza ni pagos.', color:'#2194ff', icon:'VEN' },
   Contador: { desc:'Acceso exclusivo a pagos, reportes financieros, cuentas y contabilidad.', color:'#9c64ff', icon:'CNT' },
   Empleado: { desc:'Empleado general. Hace casi todo menos configuración y gestión de usuarios.', color:'#ff6b6b', icon:'EMP' },
-  'Vendedor Concesionario': { desc:'Vendedor de un concesionario externo. Solo calculadora, clientes y solicitudes. Los créditos requieren aprobación del admin.', color:'#0ea5e9', icon:'VCO' },
+  'Vendedor Concesionario': { desc:'Motos, calculadora, clientes y solicitudes de sus sedes. Puede consultar contratos si se lo autorizas en Usuarios. Los créditos requieren aprobación del administrador.', color:'#0ea5e9', icon:'VCO' },
   'Aliado': { desc:'Dueño o gerente de un concesionario aliado. No entra al sistema: entra a pagasi.io/aliados y ve el resumen de las sedes que le marques (ventas, saldo del depósito, nivel y comisión).', color:'#065cff', icon:'ALI' }
 };
 // El aliado no tiene nada que hacer en el sistema: su sitio es el portal de aliados
@@ -3274,10 +3274,17 @@ function isEmpleadoRole(){
   return r === 'Empleado' || r === 'Cobrador' || r === 'Vendedor';
 }
 
-// Vendedor Concesionario: rol especial con sidebar reducido (solo 3 módulos)
+// Vendedor Concesionario: rol especial con menú reducido.
 function isVendedorConcesionarioRole(){
   if(!S.currentUser) return false;
   return S.currentUser.rol === 'Vendedor Concesionario';
+}
+// Las marcas antiguas de "contratos" nunca daban acceso a este rol. Exigir una
+// autorización individual evita activar por accidente las de otros vendedores.
+function modulosVendedorSede(u){
+  var modulos = ['motos','clientes','creditos','calculadora'];
+  if(u && Array.isArray(u.permisos) && u.permisos.includes('contratos_sede')) modulos.push('contratos');
+  return modulos;
 }
 // 15-oct-2026: el vendedor de concesionario solo le pide a la base lo de SU sede, que es lo
 // unico que las Reglas le entregan (clientes, creditos, motos y su concesionario; nada de
@@ -3331,10 +3338,7 @@ function hasModuleAccess(key){
   }
   // Recursos: repositorio de material disponible para TODOS los usuarios logueados
   if(key === 'recursos') return true;
-  // Vendedor Concesionario: motos, clientes, solicitudes y calculadora + recursos
-  if(isVendedorConcesionarioRole()){
-    return key === 'motos' || key === 'clientes' || key === 'creditos' || key === 'calculadora';
-  }
+  if(isVendedorConcesionarioRole()) return modulosVendedorSede(S.currentUser).includes(key);
   // 24-sep-2026, Adam: las solicitudes las aprueba "todos". Quien trabaja con creditos ve
   // Aprobaciones sin permiso aparte (la salvaguarda de no aprobar la propia esta en el modulo).
   if(key === 'aprobaciones') return getPermsEfectivos().includes('aprobaciones') || getPermsEfectivos().includes('creditos');
@@ -3378,9 +3382,17 @@ function _attachCurrentUserListener(uid){
       var prevRol = S.currentUser.rol;
       var prevPerms = (S.currentUser.permisos||[]).slice().sort().join('|');
       var nuevoRol = data.rol || S.currentUser.rol;
-      var nuevosPerms = Array.isArray(data.permisos) ? data.permisos.slice() : (S.currentUser.permisos||[]);
+      var nuevosPerms = Array.isArray(data.permisos) ? data.permisos.slice() :
+        (nuevoRol === 'Vendedor Concesionario' ? [] : (S.currentUser.permisos||[]));
       var newPermsKey = nuevosPerms.slice().sort().join('|');
-      // Si nada cambió, salir
+      // Las consultas por sede se crean al entrar. Si su alcance cambia,
+      // descartar también los datos y documentos abiertos de la sesión anterior.
+      var eraVC = prevRol === 'Vendedor Concesionario', esVC = nuevoRol === 'Vendedor Concesionario';
+      var cambianSedes = esVC && JSON.stringify(S.currentUser.concesionarios || []) !== JSON.stringify(data.concesionarios || []);
+      if(eraVC !== esVC || cambianSedes){
+        location.reload();
+        return;
+      }
       if(prevRol === nuevoRol && prevPerms === newPermsKey){
         // Solo actualizar nombre si cambió
         var cargoNuevo = data.cargo || '';
@@ -3401,6 +3413,9 @@ function _attachCurrentUserListener(uid){
       S.currentUser.rol = nuevoRol;
       S.currentUser.cargo = data.cargo || '';
       S.currentUser.permisos = nuevosPerms;
+      if(esVC && !hasModuleAccess('contratos') && typeof cerrarContratoOverlay === 'function' && document.getElementById('contrato-overlay')){
+        cerrarContratoOverlay();
+      }
       if(data.nombre) S.currentUser.nombre = data.nombre;
       S.currentUser.concesionarios = data.concesionarios || [];
       S.currentUser.comisiones = data.comisiones || null;
@@ -3577,6 +3592,7 @@ function renderSidebar(){
       +'<button type="button" class="si" data-nav="calculadora" onclick="nav(\'calculadora\')"><span class="sic nav-ic">'+pgNavIcon('calculadora')+'</span><span>Calculadora</span></button>'
       +'<button type="button" class="si" data-nav="clientes" onclick="nav(\'clientes\')"><span class="sic nav-ic">'+pgNavIcon('clientes')+'</span><span>Clientes</span></button>'
       +'<button type="button" class="si" data-nav="creditos" onclick="nav(\'creditos\')"><span class="sic nav-ic">'+pgNavIcon('creditos')+'</span><span>Solicitudes</span></button>'
+      +(hasModuleAccess('contratos') ? '<button type="button" class="si" data-nav="contratos" onclick="nav(\'contratos\')"><span class="sic nav-ic">'+pgNavIcon('contratos')+'</span><span>Contratos</span></button>' : '')
       +'</div>'
       +'</div>';
     sb.innerHTML = sidebarVC;
@@ -4594,6 +4610,7 @@ function showAdminProfile() {
 
   // Módulos accesibles
   var perms = isAdminUser() ? Object.keys(PGL) : (user.permisos || []);
+  if(isVendedorConcesionarioRole()) perms = modulosVendedorSede(user);
   var modList = perms.filter(function(k){ return PGL[k]; }).map(function(k){ return PGL[k]; });
 
   // Overlay fullscreen

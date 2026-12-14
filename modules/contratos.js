@@ -1,7 +1,9 @@
 // Pagasi module: contratos
 PG.contratos = function(){
-  var credsActivos = S.creds.filter(function(c){return !c.eliminado && c.estado!=='cancelado' && c.estado!=='recuperado' && c.estado!=='recuperada';});
-  var credsArchivados = S.creds.filter(function(c){return !c.eliminado && (c.estado==='cancelado' || c.estado==='recuperado' || c.estado==='recuperada');});
+  var soloSede = isVendedorConcesionarioRole();
+  var creditos = soloSede ? _contratosDeSede() : S.creds;
+  var credsActivos = creditos.filter(function(c){return !c.eliminado && c.estado!=='cancelado' && c.estado!=='recuperado' && c.estado!=='recuperada';});
+  var credsArchivados = creditos.filter(function(c){return !c.eliminado && (c.estado==='cancelado' || c.estado==='recuperado' || c.estado==='recuperada');});
 
   // ═══════════ MÉTRICAS DE CONTRATOS ═══════════
   var totalContratos = credsActivos.length + credsArchivados.length;
@@ -53,8 +55,8 @@ PG.contratos = function(){
   ${pageBanner(
     'Gestión documental · Legal',
     'Contratos y Documentos',
-    '<b>'+totalContratos+'</b> contratos · Valor cartera: <b>'+fmt(valorActivos)+'</b> · +'+nuevosMes+' este mes',
-    [
+    soloSede ? 'Consulta los contratos de las sedes que tienes asignadas.' : '<b>'+totalContratos+'</b> contratos · Valor cartera: <b>'+fmt(valorActivos)+'</b> · +'+nuevosMes+' este mes',
+    soloSede ? [] : [
       {label:'↓ Exportar CSV', onclick:"exportarCSV('creditos')"},
       {label:'Vista previa', onclick:'renderContrato()'},
       {label:'↓ Descargar PDF', onclick:'descargarContratoPDF()', primary:true}
@@ -67,7 +69,7 @@ PG.contratos = function(){
     <div class="ch">
       <div>
         <div class="ct">Listado de contratos</div>
-        <div class="cs">${totalContratos} contrato${totalContratos!==1?'s':''} · click en una fila para ver el detalle</div>
+        <div class="cs">${totalContratos} contrato${totalContratos!==1?'s':''} · ${soloSede?'Selecciona una fila para leer el contrato':'click en una fila para ver el detalle'}</div>
       </div>
       <div class="srch" style="width:260px"><span class="srch-i">◆</span><input type="text" id="ctrQ" placeholder="Buscar por ID, cliente, modelo, concesionario..." oninput="var q=this.value.toLowerCase();var rs=document.querySelectorAll('#ctr-tbody tr');for(var i=0;i&lt;rs.length;i++){rs[i].style.display=(rs[i].getAttribute('data-s')||'').indexOf(q)>=0?'':'none';}" style="width:100%"></div>
     </div>
@@ -76,16 +78,19 @@ PG.contratos = function(){
         <th>ID</th><th>Cliente</th><th>Modelo</th><th>Concesionario</th><th>Fecha</th><th style="white-space:nowrap">Total</th><th>Estado</th><th style="text-align:right">Acciones</th>
       </tr></thead>
       <tbody id="ctr-tbody">${credsActivos.concat(credsArchivados).sort(_ctrOrden).map(function(c){
-        var estColor = c.mora>0 ? 'var(--red)' : (c.estado==='completado' ? 'var(--green)' : ((c.estado==='cancelado'||c.estado==='recuperado'||c.estado==='recuperada') ? '#6b7280' : 'var(--p1)'));
-        var estLabel = c.mora>0 ? ('En mora '+c.mora+'d') : (c.estado==='completado' ? 'Completado' : (c.estado==='cancelado' ? 'Cancelado' : ((c.estado==='recuperado'||c.estado==='recuperada') ? 'Recuperado' : 'Activo')));
+        // El vendedor no recibe los pagos. No mostrarle días de mora calculados sin ellos.
+        var mostrarMora = !soloSede && c.mora>0;
+        var estColor = mostrarMora ? 'var(--red)' : (c.estado==='completado' ? 'var(--green)' : ((c.estado==='cancelado'||c.estado==='recuperado'||c.estado==='recuperada') ? '#6b7280' : 'var(--p1)'));
+        var estLabel = mostrarMora ? ('En mora '+c.mora+'d') : (c.estado==='completado' ? 'Completado' : (c.estado==='cancelado' ? 'Cancelado' : ((c.estado==='recuperado'||c.estado==='recuperada') ? 'Recuperado' : 'Activo')));
         var fechaFmt = c.fecha ? parseFechaLocal(c.fecha).toLocaleDateString('es-VE',{day:'2-digit',month:'short',year:'2-digit'}) : '—';
         var concNom = (c.concesionarioId && typeof _concGetById==='function') ? ((_concGetById(c.concesionarioId)||{}).nombre||'') : '';
         var s = (c.id+' '+(c.cli||'')+' '+(c.modelo||'')+' '+concNom+' '+estLabel).toLowerCase().replace(/"/g,'');
         // Todo lo que viene de la base va ESCAPADO, y el número del contrato viaja en data-id (los botones lo
         // leen con this.dataset.id): ningún dato de la base va escrito dentro de un onclick (30-nov-2026).
         // data-id: el orden del listado es el que siguen las flechas de «Ver contrato».
+        var abrir = soloSede ? 'verContratoById(this.dataset.id)' : 'openAmort(this.dataset.id)';
         var idE = E(c.id);
-        return '<tr data-s="'+E(s)+'" data-id="'+idE+'" style="cursor:pointer" onclick="openAmort(this.dataset.id)">'
+        return '<tr data-s="'+E(s)+'" data-id="'+idE+'" style="cursor:pointer" onclick="'+abrir+'">'
           +'<td class="tdm" style="font-family:var(--fd)">'+idE+'</td>'
           +'<td style="max-width:180px"><div class="tdm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="'+E(c.cli||'')+'">'+E(c.cli||'—')+'</div></td>'
           +'<td class="tds">'+E(c.modelo||'—')+'</td>'
@@ -95,13 +100,14 @@ PG.contratos = function(){
           +'<td><span style="display:inline-block;padding:2px 9px;border-radius:20px;font-size:9.5px;font-weight:800;color:#fff;background:'+estColor+';white-space:nowrap">'+E(estLabel)+'</span></td>'
           +'<td onclick="event.stopPropagation()" style="white-space:nowrap;text-align:right"><div style="display:inline-flex;gap:4px">'
             +'<button class="btn btn-g btn-xs" data-id="'+idE+'" onclick="event.stopPropagation();verContratoById(this.dataset.id)" title="Ver contrato">Ver</button>'
-            +'<button class="btn btn-p btn-xs" data-id="'+idE+'" onclick="descargarContratoPDFById(this.dataset.id)" title="Descargar PDF">↓ PDF</button>'
+            +(soloSede ? '' : '<button class="btn btn-p btn-xs" data-id="'+idE+'" onclick="descargarContratoPDFById(this.dataset.id)" title="Descargar PDF">↓ PDF</button>')
           +'</div></td>'
           +'</tr>';
       }).join('')}</tbody>
     </table></div>
-  </div>`:''}
+  </div>` : soloSede ? '<div class="card" style="padding:24px">No hay contratos disponibles en esta sede. Las solicitudes pendientes aparecen en Solicitudes.</div>' : ''}
 
+  ${soloSede ? '' : `
   <!-- ═══ GENERADOR + VISTA PREVIA ═══ -->
   <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:12px">
     <div class="card">
@@ -239,6 +245,7 @@ PG.contratos = function(){
       </div>
     </div>
   </div>
+  `}
   </div>`;
 };
 

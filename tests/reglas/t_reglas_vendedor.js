@@ -50,6 +50,11 @@ async function prueba(nombre, promesa) {
   const lista = (db, col, sedes, campo) => getDocs(query(collection(db, col), where(campo || 'concesionarioId', 'in', sedes)));
 
   // ── Lo suyo sí ──
+  const admin = env.authenticatedContext('admin1', {email:'admin@x.com'}).firestore();
+  const permisos = ['motos','clientes','creditos','contratos_sede'];
+  await prueba('el vendedor no puede darse Contratos', assertFails(updateDoc(doc(vendedor, 'usuarios/vc1'), { permisos })));
+  await prueba('el administrador autoriza Contratos solo a ese vendedor', assertSucceeds(updateDoc(doc(admin, 'usuarios/vc1'), { permisos })));
+  await prueba('con Contratos lee un crédito activo de su sede', assertSucceeds(getDoc(doc(vendedor, 'creditos/CRED-3'))));
   await prueba('lee un cliente de su sede', assertSucceeds(getDoc(doc(vendedor, 'clientes/1'))));
   await prueba('lista los clientes de su sede (consulta filtrada por sede)', assertSucceeds(lista(vendedor, 'clientes', ['C1'])));
   await prueba('lista los creditos de su sede', assertSucceeds(lista(vendedor, 'creditos', ['C1'])));

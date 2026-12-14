@@ -74,7 +74,8 @@ const fila = (h, nombre) => (h.match(new RegExp('<tr[^>]*><th class="qv-n" scope
   ok('el vendedor de concesionario, solo lo que su rol deja (aunque tenga otros permisos guardados)', ctx.qvTiene(U('vc'), 'motos') && ctx.qvTiene(U('vc'), 'calculadora') && !ctx.qvTiene(U('vc'), 'reportes') && !ctx.qvTiene(U('vc'), 'dash'));
   ok('alguien de antes del 1-nov ve Redes por sus canales, como en el menú', ctx.qvTiene(U('liz'), 'redes') && ctx.qvTiene(U('liz'), 'redescob'));
   ok('los administradores van en una sola línea («tienen todo»), sin botones', !/<button[^>]*onclick="qvCambiar\('adm'/.test(h) && /<tr class="qv-adm">[^]*Administradores · 1[^]*onclick="editarUsuario\('adm'\)">Adam Prueba<[^]*Tienen todo, en todos los módulos/.test(h) && !/<th class="qv-n" scope="row"><div class="qv-per"><span class="qv-av"[^>]*>AP<\/span>/.test(h));
-  ok('la fila del vendedor de concesionario no se toca y dice por qué', !/onclick="qvCambiar\('vc'/.test(h) && /title="Vendedor de concesionario: su rol solo deja/.test(h));
+  ok('para el vendedor solo se puede activar Contratos de sus sedes, en escritorio y teléfono',
+    (h.match(/onclick="qvCambiar\('vc','contratos'\)"/g)||[]).length===2 && !/onclick="qvCambiar\('vc','(?!contratos')/.test(h) && /tiene acceso fijo/.test(h));
   ok('las personas van por rol, con el título de cada grupo y cuántos son', /class="qv-sec-t"[^>]*><span>Gerentes<\/span> <em>1<\/em>/.test(h) && h.indexOf('<span>Gerentes</span>') < h.indexOf('<span>Empleados</span>') && h.indexOf('<span>Empleados</span>') < h.indexOf('<span>Contadores</span>') && h.indexOf('<span>Contadores</span>') < h.indexOf('<span>Vendedores de concesionario</span>') && h.indexOf('<span>Vendedores de concesionario</span>') < h.indexOf('<span>Suspendidos</span>'));
   ok('arriba de cada columna dice cuántas personas lo ven (sin contar suspendidos)', /class="qv-k[^"]*" data-c="1" title="4 personas ven Clientes">4</.test(h) && /data-c="0" title="3 personas ven Dashboard">3</.test(h));
   ok('cada columna lleva el ícono del módulo, y los dos especiales el suyo', (h.match(/<span class="qv-ico" aria-hidden="true"><svg/g) || []).length === NCOL);
@@ -120,10 +121,19 @@ const fila = (h, nombre) => (h.match(new RegExp('<tr[^>]*><th class="qv-n" scope
 
   // ══ 4. Lo que no se puede ══
   reiniciar(); await ctx.qvCambiar('adm', 'clientes'); await ctx.qvCambiar('vc', 'reportes');
-  ok('al administrador y al vendedor de concesionario no se les cambia nada desde aquí', escrituras.length === 0 && avisos.some(a => /Es administrador: tiene todo/.test(a.m)) && avisos.some(a => /su rol solo deja/.test(a.m)));
+  ok('no cambia al administrador ni concede reportes al vendedor de concesionario', escrituras.length === 0 && avisos.some(a => /Es administrador: tiene todo/.test(a.m)) && avisos.some(a => /tiene acceso fijo/.test(a.m)));
+  reiniciar();
+  U('vc').permisos = ['clientes','motos','creditos','contratos'];
+  ok('la marca antigua no habilita la consulta', !ctx.qvTiene(U('vc'),'contratos'));
+  await ctx.qvCambiar('vc','contratos');
+  ok('el permiso por sede reemplaza solo la marca antigua en esa cuenta', ctx.qvTiene(U('vc'),'contratos') && escrituras.length === 1
+    && escrituras[0].uid === 'vc' && JSON.stringify(escrituras[0].data) === '{"permisos":["clientes","motos","creditos","contratos_sede"]}');
+  await ctx.qvCambiar('vc','contratos');
+  ok('se puede retirar sin perder los otros permisos', !ctx.qvTiene(U('vc'),'contratos') && U('vc').permisos.join() === 'clientes,motos,creditos');
   reiniciar('Gerente'); h = cuerpo();
   ok('quien no es administrador solo ve la tabla (las Reglas no lo dejarían guardar)', !/<button[^>]*onclick="qvCambiar/.test(h) && /solo un administrador cambia permisos/.test(h) && /onclick="openUserPanel\('sam'\)"/.test(h));
   await ctx.qvCambiar('sam', 'users');
+  await ctx.qvCambiar('vc', 'contratos');
   ok('...y si lo intenta, se le dice y no se escribe nada', escrituras.length === 0 && avisos.some(a => /Solo un administrador cambia permisos/.test(a.m)));
 
   // ══ 5. Si la base no lo acepta ══
