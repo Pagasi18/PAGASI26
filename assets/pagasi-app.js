@@ -3362,9 +3362,14 @@ function _attachCurrentUserListener(uid){
   if(!db || !uid) return;
   _detachCurrentUserListener();
   try{
-    window._currentUserUnsub = db.collection('usuarios').doc(uid).onSnapshot(function(doc){
+    window._currentUserUnsub = db.collection('usuarios').doc(uid).onSnapshot({includeMetadataChanges:true}, function(doc){
       if(!doc || !doc.exists) return;
       if(!S.currentUser || S.currentUser.uid !== uid) return;
+      // Al entrar, la escritura de lastLogin puede emitir una ficha provisional
+      // con solo ese campo. Interpretarla como una retirada de sedes reinicia
+      // la página en cada acceso. Esperar la ficha confirmada por el servidor,
+      // incluso si la confirmación cambia únicamente los metadatos.
+      if(doc.metadata && (doc.metadata.hasPendingWrites || doc.metadata.fromCache)) return;
       var data = doc.data() || {};
       if(data.rol === 'Aliado'){ _salirAlPortalDeAliados(); return; }
       // Suspendido o eliminado: fuera, antes que cualquier otra cosa. Las Reglas ya no lo
@@ -3390,6 +3395,7 @@ function _attachCurrentUserListener(uid){
       var eraVC = prevRol === 'Vendedor Concesionario', esVC = nuevoRol === 'Vendedor Concesionario';
       var cambianSedes = esVC && JSON.stringify(S.currentUser.concesionarios || []) !== JSON.stringify(data.concesionarios || []);
       if(eraVC !== esVC || cambianSedes){
+        _detachCurrentUserListener();
         location.reload();
         return;
       }
@@ -4404,6 +4410,9 @@ function init() {
       var candidatos = ['motos','clientes','creditos','dash','centro'];
       paginaInicial = candidatos.find(function(p){ return hasModuleAccess(p); }) || 'dash';
     }
+    // La primera vista del vendedor ya incluye los datos de sus suscripciones.
+    // Evitar repetir la animación de entrada al vencer el primer temporizador.
+    if(isVendedorConcesionarioRole()) _rtRenderPending = false;
     nav(paginaInicial);
     updateBadge();
     startRealtime();

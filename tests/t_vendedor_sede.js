@@ -111,6 +111,33 @@ const limpiar = () => { pedidos.length = 0; ctx._rtStarted = false; if (typeof c
   ok('al retirar el acceso ya no abre el documento', abiertos.length===1 && !movil() && !menu().includes('data-nav="contratos"'));
   S.creds = []; S.concesionarioActivo = null;
 
+  // Al abrir la sesión, el set({lastLogin}, {merge:true}) puede emitir SOLO
+  // lastLogin, incluso con fromCache:false, mientras espera confirmación.
+  let recibir, opciones, recargas = 0;
+  ctx.location.reload = () => { recargas++; };
+  ctx.db = { collection(){ return { doc(){ return {
+    onSnapshot(opts, cb){ opciones = opts; recibir = typeof opts === 'function' ? opts : cb; return () => {}; }
+  }; } }; } };
+  S.currentUser.concesionarios = ['A'];
+  S.currentUser.permisos = ['creditos','contratos_sede'];
+  const perfil = { ...S.currentUser };
+  ctx._attachCurrentUserListener(perfil.uid);
+  const emitir = (data, fromCache = false, hasPendingWrites = false) =>
+    recibir({ exists:true, data:() => data, metadata:{ fromCache, hasPendingWrites } });
+  emitir({lastLogin:'ahora'}, true, true);
+  emitir({lastLogin:'ahora'}, false, true);
+  emitir({ ...perfil, concesionarios:[] }, true);
+  emitir(perfil);
+  ok('el último acceso parcial y la caché no reinician la sesión ni retiran Contratos',
+    recargas === 0 && ctx.hasModuleAccess('contratos') && S.currentUser.concesionarios.join() === 'A');
+  ok('recibe la confirmación incluso si solo cambian los metadatos', opciones.includeMetadataChanges === true);
+  emitir({ ...perfil, permisos:['creditos'] });
+  ok('la revocación confirmada de Contratos se aplica sin recargar', recargas === 0 && !ctx.hasModuleAccess('contratos'));
+  emitir({ ...perfil, concesionarios:[] });
+  ok('quitar la última sede de verdad sigue descartando la sesión anterior', recargas === 1);
+  ctx._detachCurrentUserListener();
+  ctx.db = db;
+
   // ── 2. Un empleado interno sigue igual que siempre ──
   S.currentUser = { uid: 'e1', nombre: 'Empleada', rol: 'Empleado', concesionarios: ['C-BT'], permisos: ['dash','clientes','creditos','pagos'] };
   ok('para el personal interno no hay filtro por sede', ctx._sedesDeVendConc() === null);
