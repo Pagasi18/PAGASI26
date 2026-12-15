@@ -57,8 +57,9 @@ ok('un crédito sin moto no inventa nada', !G._concMotosFueraDeSede().some(c=>c.
 ok('si no hay nada fuera de sede, no se avisa', G._concAvisoMotosFueraDeSede()==='');
 
 // ── Y de aquí en adelante no vuelve a pasar ─────────────────────────────────
-ok('al editar un crédito, su moto se muda con él',
-  /DB\.updateCred\(_editId, _upd\);\s*\n[\s\S]{0,500}_wzMoverMotoConElCredito\(S\.creds\[_ei\]\);/.test(cre));
+const t=require('./edicion-entorno.cjs')();
+const edicion=t.api.preparar({...t.o,user:t.S.currentUser,u:{concesionarioId:TRINIDAD}},{moto:t.moto,pagos:t.S.pagos,egresos:t.S.egresos,movimientos:t.S.movimientos});
+ok('al editar el crédito, moto y descuento de anticipo se mudan juntos', ['motos','movimientos','pagos'].every(col=>edicion.cambios.some(t=>t.col===col&&t.delta.concesionarioId===TRINIDAD)));
 G=entorno([{id:9, concesionarioId:EMPIRE}], [{id:'M-9', motoId:9, concesionarioId:EMPIRE}]);
 ok('si la moto ya está donde debe, no se escribe nada', G._wzMoverMotoConElCredito(G.S.creds[0])===false && G.guardadas.length===0);
 

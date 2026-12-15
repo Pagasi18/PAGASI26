@@ -112,21 +112,14 @@ ok('15. poner la inicial en 0 ahora sí se guarda como 0', fin.ini === 0);
 const fin2 = ctx._wzCredPlanFields({ fin:1000 }, { ini:300 });
 ok('15. y si el plan nuevo no trae inicial, se conserva la vieja', fin2.ini === 300);
 
-// ── 15. El aviso dice que la inicial ya cobrada no se mueve ───────────────────
-S.creds = [{ id:'CRED-1', cli:'X', estado:'activo', ini:300 }];
-S.pagos = [{ id:'P1', cred:'CRED-1', monto:300, fecha:'2026-05-01', metodo:'Binance', estado:'confirmado', esInicial:true }];
-preguntas.length = 0; ctx.__respuesta = true;
-ctx._wzConfirmarCambios([{ etiqueta:'Inicial', antes:300, ahora:100, num:true }], 'CRED-1');
-ok('15. si cambia la inicial y ya hay uno cobrado, el aviso lo dice',
-  /OJO CON LA INICIAL/.test(preguntas[0]) && /te voy a preguntar si ese pago tambien se corrige/.test(preguntas[0]));
-ok('15. ...y manda a corregirlo donde se corrige de verdad', /Cobranza/.test(preguntas[0]));
-preguntas.length = 0;
-ctx._wzConfirmarCambios([{ etiqueta:'Precio', antes:1000, ahora:1100, num:true }], 'CRED-1');
-ok('15. si no cambia la inicial, no molesta con ese aviso', !/OJO CON LA INICIAL/.test(preguntas[0]));
-
-// ── 16. El aviso se pregunta ANTES de escribir nada ───────────────────────────
-ok('16. la pregunta está antes de crear o actualizar el cliente',
-  creditosSrc.indexOf('Aviso ANTES de escribir nada') < creditosSrc.indexOf('nextClienteIdAsync().then'));
+// El detalle se presenta en la misma confirmación que protege al plan.
+preguntas.length=0;ctx.__respuesta=false;
+const acepta=ctx._wzConfirmarCambios([{etiqueta:'Inicial',antes:300,ahora:100}], 'CRED-1',['Binance · $300 → $100']);
+ok('15. el aviso muestra los dos importes de la inicial', /Inicial.*300.*100/.test(preguntas[0]));
+ok('15. la cancelación descarta la operación completa', !acepta && /cancelar no se guardará/.test(preguntas[0]));
+ok('15. el aviso muestra la cuenta de la inicial comprobada', /Binance/.test(preguntas[0]));
+const edicion=src('logic/edicion-credito.js');
+ok('16. la confirmación sucede antes de confirmar cliente y venta', edicion.indexOf('_wzConfirmarCambios(')>0 && edicion.indexOf('_wzConfirmarCambios(')<edicion.indexOf('await transaccion('));
 ok('16. y ya no se pregunta al final', !/var _difsSens = _wzDiffSensible\(S\.creds\[_ei\], _upd\)/.test(creditosSrc));
 ok('16. el crédito guarda a qué cliente quedó enlazado', /clienteId: \(existing && existing\.id\) \|\| cliId/.test(creditosSrc));
 

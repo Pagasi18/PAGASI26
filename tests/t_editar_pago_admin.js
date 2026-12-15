@@ -47,8 +47,10 @@ ok('la pantalla de Cobranza pinta "Editar" solo si isAdminUser()', /\$\{isAdminU
 // ── La oferta de corregir la inicial al editar el credito respeta el permiso ──
 S.currentUser = { nombre:'María', rol:'Empleado', permisos:['dash','creditos','pagos'] };
 avisos.length = 0;
-const r = ctx._wzOfrecerCorregirInicial('M-041', 497, 420);
-ok('a un empleado no se le ofrece corregir el pago: se le dice que lo haga un administrador', r === false && S.pagos[0].monto === 497 && avisos.some(a => /solo un administrador puede corregir ese pago/.test(a)));
+let denegado=false;
+try{ctx.EdicionCredito.preparar({c:{...S.creds[0],ini:497},u:{ini:420},user:S.currentUser,sello:{}},{});}
+catch(e){denegado=e.edicion && /Solo Administración/.test(e.message);}
+ok('el empleado no cambia el plan ni la inicial, se deriva a Administración',denegado && S.pagos[0].monto===497 && S.creds[0].ini===420);
 
 // ── Las Reglas ──
 const reglas = src('firestore.rules');

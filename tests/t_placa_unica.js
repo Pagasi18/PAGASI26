@@ -185,7 +185,7 @@ const datos = (motos, creds) => { S.motos = motos; S.creds = creds; S.clientes =
   ok('«Editar solicitud» abre con la placa del CRÉDITO en la casilla', ctx.window._wzEditando === 'M-901' && ctx.WZ.wz_placa === 'AB1C23D' && ctx.WZ.placa === 'AB1C23D' && String(ctx.WZ.motoInvId) === 'M-P2');
   paso3();
   ok('al pintarse el paso 3 la casilla conserva la placa del crédito: ya no entra la de la ficha de la moto', pag.wz_placa.value === 'AB1C23D' && ctx.WZ.placa === 'AB1C23D' && ctx.WZ.wz_placa === 'AB1C23D');
-  ok('...los demás datos de la moto siguen viniendo de su ficha, como antes (VIN, seriales)', ctx.WZ.vin === 'VIN-DE-LA-MOTO' && ctx.WZ.serialMotor === 'MOTOR-MOTO' && ctx.WZ.serialChasis === 'CHASIS-MOTO');
+  ok('...conserva el VIN del crédito y completa los seriales que faltaban desde su moto', ctx.WZ.vin === 'VIN-DEL-CREDITO' && ctx.WZ.serialMotor === 'MOTOR-MOTO' && ctx.WZ.serialChasis === 'CHASIS-MOTO');
   ok('...y como las dos placas ya estaban distintas, debajo salen las dos para escoger', /<b>AB1C23D<\/b> · crédito M-901/.test(pag.wz_placa_dos.innerHTML) && /<b>AA123BC<\/b> · ficha de la moto M-P2/.test(pag.wz_placa_dos.innerHTML));
   // la persona corrige la placa, sigue al paso 4 y vuelve al 3
   pag.wz_placa.value = 'ZZ9Z99Z'; dentro("WZ.placa = 'ZZ9Z99Z'; WZ.wz_placa = 'ZZ9Z99Z'; WZ.step = 4;"); paso3('ZZ9Z99Z');
@@ -240,7 +240,14 @@ const datos = (motos, creds) => { S.motos = motos; S.creds = creds; S.clientes =
     dentro("WZ.placa = document.getElementById('wz_placa').value; WZ.wz_placa = WZ.placa; WZ.step = 4;");
     limpiar(); ctx._wzGuardar(); await espera();
   };
-  const credGuardado = id => credsGuardados.filter(x => x.id === id).pop();
+  const credGuardado = id => {
+    // El guardado transaccional solo envía los campos modificados.
+    const cambio=credsGuardados.filter(x=>x.id===id).pop();
+    if (!cambio && !avisos.some(a=>/Solicitud actualizada correctamente/.test(a))) return;
+    if (cambio && !avisos.some(a=>/Solicitud actualizada correctamente/.test(a))) return cambio;
+    const {placa,motoId}=S.creds.find(x=>x.id===id);
+    return {id,u:{placa,motoId,...(cambio&&cambio.u)}};
+  };
   const escribir = v => () => { pag.wz_placa.value = v; ctx.placaSync('wz_placa'); };
   const escoger = v => () => ctx.placaElegir({ dataset: { casilla: 'wz_placa', placa: v } });
 
@@ -284,7 +291,7 @@ const datos = (motos, creds) => { S.motos = motos; S.creds = creds; S.clientes =
   ok('...si escoge una y después vuelve a dejar la que tenía, no cambia nada', S.creds[0].placa === 'AB1C23D' && S.motos[0].placa === 'AA123BC' && sinRastro(S.motos[0]));
 
   // f2) los tres caminos que encontró la revisión: nadie escoge, pero la casilla pasa por «vacía»
-  datos([moto('M-P2', 'AA123BC'), moto('M-P3', 'CD5678O', { estado: 'disponible' })], [cred('M-901', 'M-P2', 'AB1C23D')]);
+  datos([moto('M-P2', 'AA123BC'), moto('M-P3', 'CD5678O', { estado: 'disponible', vin:'OTRO-VIN', serialMotor:'OTRO-MOTOR', serialChasis:'OTRO-CHASIS' })], [cred('M-901', 'M-P2', 'AB1C23D')]);
   const nadaCambio = () => { const u = credGuardado('M-901'); return !!u && String(u.u.motoId) === 'M-P2' && u.u.placa === 'AB1C23D' && !('placaAnterior' in u.u) && S.creds[0].placa === 'AB1C23D' && S.motos[0].placa === 'AA123BC' && sinRastro(S.motos[0]) && S.motos[1].placa === 'CD5678O' && bitacora.filter(b => /^placa_/.test(b.accion)).length === 0; };
   await editarYGuardar('M-901', () => { pag.wz_placa.value = ''; dentro("WZ.placa = ''; WZ.wz_placa = ''; WZ.step = 4;"); paso3(''); });
   ok('...si vacía la casilla, va al paso 4, vuelve al 3 y guarda, tampoco cambia nada', nadaCambio());
@@ -322,7 +329,7 @@ const datos = (motos, creds) => { S.motos = motos; S.creds = creds; S.clientes =
   // j) la moto también está en otro crédito vigente
   datos([moto('M-P2', 'AA123BC')], [cred('M-901', 'M-P2', 'AA123BC'), cred('M-902', 'M-P2', 'AA123BC', { estado: 'mora' })]);
   await editarYGuardar('M-901', escribir('AB1C23D'));
-  ok('si la moto está también en otro crédito vigente, la placa no se copia a la moto y se avisa', S.creds[0].placa === 'AB1C23D' && S.motos[0].placa === 'AA123BC' && S.creds[1].placa === 'AA123BC' && avisos.some(a => /^warn:La placa no se copió a la ficha de la moto M-P2: esa moto también está en el crédito M-902/.test(a)));
+  ok('una moto enlazada a dos créditos bloquea toda la edición y se avisa', S.creds[0].placa==='AA123BC' && S.motos[0].placa==='AA123BC' && S.creds[1].placa==='AA123BC' && preguntas.some(a=>/otro crédito.*M-902/.test(a)) && !credsGuardados.length && !motosGuardadas.length);
 
   // ════════ 7. Guardar la ficha de la moto ════════
   const editarMoto = async (id, placa, hacer) => {

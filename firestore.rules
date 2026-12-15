@@ -579,11 +579,72 @@ service cloud.firestore {
     // clienteId, y los pagos de esos creditos). Escribir: solo staff.
     // Vendedor de concesionario: lee los de su sede (y un numero libre, para reservarlo), crea
     // solo en pendiente_revision y solo edita los suyos mientras sigan pendientes.
+    // Una pestaña antigua guardaba el plan y después preguntaba si debía
+    // corregir la inicial. Exigir una bitácora NUEVA en la misma operación.
+    function compraConcuerda(id, c, detalle) {
+      let moto = getAfter(/databases/$(database)/documents/motos/$(detalle.motoDoc)).data;
+      let retiro = getAfter(/databases/$(database)/documents/movimientos/$(detalle.anticipoId)).data;
+      let gastoId = string(retiro.conceptoEgreso);
+      let gasto = getAfter(/databases/$(database)/documents/egresos/$(gastoId)).data;
+      return detalle.motoDoc == string(c.motoId)
+        && moto.creditoId == id && moto.ini == c.ini && moto.fin == c.fin
+        && moto.concesionarioId == c.concesionarioId
+        && retiro.tipo == 'retiro' && retiro.tipoOperacion == 'compra_moto'
+        && !retiro.get('eliminado', false) && string(retiro.motoIdRef) == detalle.motoDoc
+        && retiro.cuentaOrigen == 'Anticipos en concesionarios'
+        && retiro.concesionarioId == c.concesionarioId && retiro.monto == c.fin
+        && gasto.origenAuto == 'compra_moto' && !gasto.get('eliminado', false)
+        && string(gasto.motoIdRef) == detalle.motoDoc && gasto.monto == c.fin;
+    }
+    function parteConcuerda(id, d, i, monto) {
+      let pid = d.pagoIds[i];
+      let mid = d.depositoIds[i];
+      let pago = getAfter(/databases/$(database)/documents/pagos/$(pid)).data;
+      let deposito = getAfter(/databases/$(database)/documents/movimientos/$(mid)).data;
+      return pago.cred == id && pago.estado == 'confirmado' && !pago.get('eliminado', false)
+        && deposito.conceptoPago == pid && deposito.tipo == 'deposito' && !deposito.get('eliminado', false)
+        && deposito.monto == monto && deposito.fecha == pago.fecha
+        && pago.monto == monto && (pago.get('esInicial', false)
+          || pago.get('tipoOperacion', '') == 'inicial_credito' || pago.get('concepto', '').matches('Inicial · .*'));
+    }
+    function inicialConcuerda(id, c, d) {
+      let cantidad = d.pagoIds.size();
+      // Firestore limita las lecturas por regla. La transacción valida además
+      // cada parte del reparto y cada retiro, incluso si hay más de dos.
+      return cantidad > 0 && cantidad == d.depositoIds.size()
+        && parteConcuerda(id, d, 0, cantidad == 1 ? c.ini : c.inicialPartes[0].monto)
+        && (cantidad == 1 || (cantidad == c.inicialPartes.size() && d.pagoIds[0] != d.pagoIds[1]
+          && (cantidad > 2 || math.abs(c.inicialPartes[0].monto + c.inicialPartes[1].monto - c.ini) < 0.005)
+          && parteConcuerda(id, d, 1, c.inicialPartes[1].monto)));
+    }
+    function edicionRegistrada(id, c, campos) {
+      let ruta = /databases/$(database)/documents/logs/$(c.edicionId);
+      let registro = getAfter(ruta).data;
+      let d = registro.detalle;
+      return !exists(ruta) && registro.uid == request.auth.uid && registro.target == id
+        && registro.action == 'credito_editado' && registro.modulo == 'creditos'
+        && d.ahora.ini == c.ini && d.ahora.fin == c.fin && d.ahora.fecha == c.fecha
+        && (!campos.hasAny(['ini']) || inicialConcuerda(id, c, d))
+        && (!resource.data.get('motoCreadaEnSolicitud', false)
+          || !campos.hasAny(['ini','fin','precioBaseReal','precio','concesionarioId']) || compraConcuerda(id, c, d));
+    }
+    function edicionDeVenta(id) {
+      let c = request.resource.data;
+      let campos = c.diff(resource.data).affectedKeys();
+      let caja = campos.hasAny(['ini','fin','precioBaseReal','precio','fecha'])
+        || (campos.hasAny(['concesionarioId']) && resource.data.get('concesionarioId','') != '');
+      return !(resource.data.get('estado','') in ['activo','mora'])
+        || (!caja && !campos.hasAny(['cuotaQ','cuota','plazo','totalCuotas']))
+        || (campos.hasAny(['edicionId']) && (!caja || rolDe() in ['Administrador','admin'])
+          && !resource.data.get('contratoFirmado',false) && edicionRegistrada(id, c, campos));
+    }
     match /creditos/{id}          { allow get: if esInterno() || (esVendConc() && (resource == null || deMiSede())) || esClienteDe(resource.data.clienteId);
                                     allow list: if esInterno() || (esVendConc() && deMiSede()) || esClienteDe(resource.data.clienteId);
                                     allow create: if esInterno() || (esVendConc() && nuevoDeMiSede() && request.resource.data.estado == 'pendiente_revision');
-                                    allow update: if esInterno() || (esVendConc() && deMiSede() && nuevoDeMiSede()
-                                                      && resource.data.estado == 'pendiente_revision' && request.resource.data.estado == 'pendiente_revision');
+                                    allow update: if esStaff() && (rolDe() == 'Vendedor Concesionario'
+                                      ? (deMiSede() && nuevoDeMiSede() && resource.data.estado == 'pendiente_revision'
+                                         && request.resource.data.estado == 'pendiente_revision')
+                                      : edicionDeVenta(id));
                                     allow delete: if esAdmin(); }
     function pagoReservadoPorImprenta(id) {
       let p = /databases/$(database)/documents/imprentaAutoPagos/$(id);

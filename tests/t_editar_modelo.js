@@ -45,69 +45,44 @@ ctx.DB = { saveMoto(m){ guardadas.push(m); return Promise.resolve(); }, saveCred
 const S = ctx.S;
 S.currentUser = { uid:'u1', nombre:'Vendedora', rol:'Administrador', permisos:['motos','creditos'] };
 
-// El trozo que se prueba: el bloque de edicion de _wzGuardar, tal cual esta en el archivo.
-const fuente = fs.readFileSync(path.join(ROOT,'logic','creditos.js'),'utf8');
-const desde = fuente.indexOf('var _modeloFinal = _motoRec');
-const hasta = fuente.indexOf('var _upd = {', desde);
-ok('el guardado de la edicion sigue teniendo el bloque del modelo', desde > -1 && hasta > desde);
-const bloque = fuente.slice(desde, hasta);
-
-function correr(respuesta, modeloElegido, modeloDeLaMoto, permisoMotos) {
-  preguntas.length = 0; avisos.length = 0; guardadas.length = 0;
-  ctx.__respuesta = respuesta;
-  ctx.hasModuleAccess = function(k){ return k === 'motos' ? permisoMotos !== false : true; };
-  const moto = { id:501, modelo:modeloDeLaMoto, estado:'financiada' };
-  S.motos = [moto];
-  S.creds = [{ id:'CRED-501', cli:'CLIENTE', modelo:modeloDeLaMoto, motoId:501, estado:'activo' }];
-  ctx.WZ = Object.assign(ctx.WZ || {}, { motoModelo: modeloElegido, motoInvId: null });
-  const local = { _motoRec: moto, _modeloFinal: moto.modelo, _editId: 'CRED-501',
-    S: S, WZ: ctx.WZ, DB: ctx.DB, toast: ctx.toast, confirm: ctx.confirm,
-    hasModuleAccess: ctx.hasModuleAccess, logActividad: ctx.logActividad, Date: Date, String: String };
-  const fn = vm.runInContext('(function(_motoRec,_modeloFinal,_editId){' + bloque + ' return _modeloFinal; })', ctx);
-  const resultado = fn.call(ctx, local._motoRec, local._modeloFinal, local._editId);
-  return { resultado, moto, preguntas: preguntas.slice(), avisos: avisos.slice(), guardadas: guardadas.slice() };
+// Ejecutar el mismo guardado que usa la pantalla. Nunca se guarda la moto
+// antes de que la persona acepte todos los cambios.
+(async()=>{
+async function correr(respuesta, elegido, permiso=true){
+  preguntas.length=0; avisos.length=0; guardadas.length=0;
+  ctx.__respuesta=respuesta;
+  ctx.hasModuleAccess=()=>permiso;
+  const moto={id:501,modelo:'EK XPRESS 150',estado:'financiada',creditoId:'CRED-501'};
+  const c={id:'CRED-501',cli:'PRUEBA',modelo:moto.modelo,motoId:501,estado:'activo',ini:0};
+  S.motos=[moto];S.creds=[c];S.pagos=[];S.movimientos=[];S.egresos=[];
+  const eventos=[];ctx.logActividad=(...e)=>eventos.push(e);
+  const modelo=ctx.EdicionCredito.validarModelo(moto,elegido,c.modelo);
+  const ok=await ctx.EdicionCredito.guardar({c:{...c},u:{modelo},sello:{iso:'2026-12-01T14:00:00.000Z'},vigente:()=>true});
+  return {ok,moto,c,eventos};
 }
-
-// ── 1. Dice que SI: es la misma unidad, mal registrada ─────────────────────────
-let r = correr(true, 'NEW HORSE 150', 'EK XPRESS 150');
-ok('pregunta antes de tocar nada', r.preguntas.length === 1);
-ok('la pregunta nombra la moto, el modelo viejo y el elegido',
-  /#501/.test(r.preguntas[0]) && /EK XPRESS 150/.test(r.preguntas[0]) && /NEW HORSE 150/.test(r.preguntas[0]));
-ok('con el SI, el credito queda con el modelo elegido', r.resultado === 'NEW HORSE 150');
-ok('...y la moto del inventario tambien', r.moto.modelo === 'NEW HORSE 150');
-ok('...y queda guardada', r.guardadas.length === 1 && r.guardadas[0].id === 501);
-ok('...con auditoria de quien, cuando y desde que credito',
-  r.moto.modeloAnterior === 'EK XPRESS 150' && r.moto.modeloCorregidoPor === 'Vendedora'
-  && !!r.moto.modeloCorregidoEn && r.moto.modeloCorregidoDesde === 'CRED-501');
-ok('y se le dice lo que cambio', r.avisos.some(a => /#501/.test(a) && /NEW HORSE 150/.test(a)));
-
-// ── 2. Dice que NO: el cliente se llevo otra moto ──────────────────────────────
-r = correr(false, 'NEW HORSE 150', 'EK XPRESS 150');
-ok('con el NO no se renombra la moto', r.moto.modelo === 'EK XPRESS 150' && !r.moto.modeloAnterior);
-ok('...ni se guarda nada', r.guardadas.length === 0);
-ok('...el credito se queda con el modelo de su moto', r.resultado === 'EK XPRESS 150');
-ok('...y se le dice CLARO en que quedo (esto era lo que fallaba en silencio)',
-  r.avisos.some(a => /sigue con/.test(a) && /EK XPRESS 150/.test(a) && /#501/.test(a)));
-
-// ── 3. Sin permiso de Motocicletas no se renombra una unidad ───────────────────
-r = correr(true, 'NEW HORSE 150', 'EK XPRESS 150', false);
-ok('sin permiso de motos ni siquiera pregunta', r.preguntas.length === 0);
-ok('...no cambia la moto', r.moto.modelo === 'EK XPRESS 150');
-ok('...y avisa que le falta permiso', r.avisos.some(a => /permiso/i.test(a)));
-
-// ── 4. Si no cambio el modelo, no molesta con preguntas ────────────────────────
-r = correr(true, 'EK XPRESS 150', 'EK XPRESS 150');
-ok('mismo modelo: no pregunta nada', r.preguntas.length === 0 && r.avisos.length === 0);
-ok('...y el credito conserva su modelo', r.resultado === 'EK XPRESS 150');
-
-// ── 5. Espacios de mas no cuentan como cambio ──────────────────────────────────
-r = correr(true, '  EK XPRESS 150  ', 'EK XPRESS 150');
-ok('solo espacios: tampoco pregunta', r.preguntas.length === 0);
-
-// ── 6. Sin modelo elegido, no hace nada ────────────────────────────────────────
-r = correr(true, '', 'EK XPRESS 150');
-ok('sin modelo elegido no pregunta ni cambia', r.preguntas.length === 0 && r.moto.modelo === 'EK XPRESS 150');
-
+let r=await correr(true,'NEW HORSE 150');
+ok('una pregunta antes de tocar la moto',preguntas.length===1);
+ok('nombra moto, modelo viejo y modelo elegido',/#501/.test(preguntas[0]) && /EK XPRESS 150/.test(preguntas[0]) && /NEW HORSE 150/.test(preguntas[0]));
+ok('al confirmar queda el modelo en crédito e inventario',r.ok&&r.c.modelo==='NEW HORSE 150'&&r.moto.modelo===r.c.modelo);
+ok('una sola escritura de la moto',guardadas.length===1&&guardadas[0].id===501);
+ok('conserva modelo anterior',r.moto.modeloAnterior==='EK XPRESS 150');
+ok('conserva responsable y fecha',r.moto.modeloCorregidoPor==='Vendedora'&&r.moto.modeloCorregidoEn==='2026-12-01T14:00:00.000Z');
+ok('conserva el crédito de origen',r.moto.modeloCorregidoDesde===r.c.id);
+ok('el cambio va en la bitácora',r.eventos.some(e=>e[0]==='moto_modelo_corregido'&&e[3].ahora===r.moto.modelo));
+r=await correr(false,'NEW HORSE 150');
+ok('cancelar deja la moto original',!r.ok&&r.moto.modelo==='EK XPRESS 150'&&!r.moto.modeloAnterior);
+ok('no guarda ni anuncia una edición que no ocurrió',!guardadas.length&&!avisos.length&&!r.eventos.length);
+ok('cancelar deja el crédito sin cambios',r.c.modelo==='EK XPRESS 150');
+ok('al cancelar se avisa antes de perder cambios',/cancelar no se guardará/.test(preguntas[0]));
+await require('node:assert/strict').rejects(correr(true,'NEW HORSE',false),/permiso/);
+ok('sin permiso no pregunta',!preguntas.length);
+ok('sin permiso no escribe',!guardadas.length);
+ok('sin permiso no renombra',S.motos[0].modelo==='EK XPRESS 150');
+for(const modelo of ['EK XPRESS 150',' EK XPRESS 150 ','']){
+  r=await correr(true,modelo);
+  ok('sin cambio de modelo no pregunta',!preguntas.length);
+  ok('sin cambio no sobrescribe el modelo',r.moto.modelo==='EK XPRESS 150'&&!r.moto.modeloAnterior);
+}
 
 // ── 7. El numero de la moto se ve en pantalla (antes no se veia en ningun lado) ─
 // La letra M NO se usa aqui: es la serie de los creditos de PAGASI 26, y dos cosas
@@ -121,3 +96,5 @@ ok('sin moto, texto vacio', num(null) === '' && num({}) === '');
 
 console.log(''); console.log(pass + ' pruebas OK, ' + fail + ' fallas');
 if (fail) process.exitCode = 1;
+
+})().catch(e=>{console.error(e);process.exitCode=1;});

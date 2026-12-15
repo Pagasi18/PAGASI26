@@ -92,7 +92,10 @@ ok('la bandeja muestra "Cuota escrita a mano" con la de la formula', /Cuota escr
 ctx.$ = id => doc.getElementById(id);
 ctx._aprAprobar('CRED-900');
 ok('el modal de aprobar avisa la cuota y no pide seguro', /Cuota escrita a mano/.test(els.mbd.innerHTML) && !/apr_seg_monto/.test(els.mbd.innerHTML) && !/seguro/i.test(els.mft.innerHTML));
-pon('apr_ini_monto', 556); pon('apr_ini_metodo', 'Binance'); pon('apr_ini_ref', 'r9');
+pon('apr_ini_monto', 555.99); pon('apr_ini_metodo', 'Binance'); pon('apr_ini_ref', 'r9');
+ctx._aprAprobarConfirm('CRED-900');
+ok('una diferencia de un centavo impide aprobar y no crea movimientos', cred.estado==='pendiente_revision' && !S.pagos.length && !S.movimientos.length);
+pon('apr_ini_monto', 556);
 ctx._aprAprobarConfirm('CRED-900');
 ok('al aprobar: la inicial como pago + movimiento, y nada mas', cred.estado === 'activo' && S.pagos.length === 1 && S.pagos[0].monto === 556 && S.movimientos.length === 1 && S.movimientos[0].tipoOperacion === 'inicial_credito');
 

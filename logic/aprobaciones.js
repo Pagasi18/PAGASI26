@@ -135,7 +135,7 @@ function _aprAprobar(credId){
     var inp=$('apr_ini_monto'), warn=$('apr_ini_warn');
     if(inp&&inp.addEventListener){ inp.addEventListener('input',function(){
       var v=parseFloat(inp.value)||0; var d=Math.round((iniPlan-v)*100)/100;
-      if(Math.abs(d)>0.01){ warn.style.display='block'; warn.textContent=(d>0?'La inicial recibida es '+fmt(d)+' MENOR al plan. Se registrará lo recibido; el faltante seguirá pendiente.':'La inicial recibida es '+fmt(-d)+' MAYOR al plan.'); }
+      if(Math.round(iniPlan*100)!==Math.round(v*100)){ warn.style.display='block'; warn.textContent='La diferencia es de '+fmt(Math.abs(d))+'. Verifica el comprobante y corrige la solicitud antes de aprobar.'; }
       else { warn.style.display='none'; }
     }); }
   },60);
@@ -181,6 +181,10 @@ async function _aprAprobarConfirm(credId){
       toast('Cambiaste los datos de la inicial. Revísalos y confirma de nuevo.','info'); return;
     }
   } else instante = relojPagasi.marca(Date.now());
+  if(c.ini!=null && Math.round(monto*100)!==Math.round(Number(c.ini)*100)){
+    toast('La inicial recibida difiere del plan. Verifica el comprobante y corrige la solicitud antes de aprobar.','error');
+    return;
+  }
   var nombreUser = (S.currentUser&&S.currentUser.nombre)||'Admin';
   c.estado = 'activo';
   c.aprobadoEn = instante.iso;

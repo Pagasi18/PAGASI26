@@ -442,13 +442,14 @@ function _wzClose(){
   var ov = document.getElementById('wz-overlay');
   if(ov) ov.style.display = 'none';
   document.body.style.overflow = '';
+  window._wzBaseEdicion = null;
   window._wzEditando = null; // limpiar modo edición al cerrar
   if(typeof placaDosFijar==='function') placaDosFijar('wz_placa', null);
   if(typeof pgMobileWizardClosed==='function')pgMobileWizardClosed();
 }
 
 function _wzRender(motoId){
-  sincronizarInventarioConCreditos({save:true});
+  if(!window._wzEditando) sincronizarInventarioConCreditos({save:true});
   var ov = document.getElementById('wz-overlay');
   var motosDisp = S.motos.filter(function(m){ return !m.eliminado && m.estado==='disponible'; });
   // Al editar, la moto del credito ya esta "financiada" y se caia de la lista: el selector
@@ -881,6 +882,7 @@ function _wzRender(motoId){
   if(WZ.step===3 && _motoPre){
     setTimeout(function(){
       var sel = document.getElementById('wz_moto_inv');
+      if(window._wzEditando && sel && sel.options && !Array.from(sel.options).some(function(o){return o.value===String(_motoPre);})) return;
       if(sel) { sel.value = _motoPre; _wzPickMotoInv(sel); }
     }, 60);
   }
@@ -1724,12 +1726,27 @@ function _wzPickMotoInv(sel){
   var opt = sel.options[sel.selectedIndex];
   var precio = parseFloat(opt.getAttribute('data-precio')||0);
   var moto = S.motos.find(function(m){ return String(m.id)===String(sel.value); });
+  // Volver al paso 3 no es escoger una unidad diferente. La ficha de inventario
+  // puede tener el precio o los identificadores anteriores a la corrección.
+  var base = window._wzBaseEdicion;
+  var mismaVenta = _credEdPlaca && base && base.id===_credEdPlaca.id && String(base.motoId)===String(sel.value);
+  if(mismaVenta){
+    var origen = _mismaMoto ? WZ : base;
+    precio = parseFloat(origen.precioBaseReal || origen.precio || precio);
+    if(moto){
+      moto = Object.assign({},moto);
+      ['vin','marca','color','anio','serialMotor','serialChasis','gpsNum'].forEach(function(k){
+        if(origen[k]) moto[k]=origen[k];
+      });
+      moto.modelo = origen.motoModelo || base.modelo || moto.modelo;
+    }
+  }
   var catSel = document.getElementById('wz_moto_cat');
   if(catSel) catSel.value = '';
   var pInp = document.getElementById('wz_precio');
   if(pInp){ pInp.value = precio; }
   WZ.precio = precio;
-  _wzActualizarPrecioBaseDesdePrecio();
+  if(!mismaVenta || !_mismaMoto) _wzActualizarPrecioBaseDesdePrecio();
   WZ.motoInvId = sel.value;
   WZ.motoModelo = moto ? moto.modelo : opt.text.split(' —')[0].trim();
   // La moto del inventario ya esta en una sede: si no se eligio ninguna, se propone esa
@@ -2789,6 +2806,7 @@ function _wzFilasCatalogo(r){
 var _WZ_CAMPOS_SENSIBLES = [
   {k:'modelo',      et:'Modelo de la moto',  num:false},
   {k:'precio',      et:'Precio',             num:true},
+  {k:'precioBaseReal', et:'Precio base de la compra', num:true},
   {k:'ini',         et:'Inicial',            num:true},
   {k:'fin',         et:'Monto financiado',   num:true},
   {k:'total',       et:'Total a pagar',      num:true},
@@ -2817,7 +2835,7 @@ function _wzDiffSensible(actual, upd){
       var na = parseFloat(a), nb = parseFloat(b);
       na = isFinite(na) ? na : 0;
       nb = isFinite(nb) ? nb : 0;
-      iguales = Math.abs(na - nb) < 0.01;
+      iguales = Math.round(na*100) === Math.round(nb*100);
       a = na; b = nb;
     } else {
       a = (a==null?'':String(a)).trim();
@@ -2835,15 +2853,6 @@ function _wzDiffSensible(actual, upd){
     }
   });
   return out;
-}
-
-// La inicial que de verdad se cobro en este credito (misma condicion que usan Pagos,
-// la auditoria de iniciales y el arranque del app).
-function _wzInicialCobrada(credId){
-  var esIni = function(p){ return p.esInicial || p.tipoOperacion==='inicial_credito' || (p.concepto && String(p.concepto).indexOf('Inicial · ')===0); };
-  return (S.pagos||[]).filter(function(p){
-    return p && !p.eliminado && p.cred===credId && p.estado==='confirmado' && esIni(p);
-  }).reduce(function(a,p){ return a + (parseFloat(p.monto)||0); }, 0);
 }
 
 // Lo que de verdad se cobro de inicial en este credito, para mostrarlo al editar.
@@ -2873,86 +2882,19 @@ function _wzInicialRealHTML(credId){
   return '<div class="wz-card">'
     + '<div class="wz-card-h"><span>Inicial ya cobrada</span></div>'
     + cuerpo
-    + '<div style="font-size:11px;color:var(--ink3);margin-top:8px;line-height:1.5">Esto es lo que entró de verdad. Si cambias la inicial del plan, al guardar se te ofrece corregir este pago; la fecha o la cuenta se corrigen en <b>Cobranza</b>, sobre ese pago.</div>'
+    + '<div style="font-size:11px;color:var(--ink3);margin-top:8px;line-height:1.5">Estos importes figuran en <b>Cobranza</b>. Solo Administración puede corregirlos con el comprobante. Antes de guardar verás los cambios del pago, del depósito y de la compra.</div>'
     + '</div>';
 }
 
-// Al editar un credito y cambiar la inicial del plan, el pago de la inicial ya
-// registrado (y su movimiento en la cuenta) se quedaban con la cifra vieja: el credito
-// decia $420 y el pago seguia en $497 (M-041, 28-sep-2026). El aviso mandaba a
-// Cobranza, pero lo natural es arreglarlo aqui. Si hay UN solo pago inicial confirmado y
-// no coincide con la cifra nueva, se pregunta y se corrigen el pago y su movimiento;
-// con varios pagos iniciales se sigue mandando a Cobranza, que ahi se ven uno por uno.
-function _wzOfrecerCorregirInicial(credId, iniAntes, iniNueva){
-  try{
-    iniAntes = parseFloat(iniAntes)||0; iniNueva = parseFloat(iniNueva)||0;
-    if(Math.abs(iniAntes - iniNueva) < 0.01) return false;
-    var esIni = function(p){ return p.esInicial || p.tipoOperacion==='inicial_credito' || (p.concepto && String(p.concepto).indexOf('Inicial · ')===0); };
-    var pagos = (S.pagos||[]).filter(function(p){ return p && !p.eliminado && p.cred===credId && p.estado==='confirmado' && esIni(p); });
-    if(pagos.length > 1){ if(typeof toast==='function') toast('Este crédito tiene '+pagos.length+' pagos de inicial: revísalos en Cobranza','info'); return false; }
-    if(!pagos.length) return false;
-    var p = pagos[0], montoPago = parseFloat(p.monto)||0;
-    if(Math.abs(montoPago - iniNueva) < 0.01) return false;
-    var M = function(v){ return (typeof fmt==='function') ? fmt(v) : ('$'+(parseFloat(v)||0).toFixed(2)); };
-    if(typeof isAdminUser==='function' && !isAdminUser()){
-      if(typeof toast==='function') toast('El plan quedó en '+M(iniNueva)+' pero el pago de la inicial registrado dice '+M(montoPago)+': solo un administrador puede corregir ese pago','info');
-      return false;
-    }
-    var ok = confirm('INICIAL DE '+credId+'\n\n'
-      + 'El plan ahora dice '+M(iniNueva)+', pero el pago de la inicial registrado el '+(p.fecha||'—')+' en '+(p.metodo||p.cuenta||'la cuenta')+' dice '+M(montoPago)+'.\n\n'
-      + '¿El cliente pagó de verdad '+M(iniNueva)+'?\n\n'
-      + 'Aceptar  = corregir el pago y su movimiento en la cuenta a '+M(iniNueva)+'\n'
-      + 'Cancelar = dejar el pago en '+M(montoPago)+' (se puede corregir en Cobranza)');
-    if(!ok) return false;
-    var quien = (S.currentUser&&S.currentUser.nombre)||'Admin', cuando = new Date().toISOString();
-    p.montoAnterior = montoPago; p.monto = iniNueva; p.editadoPor = quien; p.editadoEn = cuando; p.editadoDesde = 'credito';
-    if(typeof DB!=='undefined' && DB && DB.savePago) DB.savePago(p);
-    var movs = 0;
-    (S.movimientos||[]).forEach(function(m){
-      if(!m || m.eliminado || m.conceptoPago !== p.id) return;
-      m.montoAnterior = parseFloat(m.monto)||0; m.monto = iniNueva; m.editadoPor = quien; m.editadoEn = cuando;
-      if(typeof DB!=='undefined' && DB && DB.saveMovimiento) DB.saveMovimiento(m);
-      movs++;
-    });
-    if(typeof recalcularCreditoDesdePagos==='function') recalcularCreditoDesdePagos(credId);
-    if(typeof logActividad==='function') logActividad('inicial_corregida','creditos',String(credId),{antes:montoPago, ahora:iniNueva, pago:p.id, movimientos:movs});
-    if(typeof toast==='function') toast('Inicial corregida a '+M(iniNueva)+': el pago'+(movs?' y el movimiento en '+(p.metodo||p.cuenta||'la cuenta'):'')+' ya coinciden con el plan','success');
-    return true;
-  }catch(e){ console.warn('corregir inicial al editar:', e && e.message); return false; }
+function _wzConfirmarCambios(difs, credId, avisos){
+  var v = function(x){ return (x===''||x==null) ? '(sin dato)' : String(x); };
+  var lineas = ['Revisa los cambios de '+credId, ''];
+  difs.forEach(function(d){ lineas.push(d.etiqueta+'   '+v(d.antes)+' → '+v(d.ahora)); });
+  if(avisos && avisos.length) lineas.push('',avisos.join('\n'));
+  lineas.push('','Confirma solo si coincide con los soportes. Al cancelar no se guardará ningún cambio.');
+  return window.confirm(lineas.join('\n'));
 }
 
-function _wzConfirmarCambios(difs, credId){
-  var v = function(x){ return (x===''||x===null||x===undefined) ? '(vacio)' : String(x); };
-  var L = ['CREDITO ' + credId, '', 'Al guardar se van a modificar estos datos:', ''];
-  difs.forEach(function(d){
-    L.push('  ' + d.etiqueta);
-    L.push('      antes:  ' + v(d.antes));
-    L.push('      ahora:  ' + v(d.ahora));
-    L.push('');
-  });
-  // Si cambia la inicial del plan y ya hay una cobrada, hay que decirlo: ese dinero
-  // entro de verdad a una cuenta y NO se toca desde aqui (punto 15, 22-sep-2026).
-  var _cambiaIni = difs.some(function(d){ return d.etiqueta==='Inicial'; });
-  if(_cambiaIni){
-    var _cob = _wzInicialCobrada(credId);
-    if(_cob > 0){
-      L.push('OJO CON LA INICIAL:');
-      L.push('  ya hay ' + (typeof fmt==='function' ? fmt(_cob) : _cob) + ' cobrados y registrados en una cuenta.');
-      L.push('  Al guardar te voy a preguntar si ese pago tambien se corrige a la cifra nueva.');
-      L.push('  (Si prefieres, el pago se corrige aparte en Cobranza → el pago inicial.)');
-      L.push('');
-    }
-  }
-  L.push('Si no cambiaste estos campos a proposito, cancela y avisa.');
-  L.push('');
-  L.push('Aceptar  = guardar con estos cambios');
-  L.push('Cancelar = no guardar nada y volver al formulario');
-  return window.confirm(L.join('\n'));
-}
-
-// ── Guardar solicitud ──
-// Cuentas para el cobro de la inicial: arranca en "— Elegir cuenta —" (antes venia
-// elegida la primera de la lista y la inicial quedaba anotada ahi; punto 8, 19-sep)
 // La inicial la recibe el concesionario, directo del cliente (Adam, 12-nov-2026): viene elegido así. Las cuentas de
 // Pagasi quedan en la lista para el caso raro en que el cliente le pague la inicial a Pagasi.
 function _wzIniMetodoOpts(){
@@ -3005,6 +2947,8 @@ async function _wzGuardar(){
   // Antes de crear catálogo, cliente, moto o reservar números. La solicitud y
   // todos sus registros automáticos quedan fechados con una sola lectura.
   var selloVenta, solicitud = WZ, editando = window._wzEditando;
+  var baseEdicion = window._wzBaseEdicion, usuarioEdicion = S.currentUser && S.currentUser.uid;
+  if(editando && window._wzGuardandoEdicion) return;
   if(db || auth){
     selloVenta = await relojPagasi.paraVenta(btn);
     if(!selloVenta || solicitud!==WZ || window._wzEditando!==editando || !btn || !btn.isConnected ||
@@ -3013,6 +2957,7 @@ async function _wzGuardar(){
     // Simulador sin base de datos.
     selloVenta = relojPagasi.marca(Date.now());
   }
+  if(editando && window._wzGuardandoEdicion) return;
   if(btn){ btn.textContent='Guardando...'; btn.disabled=true; }
 
   // ── Si se eligió "Agregar nueva moto al catálogo" en el wizard, guardarla primero ──
@@ -3033,14 +2978,18 @@ async function _wzGuardar(){
     var _wzNewCatId = CATALOGO.length ? Math.max.apply(null,CATALOGO.map(function(c){return c.id||0;}))+1 : 1;
     var _wzCatEntry = {id:_wzNewCatId, modelo:_wzCatModelo, precio:_wzCatPrecio};
     if(_wzCatMarca) _wzCatEntry.marca = _wzCatMarca;
+    if(editando){
+      var catalogoEdicion={antes:CATALOGO.slice(),items:CATALOGO.concat([_wzCatEntry])};
+    } else {
     CATALOGO.push(_wzCatEntry);
     if(db){ db.collection('config').doc('catalogo').set({items:CATALOGO, version:3}).then(function(){ try{localStorage.setItem('pagasi_catalogo_config',JSON.stringify(CATALOGO));localStorage.setItem('pagasi_catalogo_ver','2');}catch(e){} }).catch(function(){}); }
+    }
     WZ.motoModelo = _wzCatModelo;
     WZ.precio = _wzCatPrecio;
     if(_wzCatMarca) WZ.marca = _wzCatMarca;
     var _pInp = document.getElementById('wz_precio');
     if(_pInp) _pInp.value = _wzCatPrecio;
-    toast('Moto agregada al catálogo: '+_wzCatModelo,'success');
+    if(!editando) toast('Moto agregada al catálogo: '+_wzCatModelo,'success');
   }
 
   // Leer concesionario seleccionado en el último paso (si existe)
@@ -3049,8 +2998,13 @@ async function _wzGuardar(){
     WZ.concesionarioId = _selConc.value;
   }
 
+  if(editando && !(parseFloat(WZ.precioBaseReal||WZ.precio)>0)){
+    toast('Revisa el precio de la moto en el paso 3 antes de guardar.','error');
+    if(btn){ btn.textContent='Guardar cambios'; btn.disabled=false; }
+    return;
+  }
   var _wizardDraft = _wzDraftSnapshot();
-  var r = WZ.precio>0 ? getWzPlanConfig() : {mode:'global',precioBaseReal:0,ini:0,fin:0,total:0,cuotaQ:0,totalPagado:0,cuotaM:0,plazo:PLAN.plazo,totalCuotas:PLAN.plazo*2,factor:PLAN.factor,inicialPct:PLAN.inicial,tasaMensual:PLAN.tasaMensual,apy:PLAN.apy,sourcePlan:{plazo:PLAN.plazo, factor:PLAN.factor, inicial:PLAN.inicial, tasaMensual:PLAN.tasaMensual, apy:PLAN.apy}};
+  var r = (editando || WZ.precio>0) ? getWzPlanConfig() : {mode:'global',precioBaseReal:0,ini:0,fin:0,total:0,cuotaQ:0,totalPagado:0,cuotaM:0,plazo:PLAN.plazo,totalCuotas:PLAN.plazo*2,factor:PLAN.factor,inicialPct:PLAN.inicial,tasaMensual:PLAN.tasaMensual,apy:PLAN.apy,sourcePlan:{plazo:PLAN.plazo, factor:PLAN.factor, inicial:PLAN.inicial, tasaMensual:PLAN.tasaMensual, apy:PLAN.apy}};
   if(_wzFaltaCuentaInicial(r.ini)){
     toast('Falta decir dónde pagó el cliente la inicial: vuelve al paso 3','error');
     if(btn){ btn.textContent='Guardar Solicitud'; btn.disabled=false; }
@@ -3063,33 +3017,12 @@ async function _wzGuardar(){
     return;
   }
 
-  // ── Aviso ANTES de escribir nada (punto 16, 22-sep-2026) ──────────────────
-  // Estaba al final, cuando el cliente y la moto YA se habian guardado: el operario
-  // le daba a Cancelar, creia que no habia guardado nada, y quedaban un cliente
-  // repetido y una moto renombrada. Ahora se pregunta primero: si cancela, no se
-  // escribio ni un campo.
-  if(window._wzEditando){
-    var _ediId = window._wzEditando;
-    var _ediCred = (S.creds||[]).find(function(x){ return x.id===_ediId; });
-    if(_ediCred){
-      var _ediUpd = _wzCredPlanFields(r, _ediCred);
-      _ediUpd.precio = WZ.precio || _ediCred.precio || 0;
-      // El modelo no entra aqui: tiene su propia pregunta, mas clara, mas abajo.
-      delete _ediUpd.modelo;
-      var _ediSede = _wzSedeEnEdicion();
-      if(_ediSede !== undefined) _ediUpd.concesionarioId = _ediSede;
-      var _ediDifs = _wzDiffSensible(_ediCred, _ediUpd);
-      if(_ediDifs.length && !_wzConfirmarCambios(_ediDifs, _ediId, _ediCred)){
-        if(btn){ btn.textContent=' Guardar Solicitud'; btn.disabled=false; }
-        return;
-      }
-    }
-  }
-
-  // Crear cliente
-  nextClienteIdAsync().then(function(_nextCliId){
-  if(solicitud!==WZ || window._wzEditando!==editando) return;
-  var cliId = _nextCliId;
+  // Aviso ANTES de escribir nada. En edición se preparan copias del cliente,
+  // del crédito y de la compra. El formulario queda abierto si se cancela.
+  if(editando) window._wzGuardandoEdicion = true;
+  var edicionConfirmada=false;
+  try{
+  var cliId;
   // Verificar si ya existe por selector o por cédula
   var existing = null;
   if(WZ.clienteSel){
@@ -3097,6 +3030,12 @@ async function _wzGuardar(){
   }
   if(!existing){
     existing = S.clientes.find(function(c){ return !c.eliminado && c.cedula && c.cedula.replace(/\s/g,'').toLowerCase()===(WZ.ci||'').replace(/\s/g,'').toLowerCase(); }) || null;
+  }
+  var clienteAntes=existing && Object.assign({},existing);
+  if(editando && existing) existing=Object.assign({},existing);
+  if(!existing){
+    cliId=await nextClienteIdAsync();
+    if(solicitud!==WZ || window._wzEditando!==editando) return;
   }
   if(existing){
     cliId = existing.id;
@@ -3146,7 +3085,7 @@ async function _wzGuardar(){
       existing.web_cerrado_por = (S.currentUser&&(S.currentUser.nombre||S.currentUser.email))||'Admin';
       existing.web_cerrado_en = selloVenta.iso;
     }
-    DB.saveCliente(existing);
+    if(!editando) DB.saveCliente(existing);
   }
 
   var cliente = existing || {
@@ -3210,95 +3149,60 @@ async function _wzGuardar(){
   };
   if(!existing){
     cliente.concesionarioId = (WZ.concesionarioId !== undefined ? WZ.concesionarioId : _concDefaultId());
-    S.clientes.push(cliente);
-    DB.saveCliente(cliente);
+    if(!editando){ S.clientes.push(cliente); DB.saveCliente(cliente); }
   }
   // Programa LC/FT (9-oct-2026): cada cliente que entra a un credito se revisa contra OFAC y
   // ONU, y si es PEP se avisa que falta la aprobacion del Oficial de Cumplimiento. No bloquea.
+  function trasCliente(){
   if(typeof amlTrasGuardarCliente==='function') amlTrasGuardarCliente(cliente);
   if(cliente.pep==='si' && !cliente.pep_aprobadoEn && typeof toast==='function') toast('Cliente PEP: el Oficial de Cumplimiento tiene que aprobarlo (debida diligencia reforzada) antes de firmar','warn');
 
-  // ── Si estamos editando un crédito sin firma, actualizar en lugar de crear ──
-  if(window._wzEditando){
-    var _editId = window._wzEditando;
-    window._wzEditando = null;
-    var _ei = S.creds.findIndex(function(x){ return x.id===_editId; });
-    if(_ei>=0){
-      var _r = getWzPlanConfig();
-      var _finUpd = _wzCredPlanFields(_r, S.creds[_ei]);
+  }
+  if(editando){
+      var _editId = editando;
+      var _base = baseEdicion;
+      if(!_base || _base.id!==editando || !S.creds.some(function(x){return x.id===editando;})){
+        toast('Vuelve a abrir el crédito antes de guardar.','error'); return;
+      }
+      var _finUpd = _wzCredPlanFields(r, _base);
+      var _cambioPrecio = Math.round(_finUpd.precioBaseReal*100)!==Math.round((_base.precioBaseReal||_base.precio||0)*100);
       // ── Resolver la moto de forma consistente (evita renombrar la moto y motos huérfanas) ──
-      var _oldMotoId = S.creds[_ei].motoId||null;
+      var _oldMotoId = _base.motoId||null;
       var _newMotoId = (WZ.motoInvId!=null && String(WZ.motoInvId)!=='') ? WZ.motoInvId : _oldMotoId;
       // (30-nov-2026) Una sola placa. Si en esta edición el crédito pasa a OTRA moto, su placa es la que quedó
       // en la casilla (la de la moto nueva, o vacía): antes, si la moto nueva no tenía placa, el crédito se
       // quedaba con la de la moto anterior. Con la misma moto sigue igual: casilla vacía = no se toca.
-      var _placaAntesCred = S.creds[_ei].placa||'';
+      var _placaAntesCred = _base.placa||'';
       var _motoCambio = String(_newMotoId||'') !== String(_oldMotoId||'');
       var _placaNueva = _motoCambio ? (WZ.placa||'') : (WZ.placa||_placaAntesCred||'');
       var _placaCambio = placaClave(_placaNueva) !== placaClave(_placaAntesCred);
       // ¿La persona decidió algo sobre la placa? La cambió, o escogió una de las dos que ya estaban distintas
       var _placaQuiso = _placaCambio || placaEligio('wz_placa', _placaNueva);
       var _motoRec = _newMotoId ? S.motos.find(function(m){return String(m.id)===String(_newMotoId);}) : null;
-      // El modelo del crédito SIEMPRE se deriva de la moto vinculada (no de WZ, que puede
-      // arrastrar un valor viejo). Así el "nombre de la moto" del crédito nunca se despega
-      // de la moto real de inventario.
-      var _modeloFinal = _motoRec ? (_motoRec.modelo||S.creds[_ei].modelo||'') : (S.creds[_ei].modelo||WZ.motoModelo||'');
-      // ...pero si en el paso 3 eligieron OTRO modelo, no se puede tirar el cambio a la
-      // basura en silencio: la pantalla lo aceptaba, el aviso decia "actualizado
-      // correctamente" y el credito se quedaba con el nombre viejo (le paso a una
-      // vendedora el 22-sep-2026). O la unidad se cargo mal al inventario y hay que
-      // corregirla, o no es esa moto: se pregunta y se dice en que quedo.
-      var _modeloPedido = String(WZ.motoModelo||'').trim();
-      if(_motoRec && _modeloPedido && _modeloPedido !== String(_modeloFinal||'').trim()){
-        var _puedeMotos = (typeof hasModuleAccess==='function') ? hasModuleAccess('motos') : true;
-        var _ok = _puedeMotos && confirm(
-          'MOTO '+motoNum(_motoRec)+' DE ESTE CRÉDITO\n\n'
-          + 'En el inventario está registrada como:\n   '+(_modeloFinal||'(sin modelo)')+'\n\n'
-          + 'En la pantalla elegiste:\n   '+_modeloPedido+'\n\n'
-          + '¿Esa misma unidad física es en realidad una "'+_modeloPedido+'"?\n\n'
-          + 'Aceptar  = corregir el modelo de la moto '+motoNum(_motoRec)+' y del crédito\n'
-          + 'Cancelar = dejarlo como está (si el cliente se llevó otra moto, elige la\n'
-          + '                  unidad correcta en "Moto del inventario")');
-        if(_ok){
-          var _modeloAntes = _motoRec.modelo||'';
-          _motoRec.modelo = _modeloPedido;
-          _motoRec.modeloAnterior = _modeloAntes;
-          _motoRec.modeloCorregidoPor = (S.currentUser&&S.currentUser.nombre)||'Admin';
-          _motoRec.modeloCorregidoEn = new Date().toISOString();
-          _motoRec.modeloCorregidoDesde = _editId;
-          if(DB && DB.saveMoto) DB.saveMoto(_motoRec);
-          if(typeof logActividad==='function') logActividad('moto_modelo_corregido','motos',String(_motoRec.id),{antes:_modeloAntes, ahora:_modeloPedido, credito:_editId});
-          _modeloFinal = _modeloPedido;
-          toast('Moto '+motoNum(_motoRec)+': '+(_modeloAntes||'(sin modelo)')+' → '+_modeloPedido,'success');
-        } else {
-          toast(!_puedeMotos
-            ? 'No tienes permiso para corregir el modelo de una moto: el crédito sigue con "'+_modeloFinal+'"'
-            : 'El crédito sigue con "'+_modeloFinal+'", que es el modelo de la moto '+motoNum(_motoRec), 'info');
-        }
-      }
+      var _modeloFinal = EdicionCredito.validarModelo(_motoRec, WZ.motoModelo, _base.modelo);
       var _upd = {
-        cli: WZ.nom||(existing&&existing.nombre)||S.creds[_ei].cli||'',
+        cli: WZ.nom||(existing&&existing.nombre)||_base.cli||'',
         // Sin esto, el cliente que se acababa de crear al editar quedaba suelto: el
         // credito seguia apuntando al viejo (punto 16, 22-sep-2026).
-        clienteId: (existing && existing.id) || cliId || S.creds[_ei].clienteId || '',
+        clienteId: (existing && existing.id) || cliId || _base.clienteId || '',
         modelo: _modeloFinal,
         motoId: _newMotoId,
         // al enlazar la moto se quita la marca de "sin moto" (revisado el 22-sep-2026)
-        motoPendiente: _newMotoId ? false : (S.creds[_ei].motoPendiente||false),
+        motoPendiente: _newMotoId ? false : (_base.motoPendiente||false),
         // si la edicion cambia de moto, esta solicitud ya no creo la que queda apuntada
         motoCreadaEnSolicitud: (String(_newMotoId||'') === String(_oldMotoId||''))
-          ? (S.creds[_ei].motoCreadaEnSolicitud || false) : false,
-        marca: WZ.marca||S.creds[_ei].marca||'',
-        vin: WZ.vin||S.creds[_ei].vin||'',
-        color: WZ.color||S.creds[_ei].color||'',
-        anio: WZ.anio||S.creds[_ei].anio||'',
+          ? (_base.motoCreadaEnSolicitud || false) : false,
+        marca: WZ.marca||(_motoCambio ? (_motoRec && _motoRec.marca) : _base.marca)||'',
+        vin: WZ.vin||(_motoCambio ? (_motoRec && _motoRec.vin) : _base.vin)||'',
+        color: WZ.color||(_motoCambio ? (_motoRec && _motoRec.color) : _base.color)||'',
+        anio: WZ.anio||(_motoCambio ? (_motoRec && _motoRec.anio) : _base.anio)||'',
         placa: _placaNueva,
         // si se reemplaza una placa que ya tenía, queda anotada la anterior
         ...((_placaCambio && placaClave(_placaAntesCred)) ? placaRastro(_placaAntesCred, 'Editar solicitud') : {}),
-        serialMotor: WZ.serialMotor||S.creds[_ei].serialMotor||'',
-        serialChasis: WZ.serialChasis||S.creds[_ei].serialChasis||'',
-        gpsNum: WZ.gpsNum||S.creds[_ei].gpsNum||'',
-        precio: WZ.precio||S.creds[_ei].precio||0,
+        serialMotor: WZ.serialMotor||(_motoCambio ? (_motoRec && _motoRec.serialMotor) : _base.serialMotor)||'',
+        serialChasis: WZ.serialChasis||(_motoCambio ? (_motoRec && _motoRec.serialChasis) : _base.serialChasis)||'',
+        gpsNum: WZ.gpsNum||(_motoCambio ? (_motoRec && _motoRec.gpsNum) : _base.gpsNum)||'',
+        precio: _cambioPrecio ? _finUpd.precioBaseReal : (_base.precio||WZ.precio||0),
         precioBaseReal: _finUpd.precioBaseReal,
         ini: _finUpd.ini,
         fin: _finUpd.fin,
@@ -3313,154 +3217,90 @@ async function _wzGuardar(){
         tasaMensual: _finUpd.tasaMensual,
         planModo: _finUpd.planModo,
         plan: _finUpd.plan,
-        uso_moto: WZ.uso||S.creds[_ei].uso_moto||'',
-        vendedorUid: WZ.vendedorUid||S.creds[_ei].vendedorUid||'',
-        vendedorNombre: WZ.vendedorNombre||S.creds[_ei].vendedorNombre||'',
-        notas: WZ.obs||S.creds[_ei].notas||'',
-        conocio: WZ.conocio||S.creds[_ei].conocio||'',
-        emp_tipo: WZ.emp||S.creds[_ei].emp_tipo||'',
-        viv: WZ.viv||S.creds[_ei].viv||'', tdir: WZ.tdir||S.creds[_ei].tdir||'',
-        estado_ubi: WZ.estado_ubi||S.creds[_ei].estado_ubi||'',
-        ciudad_res: WZ.ciudad_res||S.creds[_ei].ciudad_res||'',
-        dir_det: WZ.dir_det||S.creds[_ei].dir_det||'',
-        dir_q: WZ.dir_q||S.creds[_ei].dir_q||'',
-        empresa: WZ.empresa||S.creds[_ei].empresa||'',
-        cargo: WZ.cargo||S.creds[_ei].cargo||'',
-        ing: WZ.ing||S.creds[_ei].ing||0,
-        ifam: WZ.ifam||S.creds[_ei].ifam||0,
-        ant: WZ.ant||S.creds[_ei].ant||'',
+        uso_moto: WZ.uso||_base.uso_moto||'',
+        vendedorUid: WZ.vendedorUid||_base.vendedorUid||'',
+        vendedorNombre: WZ.vendedorNombre||_base.vendedorNombre||'',
+        notas: WZ.obs||_base.notas||'',
+        conocio: WZ.conocio||_base.conocio||'',
+        emp_tipo: WZ.emp||_base.emp_tipo||'',
+        viv: WZ.viv||_base.viv||'', tdir: WZ.tdir||_base.tdir||'',
+        estado_ubi: WZ.estado_ubi||_base.estado_ubi||'',
+        ciudad_res: WZ.ciudad_res||_base.ciudad_res||'',
+        dir_det: WZ.dir_det||_base.dir_det||'',
+        dir_q: WZ.dir_q||_base.dir_q||'',
+        empresa: WZ.empresa||_base.empresa||'',
+        cargo: WZ.cargo||_base.cargo||'',
+        ing: WZ.ing||_base.ing||0,
+        ifam: WZ.ifam||_base.ifam||0,
+        ant: WZ.ant||_base.ant||'',
         // sin dato queda vacio, no con la mejor respuesta (27-sep-2026)
-        rem: WZ.rem||S.creds[_ei].rem||'',
-        dep: WZ.dep||S.creds[_ei].dep||0,
-        hist: WZ.hist||S.creds[_ei].hist||'',
-        deuda: WZ.deuda||S.creds[_ei].deuda||'',
-        banco: WZ.banco||S.creds[_ei].banco||'',
-        banco_nm: WZ.banco_nm||S.creds[_ei].banco_nm||'',
-        banco_cobro: WZ.banco_cobro||S.creds[_ei].banco_cobro||'',
-        cuenta: WZ.cuenta||S.creds[_ei].cuenta||'',
-        ahorro: WZ.ahorro||S.creds[_ei].ahorro||'',
-        cashea: WZ.cashea||S.creds[_ei].cashea||'no',
-        cashea_nivel: WZ.cashea_nivel||S.creds[_ei].cashea_nivel||'',
-        fiador_tiene: WZ.fiador_tiene ? _wzFiadorValor() : (S.creds[_ei].fiador_tiene||''),
+        rem: WZ.rem||_base.rem||'',
+        dep: WZ.dep||_base.dep||0,
+        hist: WZ.hist||_base.hist||'',
+        deuda: WZ.deuda||_base.deuda||'',
+        banco: WZ.banco||_base.banco||'',
+        banco_nm: WZ.banco_nm||_base.banco_nm||'',
+        banco_cobro: WZ.banco_cobro||_base.banco_cobro||'',
+        cuenta: WZ.cuenta||_base.cuenta||'',
+        ahorro: WZ.ahorro||_base.ahorro||'',
+        cashea: WZ.cashea||_base.cashea||'no',
+        cashea_nivel: WZ.cashea_nivel||_base.cashea_nivel||'',
+        fiador_tiene: WZ.fiador_tiene ? _wzFiadorValor() : (_base.fiador_tiene||''),
         // Al pasarlo a «Sin fiador» el fiador se quita del credito (21-nov-2026)
         ...(WZ.fiador_tiene === 'no'
           ? { fiador_nom:'', fiador_tel:'', fiador_ci:'', fiador_rel:'', fiador_rif:'', fiador_dir:'', fiador_ing:0, fiador_email:'' }
           : {
-        fiador_nom: WZ.fiador_nom||S.creds[_ei].fiador_nom||'',
-        fiador_tel: WZ.fiador_tel||S.creds[_ei].fiador_tel||'',
-        fiador_ci: WZ.fiador_ci||S.creds[_ei].fiador_ci||'',
-        fiador_rel: WZ.fiador_rel||S.creds[_ei].fiador_rel||'',
-        fiador_rif: WZ.fiador_rif||S.creds[_ei].fiador_rif||'',
-        fiador_dir: WZ.fiador_dir||S.creds[_ei].fiador_dir||'',
-        fiador_ing: parseFloat(WZ.fiador_ing)||S.creds[_ei].fiador_ing||0,
-        fiador_email: WZ.fiador_email||S.creds[_ei].fiador_email||'' }),
-        r1n: WZ.r1n||S.creds[_ei].r1n||'', r1ci: WZ.r1ci||S.creds[_ei].r1ci||'',
-        r1t: WZ.r1t||S.creds[_ei].r1t||'',
-        r1r: WZ.r1r||S.creds[_ei].r1r||'', r1obs: WZ.r1obs||S.creds[_ei].r1obs||'',
-        r2n: WZ.r2n||S.creds[_ei].r2n||'', r2ci: WZ.r2ci||S.creds[_ei].r2ci||'',
-        r2t: WZ.r2t||S.creds[_ei].r2t||'',
-        r2r: WZ.r2r||S.creds[_ei].r2r||'', r2obs: WZ.r2obs||S.creds[_ei].r2obs||'',
-        documentos: (Array.isArray(WZ.documentos)&&WZ.documentos.length)?WZ.documentos:(S.creds[_ei].documentos||[]),
-        docsCount: (Array.isArray(WZ.documentos)?WZ.documentos.length:(S.creds[_ei].docsCount||0)),
-        impresion: WZ.impresion||S.creds[_ei].impresion||'',
-        cashea_estado: WZ.cashea_estado||S.creds[_ei].cashea_estado||'',
-        cashea_deuda: WZ.cashea_deuda||S.creds[_ei].cashea_deuda||'',
-        cashea_monto: WZ.cashea_monto||S.creds[_ei].cashea_monto||0,
-        cashea_cuotas_pend: WZ.cashea_cuotas_pend||S.creds[_ei].cashea_cuotas_pend||0,
-        cashea_obs: WZ.cashea_obs||S.creds[_ei].cashea_obs||'',
-        ..._casheaExtraDatos(S.creds[_ei]),
-        ..._perfilExtraDatos(S.creds[_ei]),
-        score: WZ.score||S.creds[_ei].score||0,
-        concesionarioId: WZ.concesionarioId||S.creds[_ei].concesionarioId||'',
-        f1: WZ.f1||S.creds[_ei].f1||'',
-        f2: WZ.f2||S.creds[_ei].f2||'',
-        f3: WZ.f3||S.creds[_ei].f3||'',
-        f4: WZ.f4||S.creds[_ei].f4||'',
-        f5: WZ.f5||S.creds[_ei].f5||'',
+        fiador_nom: WZ.fiador_nom||_base.fiador_nom||'',
+        fiador_tel: WZ.fiador_tel||_base.fiador_tel||'',
+        fiador_ci: WZ.fiador_ci||_base.fiador_ci||'',
+        fiador_rel: WZ.fiador_rel||_base.fiador_rel||'',
+        fiador_rif: WZ.fiador_rif||_base.fiador_rif||'',
+        fiador_dir: WZ.fiador_dir||_base.fiador_dir||'',
+        fiador_ing: parseFloat(WZ.fiador_ing)||_base.fiador_ing||0,
+        fiador_email: WZ.fiador_email||_base.fiador_email||'' }),
+        r1n: WZ.r1n||_base.r1n||'', r1ci: WZ.r1ci||_base.r1ci||'',
+        r1t: WZ.r1t||_base.r1t||'',
+        r1r: WZ.r1r||_base.r1r||'', r1obs: WZ.r1obs||_base.r1obs||'',
+        r2n: WZ.r2n||_base.r2n||'', r2ci: WZ.r2ci||_base.r2ci||'',
+        r2t: WZ.r2t||_base.r2t||'',
+        r2r: WZ.r2r||_base.r2r||'', r2obs: WZ.r2obs||_base.r2obs||'',
+        documentos: (Array.isArray(WZ.documentos)&&WZ.documentos.length)?WZ.documentos:(_base.documentos||[]),
+        docsCount: (Array.isArray(WZ.documentos)?WZ.documentos.length:(_base.docsCount||0)),
+        impresion: WZ.impresion||_base.impresion||'',
+        cashea_estado: WZ.cashea_estado||_base.cashea_estado||'',
+        cashea_deuda: WZ.cashea_deuda||_base.cashea_deuda||'',
+        cashea_monto: WZ.cashea_monto||_base.cashea_monto||0,
+        cashea_cuotas_pend: WZ.cashea_cuotas_pend||_base.cashea_cuotas_pend||0,
+        cashea_obs: WZ.cashea_obs||_base.cashea_obs||'',
+        ..._casheaExtraDatos(_base),
+        ..._perfilExtraDatos(_base),
+        score: WZ.score||_base.score||0,
+        concesionarioId: _wzSedeEnEdicion()||_base.concesionarioId||'',
+        f1: WZ.f1||_base.f1||'',
+        f2: WZ.f2||_base.f2||'',
+        f3: WZ.f3||_base.f3||'',
+        f4: WZ.f4||_base.f4||'',
+        f5: WZ.f5||_base.f5||'',
         // Solo wizardDraft: guardarlo ademas en wizardData duplicaba el peso
         // del credito en Firestore (el lector acepta cualquiera de los dos)
         wizardDraft: _wizardDraft
       };
-      // El aviso de cambios ya se pregunto al principio de _wzGuardar, ANTES de tocar
-      // el cliente y la moto (punto 16). Aqui ya no se pregunta: seria la segunda vez.
-      // Actualizar cliente si hay datos nuevos
       if(existing && WZ.nom){
-        var _cliUpd = {};
-        if(WZ.nom) _cliUpd.nombre = WZ.nom;
-        if(WZ.ci) _cliUpd.cedula = WZ.ci;
-        if(WZ.tel) _cliUpd.tel = WZ.tel;
-        if(WZ.wa) _cliUpd.wa = WZ.wa;
-        if(WZ.email) _cliUpd.email = WZ.email;
-        if(WZ.emp) _cliUpd.emp = WZ.emp;
-        if(WZ.ing) _cliUpd.ing = WZ.ing;
-        if(Object.keys(_cliUpd).length && DB.updateCliente) DB.updateCliente(existing.id, _cliUpd);
-        else if(Object.keys(_cliUpd).length){ Object.assign(existing, _cliUpd); DB.saveCliente(existing); }
+        if(WZ.emp) cliente.emp=WZ.emp;
+        if(WZ.ing) cliente.ing=WZ.ing;
       }
-      var _iniAntes = parseFloat(S.creds[_ei].ini)||0;
-      Object.assign(S.creds[_ei], _upd);
-      DB.updateCred(_editId, _upd);
-      // La moto va donde va su crédito. 23-sep-2026, Adam viendo Concesionarios:
-      // "EMPIRE Bello Monte 2 motos y 1 solo crédito... imposible, cada moto está
-      // ligada a un crédito". M-004 se creó en una sede y después se le cambió a
-      // BERA TRINIDAD: el crédito se mudó y su moto se quedó en la sede de antes. Una
-      // sede quedaba con una moto que no es suya y la otra con un crédito sin moto.
-      _wzMoverMotoConElCredito(S.creds[_ei]);
-      // ── Re-vincular la moto para no dejarla huérfana ni con el cliente viejo ──
-      // (el guardado de edición hacía return sin tocar la moto: si cambiaba el motoId,
-      // la moto vieja quedaba con creditoId colgando = huérfana / "disponible").
-      try{
-        var _credEstado = S.creds[_ei].estado;
-        var _credActivo = (_credEstado==='activo' || _credEstado==='mora');
-        var _cliNombre = S.creds[_ei].cli || '';
-        if(_oldMotoId && String(_oldMotoId)!==String(_newMotoId)){
-          var _omi = S.motos.findIndex(function(x){return String(x.id)===String(_oldMotoId);});
-          if(_omi>=0 && String(S.motos[_omi].creditoId||'')===String(_editId)){
-            S.motos[_omi].estado='disponible'; S.motos[_omi].cliente=null; S.motos[_omi].creditoId=null;
-            DB.saveMoto(S.motos[_omi]);
-          }
-        }
-        if(_newMotoId){
-          var _nmi = S.motos.findIndex(function(x){return String(x.id)===String(_newMotoId);});
-          if(_nmi>=0){
-            // No robarle la moto a OTRO credito activo: si ya esta asignada a
-            // otro cliente vigente, avisamos y no la reasignamos.
-            var _motoDeOtro = S.creds.some(function(x){
-              return x.id!==_editId && !x.eliminado
-                && x.estado!=='cancelado' && x.estado!=='recuperado' && x.estado!=='recuperada'
-                && String(x.motoId)===String(_newMotoId);
-            });
-            if(_motoDeOtro){
-              alert('⚠️ Esa moto ya está asignada a otro crédito activo.\n\n'
-                  + 'No se cambió la moto de este crédito para no quitársela al otro cliente. '
-                  + 'Verifica el número de moto.');
-            } else {
-              S.motos[_nmi].creditoId=_editId;
-              S.motos[_nmi].cliente=_cliNombre;
-              if(_credActivo && S.motos[_nmi].estado!=='financiada') S.motos[_nmi].estado='financiada';
-              DB.saveMoto(S.motos[_nmi]);
-            }
-          }
-        }
-      }catch(_e){ console.warn('re-vinculo moto (edit):', _e && _e.message); }
-      // (30-nov-2026) Una sola placa: la que quedó en el crédito va también a la ficha de su moto, con la
-      // anterior anotada. Solo si la persona la cambió o escogió; dos placas que ya estaban distintas y que
-      // nadie tocó se quedan como están.
-      try{
-        if(_placaCambio && typeof logActividad==='function') logActividad('placa_corregida','creditos',String(_editId),{antes:_placaAntesCred, ahora:_placaNueva, desde:'Editar solicitud'});
-        var _placaRes = placaLlevarAMoto(S.creds[_ei], _placaQuiso);
-        if(_placaRes.hecho) toast('Placa '+_placaNueva+': quedó también en la ficha de la moto '+motoNum(_placaRes.moto)+(_placaRes.antes ? ' (antes '+_placaRes.antes+')' : ''),'success');
-        else if(_placaRes.porque==='otros') toast('La placa no se copió a la ficha de la moto '+motoNum(_placaRes.moto)+': esa moto también está en el crédito '+_placaRes.otros.map(function(x){ return x.id; }).join(', ')+'. Revísalo en «Reparar motos».','warn');
-      }catch(_e){ console.warn('placa a la moto (edit):', _e && _e.message); }
-      syncEstadoClientePorCredito && syncEstadoClientePorCredito(_editId);
-      // Si cambio la inicial del plan, el pago registrado se ofrece corregir aqui mismo
-      _wzOfrecerCorregirInicial(_editId, _iniAntes, parseFloat(_upd.ini)||0);
-    }
-    _wzClose();
-    toast('Solicitud actualizada correctamente','success');
-    if(typeof nav==='function') nav('creditos');
-    return;
+      var vigente=function(){return solicitud===WZ && window._wzEditando===editando && window._wzBaseEdicion===_base && (S.currentUser && S.currentUser.uid)===usuarioEdicion;};
+      var guardado=await EdicionCredito.guardar({c:_base,u:_upd,cliente:cliente,clienteAntes:clienteAntes,
+        catalogo:catalogoEdicion,sello:selloVenta,placa:_placaQuiso,vigente:vigente});
+      if(!guardado) return;
+      edicionConfirmada=true;
+      if(vigente()){ _wzClose(); nav('creditos'); }
+      toast('Solicitud actualizada correctamente · '+_editId,'success');
+      trasCliente();
+      if(typeof syncEstadoClientePorCredito==='function') syncEstadoClientePorCredito(_editId);
+      return;
   }
-
+  trasCliente();
   // Crear crédito — ID monotónico (no se recicla aunque haya eliminaciones)
   nextCredIdAsync().then(function(credId){
   if(solicitud!==WZ || window._wzEditando!==editando) return;
@@ -3793,7 +3633,17 @@ async function _wzGuardar(){
     if(btn){ btn.textContent='Guardar Solicitud'; btn.disabled=false; }
     if(typeof window!=='undefined') window._saveMEnCurso = false;
   });
-  }); // end nextClienteIdAsync
+  }catch(e){
+    if(edicionConfirmada) toast('La edición se guardó. Recarga la página para actualizar la vista.','info');
+    else if(editando && typeof EdicionCredito!=='undefined') EdicionCredito.error(e);
+    else { console.error('Guardar solicitud',e); toast('No se pudo completar la solicitud. Revisa la conexión.','error'); }
+    if(btn){ btn.textContent='Guardar Solicitud'; btn.disabled=false; }
+  }finally{
+    if(editando){
+      window._wzGuardandoEdicion=false;
+      if(btn){ btn.textContent='Guardar cambios'; btn.disabled=false; }
+    }
+  }
 }
 
 // ══════════════════════════════════════════
@@ -4127,6 +3977,7 @@ function _credVendedorNota(){
 
 function openEditCred(credId){
   var c = S.creds.find(function(x){return x.id===credId;}); if(!c) return;
+  c=Object.assign({},c);
   setMicon('editar'); $('mtt').textContent='Editar Crédito'; $('msb').textContent=c.id+' · '+c.cli;
   $('modal-box').className='modal';
   $('mbd').innerHTML = '<div class="fgr c1" style="gap:9px">'
@@ -4150,7 +4001,7 @@ function openEditCred(credId){
     +'<select class="fs" id="ec_vendedor" onchange="_credVendedorNota()"'+(_credPuedeCambiarVendedor()?'':' disabled')+'>'+_credVendedorOpts(c)+'</select>'
     +'<div id="ec_vendedor_nota" style="font-size:10.5px;color:var(--ink3);margin-top:4px;line-height:1.45"></div></div>'
     +'<div class="fgr" style="gap:8px">'
-    +'<div class="fg"><label>Fecha de inicio</label><input class="fi" id="ec_fecha" type="date" value="'+(c.fecha||'')+'"></div>'
+    +'<div class="fg"><label>Fecha de inicio</label><input class="fi" id="ec_fecha" type="date" value="'+(c.fecha||'')+'"'+(c.contratoFirmado || _CRED_CERRADO.indexOf(c.estado)>=0 ? ' disabled' : '')+'></div>'
     +'<div class="fg"><label>GPS instalado</label><select class="fs" id="ec_gps"><option value="si" '+(c.gps?'selected':'')+'>Sí</option><option value="no" '+(!c.gps?'selected':'')+'>No</option></select></div>'
     +'</div>'
     +'<div class="fg"><label>Notas del crédito</label><textarea class="fta" id="ec_notas" rows="3">'+(c.notas||'')+'</textarea></div>'
@@ -4178,7 +4029,23 @@ function openEditCred(credId){
       }
     }
     var ci = S.creds.findIndex(function(x){return x.id===credId;});
-    if(ci>=0){ Object.assign(S.creds[ci], upd); DB.updateCred(credId, upd); }
+    if(ci<0) return false;
+    if(c.fecha!==upd.fecha){
+      var guardarActual=S.saveFn, campo=$('ec_fecha');
+      var vigente=function(){return S.saveFn===guardarActual && $('ec_fecha')===campo && campo.value===upd.fecha && $('ov').style.display!=='none';};
+      return (async function(){
+        var sello=db || auth ? await relojPagasi.paraVenta(document.querySelector('#mft .btn-p')) : relojPagasi.marca(Date.now());
+        if(!sello || !vigente()) return false;
+        var ok=await EdicionCredito.guardar({c:c,u:upd,corta:true,sello:sello,vigente:vigente});
+        if(!ok) return false;
+        if(_cambioVend && typeof logActividad==='function') logActividad('vendedor_cambiado','creditos',String(credId),_cambioVend);
+        if(vigente()){ closeM(); nav('creditos'); }
+        toast('Fecha y movimientos actualizados · '+credId,'success');
+        return true;
+      })().catch(function(e){ EdicionCredito.error(e);return false; });
+    }
+    if(db) delete upd.fecha;
+    Object.assign(S.creds[ci], upd); DB.updateCred(credId, upd);
     if(_cambioVend && typeof logActividad==='function') logActividad('vendedor_cambiado','creditos',String(credId),_cambioVend);
     closeM(); nav('creditos');
     toast(_cambioVend ? 'Vendedor cambiado: '+_cambioVend.antes+' → '+_cambioVend.ahora : 'Crédito actualizado','success'); return true;
@@ -4271,7 +4138,7 @@ function editarCredSinFirma(credId){
   if(_CRED_CERRADO.indexOf(String(c.estado||'')) > -1){
     var _comoEsta = { completado:'ya está pagado', cancelado:'está cancelado',
       recuperado:'tiene la moto recuperada', recuperada:'tiene la moto recuperada' }[String(c.estado)];
-    toast('Este crédito '+_comoEsta+': no se le cambia el plan. Puedes corregir estado, cobrador, fecha, GPS y notas.','info');
+    toast('Este crédito '+_comoEsta+': no se le cambia el plan. Puedes corregir estado, cobrador, GPS y notas.','info');
     if(typeof openEditCred==='function') openEditCred(credId);
     return;
   }
@@ -4342,7 +4209,7 @@ function editarCredSinFirma(credId){
   // Plan / precio
   preload.motoModelo    = c.modelo||'';
   preload.motoInvId     = c.motoId||null;
-  preload.precio        = parseFloat(c.precio||0);
+  preload.precio        = parseFloat(c.precio||c.precioBaseReal||0);
   preload['wz_precio']  = preload.precio;
   preload.plazo         = c.plazo||0;
   preload.cuota         = c.cuotaQ||0;
@@ -4474,6 +4341,7 @@ function editarCredSinFirma(credId){
   preload.step = 1;
 
   // Guardar flag y preload ANTES de openAddCred (que resetea WZ)
+  window._wzBaseEdicion = Object.assign({},c);
   window._wzEditando = credId;
   window._wzPreload  = preload;
 
@@ -4502,9 +4370,18 @@ function auditarIniciales(){
     var diff = Math.round((iniPlan-iniPag)*100)/100;
     var flags = [];
     if(!pIni.length) flags.push('sin_pago');
-    if(pIni.length>1) flags.push('duplicado');
+    if(pIni.length>1){
+      var partes=c.inicialPartes||[];
+      var reparto=partes.length===pIni.length && partes.every(function(parte,i){
+        return pIni.some(function(p){
+          return p.parteInicial===(i+1)+' de '+partes.length && (p.cuenta||p.metodo)===parte.cuenta &&
+            Math.round(p.monto*100)===Math.round(parte.monto*100);
+        });
+      });
+      if(!reparto) flags.push('duplicado');
+    }
     if(pIniPend.length) flags.push('pendiente');
-    if(Math.abs(diff)>0.01 && pIni.length) flags.push(diff>0?'falta':'sobra');
+    if(Math.abs(diff)>=0.01 && pIni.length) flags.push(diff>0?'falta':'sobra');
     if(!pIni.length && iniPlan>0) { /* sin_pago ya implica diferencia total */ }
     if(flags.length) rows.push({c:c, iniPlan:iniPlan, iniPag:iniPag, diff:diff, pIni:pIni, pIniPend:pIniPend, flags:flags});
   });
