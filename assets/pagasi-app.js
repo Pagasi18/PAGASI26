@@ -2319,6 +2319,86 @@ function startRealtime(){
   });
 }
 
+// Firestore devuelve readTime incluso si config/plan aún no existe. La consulta
+// usa la sesión del vendedor y los mismos permisos que la carga del plan. Nunca
+// escribe un documento para averiguar la hora ni usa la fecha de edición del plan.
+var relojPagasi = (function(){
+  var base = null, pendiente = null, formato = null;
+  function marca(ms){
+    if(!formato) formato = new Intl.DateTimeFormat('en-GB', {
+      timeZone:'America/Caracas', year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+    });
+    var partes = {};
+    formato.formatToParts(ms).forEach(function(p){ partes[p.type] = p.value; });
+    return { ms:ms, iso:new Date(ms).toISOString(),
+      fecha:partes.year+'-'+partes.month+'-'+partes.day, hora:partes.hour+':'+partes.minute };
+  }
+  function ahora(){
+    if(!base) return null;
+    // performance.now sigue avanzando aunque se cambie el reloj de la computadora.
+    var transcurrido = Math.max(0, Math.floor(performance.now()-base.inicio));
+    return marca(base.ms+transcurrido);
+  }
+  async function consultar(usuario, signal, renovar){
+    var ruta = 'projects/'+FIREBASE_CONFIG.projectId+'/databases/(default)/documents';
+    var doc = ruta+'/config/plan';
+    var token = await usuario.getIdToken(!!renovar);
+    var r = await fetch('https://firestore.googleapis.com/v1/'+ruta+':batchGet', {
+      method:'POST', cache:'no-store', signal:signal,
+      headers:{'Content-Type':'application/json', Authorization:'Bearer '+token},
+      body:JSON.stringify({documents:[doc],mask:{fieldPaths:['diasGracia']}})
+    });
+    if(r.status===401 && !renovar && !signal.aborted) return consultar(usuario,signal,true);
+    if(!r.ok) throw new Error('Hora de Firebase no disponible');
+    var datos = await r.json(), lectura = datos && datos[0];
+    var tiempo = lectura && lectura.readTime;
+    if(!lectura || (lectura.missing!==doc && (!lectura.found || lectura.found.name!==doc)) ||
+       typeof tiempo!=='string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(tiempo)){
+      throw new Error('Lectura de hora incompleta');
+    }
+    var ms = Date.parse(tiempo);
+    if(!Number.isFinite(ms)) throw new Error('Hora de Firebase inválida');
+    return marca(ms);
+  }
+  function sincronizar(){
+    var usuario = auth && auth.currentUser;
+    if(!usuario || !S.currentUser || usuario.uid!==S.currentUser.uid) return Promise.reject(new Error('Sesión no disponible'));
+    if(pendiente && pendiente.uid===usuario.uid) return pendiente.promesa;
+    var control = new AbortController(), timer;
+    var limite = new Promise(function(_, rechazar){
+      timer = setTimeout(function(){ control.abort(); rechazar(new Error('Sin conexión con Firebase')); },8000);
+    });
+    var peticion = {uid:usuario.uid};
+    pendiente = peticion;
+    peticion.promesa = Promise.race([consultar(usuario,control.signal), limite]).then(function(t){
+      if(!auth.currentUser || auth.currentUser.uid!==usuario.uid || !S.currentUser || usuario.uid!==S.currentUser.uid || pendiente!==peticion)
+        throw new Error('Cambió la sesión');
+      base = {ms:t.ms, inicio:performance.now(), uid:usuario.uid};
+      return t;
+    }).finally(function(){ clearTimeout(timer); if(pendiente===peticion) pendiente=null; });
+    return peticion.promesa;
+  }
+  // Consultar de nuevo al guardar, aunque la pestaña lleve días abierta.
+  async function paraVenta(boton){
+    if(boton && boton._verificandoFecha) return null;
+    var texto = boton && boton.textContent;
+    if(boton){ boton._verificandoFecha=true; boton.disabled=true; boton.textContent='Verificando fecha…'; }
+    try{ return await sincronizar(); }
+    catch(e){
+      toast('No se pudo verificar la fecha del servidor. No se guardó nada. Revisa tu conexión y vuelve a intentar.','error');
+      return null;
+    }finally{
+      if(boton){ boton._verificandoFecha=false; boton.disabled=false; boton.textContent=texto; }
+    }
+  }
+  function reciente(){
+    return !!(base && auth && auth.currentUser && base.uid===auth.currentUser.uid && S.currentUser &&
+      S.currentUser.uid===base.uid && performance.now()-base.inicio<30000);
+  }
+  return {sincronizar:sincronizar, ahora:ahora, reciente:reciente, paraVenta:paraVenta, marca:marca};
+})();
+
 // Parsea una fecha 'YYYY-MM-DD' como hora LOCAL (mediodía) para evitar el corrimiento
 // de un día por zona horaria: new Date('2026-06-04') se interpreta como UTC y en VE (UTC-4)
 // retrocede al día anterior. Con mediodía local nunca cambia el día.
@@ -2333,7 +2413,10 @@ function fechaLocalISO(value){
   var d = value ? parseFechaLocal(value) : new Date();
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 }
-function hoyLocalISO(){ return fechaLocalISO(); }
+function hoyLocalISO(){
+  var t = relojPagasi && relojPagasi.ahora();
+  return t ? t.fecha : fechaLocalISO();
+}
 window.parseFechaLocal = parseFechaLocal;
 
 // Cache local específica para motos — evita perder unidades nuevas entre sesiones
@@ -2448,6 +2531,7 @@ var DB = {
       NADA,   // (28-nov-2026) aquí se bajaba config/inventarioOficina para todos; ahora el inventario de oficina lo lee su módulo al abrirlo
       sedesVC ? VACIO : db.collection('gps').get(),
       viaRT ? realtimeBootListo(45000) : NADA,
+      FIREBASE_READY ? relojPagasi.sincronizar().catch(function(){ return null; }) : NADA,
     ]).then(function(snaps){
       // Si la primera bajada por tiempo real no llego completa (una coleccion
       // fallo o pasaron 45 s), se cae a la carga clasica de siempre.
@@ -2576,7 +2660,8 @@ var DB = {
           }
         }
       }catch(e){}
-      calcularMoraAuto();
+      if(!FIREBASE_READY || snaps[16]) calcularMoraAuto();
+      else toast('No se pudo verificar la fecha del servidor. Se conserva la mora registrada hasta recuperar la conexión.','info');
       cargarCuentasBanc();
       cargarEmpresa();
       hideLoader();
@@ -2908,7 +2993,7 @@ function logActividad(action, modulo, target, detalle){
     var id = 'LOG-' + Date.now() + '-' + Math.floor(Math.random()*9999);
     var doc = {
       id: id,
-      timestamp: new Date().toISOString(),
+      timestamp: (relojPagasi.ahora() || {}).iso || new Date().toISOString(),
       uid: S.currentUser.uid || '',
       userName: S.currentUser.nombre || S.currentUser.email || 'Desconocido',
       userEmail: S.currentUser.email || '',
@@ -4228,6 +4313,9 @@ function toast(msg,type='info'){
 (function(){
   function autoMora(){ if(typeof calcularMoraAuto==='function' && S.creds && S.creds.length) calcularMoraAuto(); }
   setInterval(autoMora, 5*60*1000);
+  document.addEventListener('visibilitychange', function(){
+    if(!document.hidden && auth && auth.currentUser && S.currentUser) autoMora();
+  });
 })();
 
 function recargarDesdeFirebase(){

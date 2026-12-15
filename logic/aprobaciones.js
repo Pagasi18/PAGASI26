@@ -142,7 +142,7 @@ function _aprAprobar(credId){
 }
 
 // Confirmar aprobación: cambia estado y registra pago inicial + movimiento.
-function _aprAprobarConfirm(credId){
+async function _aprAprobarConfirm(credId){
   var c = (S.creds||[]).find(function(x){return x.id === credId;});
   if(!c){ toast('Crédito no encontrado','error'); return; }
   if(c.estado !== 'pendiente_revision'){ toast('Este crédito ya no está pendiente','error'); closeM(); return; }
@@ -165,9 +165,25 @@ function _aprAprobarConfirm(credId){
                    vigente: function(){ var o = $('ov'); return !!(o && o.style.display !== 'none' && $('apr_ini_monto')) && c.estado === 'pendiente_revision'; } },
                  function(){ _aprAprobarConfirm(credId); })) return;
   }
+  var instante;
+  if(db || auth){
+    var boton = document.querySelector('#mft button.btn-p');
+    var campo = $('apr_ini_monto');
+    instante = await relojPagasi.paraVenta(boton);
+    if(!instante || !boton || !boton.isConnected || $('ov').style.display==='none' || campo!==$('apr_ini_monto')) return;
+    // Mientras llega la respuesta, otra persona puede haber aprobado la misma solicitud.
+    c = (S.creds||[]).find(function(x){return x.id===credId;});
+    if(!c || c.estado!=='pendiente_revision' || !_aprPuedeDecidir(c) ||
+       (S.pagos||[]).some(function(p){return p && !p.eliminado && p.cred===credId && (p.esInicial || p.tipoOperacion==='inicial_credito');})){
+      toast('La solicitud cambió. Revisa su estado antes de continuar.','error'); closeM(); return;
+    }
+    if(monto!==parseFloat(campo.value) || metodo!==$('apr_ini_metodo').value || ref!==$('apr_ini_ref').value){
+      toast('Cambiaste los datos de la inicial. Revísalos y confirma de nuevo.','info'); return;
+    }
+  } else instante = relojPagasi.marca(Date.now());
   var nombreUser = (S.currentUser&&S.currentUser.nombre)||'Admin';
   c.estado = 'activo';
-  c.aprobadoEn = new Date().toISOString();
+  c.aprobadoEn = instante.iso;
   c.aprobadoPor = nombreUser;
   // El rechazo anterior queda como historia, pero deja de mandar: si no, cualquier
   // restauracion futura devolvia el credito a la cola (revisado el 22-sep-2026)
@@ -180,9 +196,9 @@ function _aprAprobarConfirm(credId){
   }
   if(DB && DB.saveCred) DB.saveCred(c);
   // Registrar la inicial como pago (mismo formato que la creación directa)
-  var pagoIniId = 'PAG-'+Date.now();
+  var pagoIniId = 'PAG-'+instante.ms+'-'+credId;
   var pagoIni = {
-    id:pagoIniId, cli:c.cli, cred:c.id, fecha:(typeof hoyLocalISO==='function'?hoyLocalISO():new Date().toISOString().slice(0,10)),
+    id:pagoIniId, cli:c.cli, cred:c.id, fecha:instante.fecha,
     monto:monto, metodo:metodo, cuenta:metodo, cobrador:nombreUser, referencia:ref,
     estado:'confirmado', tipoOperacion:'inicial_credito', esInicial:true, realizadoPor:nombreUser,
     tasaBs:window._tasaBsGlobal||1, concesionarioId: c.concesionarioId || (typeof _concDefaultId==='function'?_concDefaultId():null)
@@ -190,10 +206,10 @@ function _aprAprobarConfirm(credId){
   S.pagos.push(pagoIni);
   if(DB && DB.savePago) DB.savePago(pagoIni);
   var movIni = {
-    id:'MOV-'+Date.now(), tipo:'deposito', tipoOperacion:'inicial_credito', conceptoPago:pagoIniId,
+    id:'MOV-'+instante.ms+'-'+credId, tipo:'deposito', tipoOperacion:'inicial_credito', conceptoPago:pagoIniId,
     creditoId:c.id, conceptoCredito:c.id, concepto:'Inicial · '+c.cli+' · '+c.id+' ('+(c.modelo||'')+')',
     monto:monto, cuentaDestino:metodo, fecha:pagoIni.fecha, referencia:ref, realizadoPor:nombreUser,
-    hora:new Date().toLocaleTimeString('es-VE',{hour:'2-digit',minute:'2-digit',hour12:false})
+    hora:instante.hora
   };
   S.movimientos.push(movIni);
   if(DB && DB.saveMovimiento) DB.saveMovimiento(movIni);

@@ -69,7 +69,7 @@ PG.reportes = function(){
   const valorInventario=_SMOTOS.filter(m=>!m.eliminado&&m.estado==='disponible').reduce((a,m)=>a+(m.precio||0),0);
 
   // ══════════ SERIE 12 MESES (para proyecciones) ══════════
-  const now = new Date();
+  const now = parseFechaLocal(hoyLocalISO());
   const egresos = egresosTodos.filter(e=>!esEgrInicial(e));
   const serie = [];
   for(let i=11;i>=0;i--){
@@ -101,7 +101,7 @@ PG.reportes = function(){
   const deltaNuev = mAnterior.nuevos>0 ? Math.round((mActual.nuevos-mAnterior.nuevos)/mAnterior.nuevos*100) : (mActual.nuevos>0?100:0);
 
   // Proyección futura 12 meses
-  const hoyTs = Date.now();
+  const hoyTs = now.getTime();
   const MS_QUINCENA = 15*24*60*60*1000;
   const futMeses = [];
   for(let i=1;i<=12;i++){
@@ -158,7 +158,7 @@ PG.reportes = function(){
 
   const meses=[];
   for(let i=5;i>=0;i--){
-    const d=new Date(); d.setMonth(d.getMonth()-i);
+    const d=new Date(now.getFullYear(),now.getMonth()-i,1);
     const lbl=d.toLocaleDateString('es-VE',{month:'short',year:'2-digit'});
     const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     const tot=pagosConf.filter(p=>p.fecha&&p.fecha.startsWith(key)).reduce((a,p)=>a+p.monto,0);
@@ -200,7 +200,7 @@ PG.reportes = function(){
   ];
 
   // ══════════ RENDIMIENTO DE COBRANZA (movido desde el módulo Cobranza) ══════════
-  var _cbHoy = new Date(); _cbHoy.setHours(0,0,0,0);
+  var _cbHoy = new Date(now); _cbHoy.setHours(0,0,0,0);
   var _cbISO = function(d){ return (typeof fechaLocalISO==='function') ? fechaLocalISO(d) : d.toISOString().slice(0,10); };
   var _cbPagosConf = pagosConf; // confirmados (ya filtrados por concesionario)
   // Recuperación por semana (últimas 8 semanas)
@@ -230,12 +230,13 @@ PG.reportes = function(){
   var _rpProxPer = S.rpProxPer || 'diario';
   var _rpGracia = (typeof PLAN!=='undefined' && PLAN.diasGracia!=null) ? PLAN.diasGracia : 5;
   var _rpCobItems = pagosConf.map(function(p){ return { fecha:p.fecha, monto:parseFloat(p.monto||0) }; }).filter(function(x){ return x.fecha; });
+  var _rpHoyISO = _cbISO(now);
   var _rpFutCuotas = [];
   _SCREDS.forEach(function(c){
     if(!c || c.eliminado) return;
     if(!(c.estado==='activo'||c.estado==='mora')) return;
     if(typeof CreditoLedger==='undefined' || !CreditoLedger.generarEstadoCredito) return;
-    var est; try{ est = CreditoLedger.generarEstadoCredito(c, S.pagos, {diasGracia:_rpGracia}); }catch(e){ return; }
+    var est; try{ est = CreditoLedger.generarEstadoCredito(c, S.pagos, {diasGracia:_rpGracia,today:_rpHoyISO}); }catch(e){ return; }
     if(!est || !est.cuotas) return;
     var _mc = parseFloat(c.cuotaQ||c.cuota||0);
     for(var _qi=(est.cuotasPagadas||0); _qi<est.cuotas.length; _qi++){
@@ -243,7 +244,6 @@ PG.reportes = function(){
       if(_q && _q.fechaVence) _rpFutCuotas.push({ fecha:_q.fechaVence, monto:(_q.cargo>0 ? _q.monto : _mc) });   // con cargo extra, la cuota con su cargo
     }
   });
-  var _rpHoyISO = _cbISO(new Date());
   var serieRpCob = (typeof _pgSerie==='function') ? _pgSerie(_rpCobItems, _rpCobPer, 'past') : [];
   var serieRpProx = (typeof _pgSerie==='function') ? _pgSerie(_rpFutCuotas, _rpProxPer, 'future') : [];
   var maxRpCob = Math.max(1, Math.max.apply(null, serieRpCob.map(function(x){return x.tot;}).concat([0])));
@@ -286,7 +286,7 @@ PG.reportes = function(){
     </div>
     <div style="flex:1;min-width:240px;position:relative;z-index:1">
       <div style="font-size:10.5px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;opacity:.85;margin-bottom:4px">Reporte mensual completo</div>
-      <div style="font-size:22px;font-weight:800;letter-spacing:-.5px;margin-bottom:5px;text-transform:capitalize">${new Date().toLocaleDateString('es-VE',{month:'long',year:'numeric'})}</div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:-.5px;margin-bottom:5px;text-transform:capitalize">${now.toLocaleDateString('es-VE',{month:'long',year:'numeric'})}</div>
       <div style="font-size:13px;opacity:.85;line-height:1.5">Genera un reporte ejecutivo con todos los ingresos, egresos, créditos, mora, top cobradores, clientes y más. Listo para imprimir o enviar por email.</div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;position:relative;z-index:1">

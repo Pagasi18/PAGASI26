@@ -50,7 +50,7 @@ PG.creditos = function(){
   const avancePct = cuotasPlanTot>0 ? Math.round(cuotasPagTot/cuotasPlanTot*100) : 0;
 
   // ─── 6. CUOTAS ENTRANTES próximas 4 semanas (cronograma real) ───
-  const ahora = Date.now();
+  const ahora = parseFechaLocal(hoyLocalISO()).getTime();
   const MS_DIA = 24*60*60*1000;
   const MS_QUINCENA = 15*MS_DIA;
   const semanas = [

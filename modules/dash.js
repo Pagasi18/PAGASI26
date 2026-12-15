@@ -47,8 +47,9 @@ PG.dash = function(){
   const gastosMes = _egrMesDash.filter(e=>e.origenAuto!=='compra_moto').reduce((a,e)=>a+(parseFloat(e.monto)||0),0);
   const flujoMes = cuotasCobradasMes - prestadoMes - gastosMes;
   // ── Tarjetas de arriba (diseno B aprobado por Adam, 17-sep-2026) ──
-  const _mesCortoDash = new Date().toLocaleDateString('es-VE',{month:'short'}).replace('.','');
-  const _mesLargoDash = new Date().toLocaleDateString('es-VE',{month:'long'});
+  const _diaDash = parseFechaLocal(hoyLocalISO());
+  const _mesCortoDash = _diaDash.toLocaleDateString('es-VE',{month:'short'}).replace('.','');
+  const _mesLargoDash = _diaDash.toLocaleDateString('es-VE',{month:'long'});
   // el monto grande sin los centimos del mismo tamano, para que quepa al lado el numero de creditos
   const _cartTxt = fmt(cartera), _cartComa = _cartTxt.lastIndexOf(',');
   const _cartEnt = _cartComa > 0 ? _cartTxt.slice(0, _cartComa) : _cartTxt;
@@ -76,7 +77,7 @@ PG.dash = function(){
     else moraReg++;
     try{
       if(typeof CreditoLedger==='undefined' || !CreditoLedger.generarEstadoCredito) throw 0;
-      const est = CreditoLedger.generarEstadoCredito(c, S.pagos, {diasGracia:_graciaKx});
+      const est = CreditoLedger.generarEstadoCredito(c, S.pagos, {diasGracia:_graciaKx,today:_hoyKx});
       let venc = 0, n = 0;
       (est.cuotas||[]).forEach(function(q){ if(q && q.saldo>0.001 && q.fechaVence && q.fechaVence < _hoyKx){ venc += q.saldo; n++; } });
       if(n) moraVencido += venc;
@@ -184,7 +185,7 @@ PG.dash = function(){
       var start=parseFechaLocal(c.fecha);
       var cuotaNum=(c.pagado||0)+1;
       var vence=new Date(start.getTime()+(cuotaNum*15*24*60*60*1000));
-      var diff=Math.round((vence-new Date())/(24*60*60*1000));
+      var diff=Math.round((vence-_diaDash)/(24*60*60*1000));
       return diff<=7 && diff>=-2;
     });
     return prox.length ? prox : _SCREDS.filter(c=>c.estado==='activo').slice(0,5);
@@ -201,7 +202,7 @@ PG.dash = function(){
   const _metCol = i => (_metOrd.length > 4 && i === 3) ? '#94A3B8' : ['#2563EB','#06B06A','#F59E0B','#8B5CF6'][i];
   const _metPct = v => metodoTotalReal > 0 ? Math.round(v/metodoTotalReal*100) : 0;
   // próximas cuotas: la más cercana primero (misma fecha estimada que ya usaba esta tarjeta)
-  const _diasProx = c => { if(!c.fecha) return 999; var st=parseFechaLocal(c.fecha); var v=new Date(st.getTime()+(((c.pagado||0)+1)*15*24*60*60*1000)); return Math.round((v-new Date())/(24*60*60*1000)); };
+  const _diasProx = c => { if(!c.fecha) return 999; var st=parseFechaLocal(c.fecha); var v=new Date(st.getTime()+(((c.pagado||0)+1)*15*24*60*60*1000)); return Math.round((v-_diaDash)/(24*60*60*1000)); };
   const _proxOrd = hoy.slice().sort((a,b)=>_diasProx(a)-_diasProx(b));
   // la cuota que toca de cada crédito, con su cargo extra si lleva (el aceite del 440, 23-nov-2026)
   const _cuotaToca = c => (typeof getCreditoMontoCuota==='function') ? getCreditoMontoCuota(c, (parseInt(c.pagado,10)||0)+1) : (parseFloat(c.cuotaQ||c.cuota)||0);
@@ -306,7 +307,7 @@ PG.dash = function(){
   return`<div class="page">
 
   ${pageBanner(
-    'Panel principal · '+new Date().toLocaleDateString('es-VE',{weekday:'long',year:'numeric',month:'long',day:'numeric'}),
+    'Panel principal · '+_diaDash.toLocaleDateString('es-VE',{weekday:'long',year:'numeric',month:'long',day:'numeric'}),
     'Hola, '+(S.currentUser&&S.currentUser.nombre?S.currentUser.nombre.split(' ')[0]:'')+'!',
     'Resumen general del negocio · cartera activa, cobranza, inventario y rendimiento',
     [

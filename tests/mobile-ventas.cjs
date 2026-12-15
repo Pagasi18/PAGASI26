@@ -33,7 +33,18 @@ async function snapshot(page,name){
     const width=innerWidth;
     return {width,scrollWidth:root.scrollWidth,overflow:[...root.querySelectorAll('input,select,textarea,button,.wz-card')].filter(e=>{
       const s=getComputedStyle(e),r=e.getBoundingClientRect();
-      return s.display!=='none'&&r.width>0&&(r.left< -1||r.right>width+1);
+      if(s.display==='none'||!r.width||(r.left>=-1&&r.right<=width+1))return false;
+      // Una acción de la tabla puede estar en otra columna. Comprobar que
+      // se alcanza desplazando solo la tabla y sin mover la página.
+      const tabla=e.closest('.tw-creditos');
+      if(tabla && /^(auto|scroll)$/.test(getComputedStyle(tabla).overflowX)){
+        const antes=tabla.scrollLeft,caja=tabla.getBoundingClientRect();
+        tabla.scrollLeft+=r.left-caja.left;
+        const visible=e.getBoundingClientRect();
+        tabla.scrollLeft=antes;
+        if(visible.left>=Math.max(0,caja.left)-1&&visible.right<=Math.min(width,caja.right)+1)return false;
+      }
+      return true;
     }).map(e=>({id:e.id,text:e.innerText.slice(0,50),right:Math.round(e.getBoundingClientRect().right)})),smallInputs:[...root.querySelectorAll('input:not([type=radio]):not([type=checkbox]):not([type=hidden]),select,textarea')].filter(e=>e.getBoundingClientRect().width>0&&parseFloat(getComputedStyle(e).fontSize)<16).map(e=>e.id),footer:(()=>{const el=root.querySelector('.wz-foot');if(!el)return null;let r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom};})(),nav:[...document.querySelectorAll('#mob-bottom-bar button')].map(e=>e.textContent.trim())};
   });
   if(r.scrollWidth>r.width+1)r.containers=await page.evaluate(()=>[...document.getElementById('cnt').querySelectorAll('*')].filter(e=>{const r=e.getBoundingClientRect();return r.width>1&&r.right>innerWidth+1&&!e.closest('thead');}).slice(0,18).map(e=>({tag:e.tagName,cls:e.className,style:e.getAttribute('style'),text:(e.textContent||'').slice(0,70),rect:{x:e.getBoundingClientRect().x,right:e.getBoundingClientRect().right,width:e.getBoundingClientRect().width}})));
@@ -201,14 +212,35 @@ async function snapshot(page,name){
      assert.equal(await page.locator('#wz_ini_real').inputValue(),'700','atrás del teléfono conserva la inicial');
      await page.locator('[onclick="_wzNext()"]').click();await page.waitForFunction(()=>WZ.step===4);
     }
-    await page.locator('[onclick="_wzGuardar()"]').click();
+    // Computadora en octubre o adelantada un año. El servidor está a cinco
+    // minutos de medianoche en Venezuela, aunque en UTC ya es el día siguiente.
+    await page.clock.setFixedTime(new Date(width===1440?'2027-12-15T20:00Z':'2026-10-28T18:00Z'));
+    const guardar=page.locator('[onclick="_wzGuardar()"]');
+    if(width===1440){
+     const inicio=await page.evaluate(()=>{__DATOS_PRUEBA.horaServidor=false;return __prueba.escrituras.length;});
+     await guardar.click();await page.getByText(/No se pudo verificar la fecha del servidor/).first().waitFor();
+     assert(await guardar.isEnabled(),'reintento disponible con el formulario abierto');
+     assert.equal(await page.evaluate(n=>__prueba.escrituras.slice(n).filter(w=>/^(clientes|motos|creditos|pagos|movimientos|contadores)\//.test(w.ruta)).length,inicio),0);
+    }
+    await page.evaluate(()=>{__DATOS_PRUEBA.horaServidor='2026-12-16T03:55:00.123456Z';});
+    await guardar.click();
     await page.waitForFunction(()=>__prueba.col('creditos').length===1&&document.getElementById('wz-overlay').style.display==='none');
-    const saved=await page.evaluate(()=>({credits:__prueba.col('creditos'),payments:__prueba.col('pagos')}));
+    const saved=await page.evaluate(()=>({credits:__prueba.col('creditos'),payments:__prueba.col('pagos'),iniciales:__prueba.col('movimientos').filter(m=>m.tipoOperacion==='inicial_credito')}));
     assert.equal(saved.credits.length,1,'un crédito por venta');
     assert.equal(saved.credits[0].cli,'VALERIA EJEMPLO');
     assert.equal(saved.credits[0].estado,role==='Vendedor Concesionario'?'pendiente_revision':'activo');
     assert.equal(saved.payments.length,role==='Vendedor Concesionario'?0:1,'inicial sin duplicados y solo cuando corresponde');
-    if(saved.payments.length)assert.equal(saved.payments[0].monto,700);
+    assert.equal(saved.credits[0].fecha,'2026-12-15');
+    assert.equal(saved.credits[0].creado,'2026-12-16T03:55:00.123Z');
+    assert.equal(saved.credits[0].score_aprobacion_fecha,saved.credits[0].creado);
+    assert.equal(saved.credits[0].contratoTexto,'fiscal');
+    assert.equal(saved.iniciales.length,saved.payments.length);
+    if(saved.payments.length){
+     assert.equal(saved.payments[0].monto,700);
+     assert.equal(saved.payments[0].fecha,'2026-12-15');
+     assert.equal(saved.iniciales[0].fecha,'2026-12-15');
+     assert.equal(saved.iniciales[0].hora,'23:55');
+    }
     await snapshot(page,prefix+'-venta-guardada');
     if(width<=1024){
      assert(await page.locator('.pg-sale-success').isVisible(),'confirmación permanente después del guardado');
@@ -238,7 +270,7 @@ async function snapshot(page,name){
     const original=await page.evaluate(()=>{_wzClose();var saved=S.currentUser.permisos.slice();S.currentUser.permisos=['clientes'];nav('clientes');return saved;});
     assert.equal(await page.locator('#mbb-nueva,#mbb-creditos').count(),0,'permisos retirados desaparecen de la barra');
     await page.locator('#mbb-more').click();await page.waitForFunction(()=>_pgMenu.open);
-    assert.deepEqual(await page.locator('.pg-menu-item').evaluateAll(items=>items.map(b=>b.dataset.module)),['clientes'],'el menú respeta el permiso actualizado');
+    assert.deepEqual(await page.locator('.pg-menu-item').evaluateAll(items=>items.map(b=>b.dataset.module)),['clientes','recursos'],'solo Clientes y los Recursos comunes a todos los usuarios');
     await snapshot(page,'390-menu-acceso-limitado');
     await page.locator('.pg-menu-close').click();await page.waitForFunction(()=>!_pgMenu.open&&!_pgMenu.pop);
     await page.evaluate(perms=>{S.currentUser.permisos=perms;nav('dash');},original);

@@ -61,7 +61,7 @@ PG.pagos = function(){
   const totalPend= pends.reduce((a,p)=>a+p.monto,0);
 
   // Mes actual
-  const hoy = new Date();
+  const hoy = parseFechaLocal(hoyLocalISO());
   const mesKey = hoy.getFullYear()+'-'+String(hoy.getMonth()+1).padStart(2,'0');
   const pagosMes = confs.filter(p=>p.fecha && p.fecha.startsWith(mesKey));
   const totalMes = pagosMes.reduce((a,p)=>a+p.monto,0);
@@ -137,7 +137,7 @@ PG.pagos = function(){
   // (a) EXCLUÍA a los créditos con estado 'mora' y (b) calculaba el vencimiento a mano
   // con c.pagado, por lo que la lista mostraba muchos menos atrasados que el Dashboard.
   var _gracia=(typeof PLAN!=='undefined'&&PLAN.diasGracia!=null)?PLAN.diasGracia:5;
-  var _hoyISO=fechaLocalISO(new Date());
+  var _hoyISO=fechaLocalISO(hoy);
   var proximasCuotas = _concFiltrar(S.creds||[]).filter(function(c){
     return c && !c.eliminado && (c.estado==='activo'||c.estado==='mora') && c.fecha;
   }).map(function(c){
@@ -145,7 +145,7 @@ PG.pagos = function(){
     var cuotaMonto=parseFloat(c.cuotaQ||c.cuota)||0;
     if(typeof CreditoLedger!=='undefined' && CreditoLedger.generarEstadoCredito){
       try{
-        var est=CreditoLedger.generarEstadoCredito(c, S.pagos, {diasGracia:_gracia});
+        var est=CreditoLedger.generarEstadoCredito(c, S.pagos, {diasGracia:_gracia,today:_hoyISO});
         mora=est.moraDias||0;
         prox=(est.cuotas&&est.cuotas[est.cuotasPagadas])||null;
         // Nivel del cliente: al cobrador le sirve saber a quién está llamando
@@ -172,12 +172,12 @@ PG.pagos = function(){
       cuotaNum=prox.numero;
       venceStr=prox.fechaVence;
       var v=parseFechaLocal(venceStr);
-      diff=Math.round((v-new Date())/(24*60*60*1000));
+      diff=Math.round((v-hoy)/(24*60*60*1000));
     } else {
       var start=parseFechaLocal(c.fecha);
       cuotaNum=(c.pagado||0)+1;
       var vf=new Date(start.getTime()+(cuotaNum*15*24*60*60*1000));
-      diff=Math.round((vf-new Date())/(24*60*60*1000));
+      diff=Math.round((vf-hoy)/(24*60*60*1000));
       venceStr=fechaLocalISO(vf);
       if(!mora) mora=parseInt(c.mora||0,10)||0;
     }
@@ -616,7 +616,7 @@ function _fmtK(n){
 // dir='past' (hacia atrás desde hoy) o 'future' (hacia adelante desde hoy).
 function _pgSerie(items, mode, dir){
   items = items || [];
-  var out=[]; var today=new Date(); today.setHours(0,0,0,0);
+  var out=[]; var today=parseFechaLocal(hoyLocalISO()); today.setHours(0,0,0,0);
   var iso=function(d){ return (typeof fechaLocalISO==='function')?fechaLocalISO(d):d.toISOString().slice(0,10); };
   var mk=function(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
   var MES=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
@@ -759,7 +759,7 @@ function cobExportAbrir(){
       items=items.filter(function(it){ return (it.venceStr||'')===hoyI || _cobExpEsAtr(it); });
       perLbl='Del día '+hoyI+' · vencen hoy + moras';
     } else if(sel.per==='semana'){
-      var _hd=new Date(); var _dow=(_hd.getDay()+6)%7;   // 0 = lunes
+      var _hd=parseFechaLocal(hoyI); var _dow=(_hd.getDay()+6)%7;   // 0 = lunes
       var _lun=new Date(_hd); _lun.setDate(_hd.getDate()-_dow);
       var _dom=new Date(_lun); _dom.setDate(_lun.getDate()+6);
       var _li=fechaLocalISO(_lun), _di=fechaLocalISO(_dom);

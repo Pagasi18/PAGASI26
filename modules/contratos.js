@@ -8,9 +8,10 @@ PG.contratos = function(){
   // ═══════════ MÉTRICAS DE CONTRATOS ═══════════
   var totalContratos = credsActivos.length + credsArchivados.length;
   var enMora = credsActivos.filter(function(c){return c.mora>0;}).length;
+  var hoy = parseFechaLocal(hoyLocalISO());
   var porVencer30d = credsActivos.filter(function(c){
     if(!c.fecha) return false;
-    var dias = Math.floor((parseFechaLocal(c.fecha).getTime() + (c.plazo||12)*30*24*60*60*1000 - Date.now())/(1000*60*60*24));
+    var dias = Math.floor((parseFechaLocal(c.fecha).getTime() + (c.plazo||12)*30*24*60*60*1000 - hoy.getTime())/(1000*60*60*24));
     return dias>0 && dias<=30;
   }).length;
 
@@ -19,7 +20,6 @@ PG.contratos = function(){
   var valorArchivados = credsArchivados.reduce(function(a,c){return a+(parseFloat(c.total)||0);},0);
 
   // Contratos del mes
-  var hoy = new Date();
   var iniMes = fechaLocalISO(new Date(hoy.getFullYear(), hoy.getMonth(), 1));
   var nuevosMes = credsActivos.filter(function(c){return c.fecha && c.fecha >= iniMes;}).length;
 

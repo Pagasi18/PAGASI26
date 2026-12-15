@@ -2977,7 +2977,7 @@ function _wzFaltaCuentaInicial(ini){
   var esVendConc = (S.currentUser&&S.currentUser.rol)==='Vendedor Concesionario';
   return !!(!window._wzEditando && !esVendConc && (parseFloat(ini)||0)>0 && !cuenta);
 }
-function _wzGuardar(){
+async function _wzGuardar(){
   _wzCollectVisibleValues();
   // Lista negra (26-nov-2026): lo PRIMERO, antes de guardar nada (ni la moto nueva del catálogo). Se
   // revisan las cédulas del cliente, el fiador y las referencias, y el teléfono del fiador y de las referencias. Una
@@ -3002,6 +3002,17 @@ function _wzGuardar(){
     }
   }
   var btn = document.querySelector('#wz-overlay button[onclick="_wzGuardar()"]');
+  // Antes de crear catálogo, cliente, moto o reservar números. La solicitud y
+  // todos sus registros automáticos quedan fechados con una sola lectura.
+  var selloVenta, solicitud = WZ, editando = window._wzEditando;
+  if(db || auth){
+    selloVenta = await relojPagasi.paraVenta(btn);
+    if(!selloVenta || solicitud!==WZ || window._wzEditando!==editando || !btn || !btn.isConnected ||
+       document.getElementById('wz-overlay').style.display==='none') return;
+  } else {
+    // Simulador sin base de datos.
+    selloVenta = relojPagasi.marca(Date.now());
+  }
   if(btn){ btn.textContent='Guardando...'; btn.disabled=true; }
 
   // ── Si se eligió "Agregar nueva moto al catálogo" en el wizard, guardarla primero ──
@@ -3077,6 +3088,7 @@ function _wzGuardar(){
 
   // Crear cliente
   nextClienteIdAsync().then(function(_nextCliId){
+  if(solicitud!==WZ || window._wzEditando!==editando) return;
   var cliId = _nextCliId;
   // Verificar si ya existe por selector o por cédula
   var existing = null;
@@ -3132,7 +3144,7 @@ function _wzGuardar(){
     if(existing.origen==='web' && existing.web_cerrado!==true){
       existing.web_cerrado = true;
       existing.web_cerrado_por = (S.currentUser&&(S.currentUser.nombre||S.currentUser.email))||'Admin';
-      existing.web_cerrado_en = new Date().toISOString();
+      existing.web_cerrado_en = selloVenta.iso;
     }
     DB.saveCliente(existing);
   }
@@ -3194,7 +3206,7 @@ function _wzGuardar(){
     conocio: WZ.conocio||'',
     score_indexa: WZ.score||0,
     estado: 'activo',
-    creado: new Date().toISOString()
+    creado: selloVenta.iso
   };
   if(!existing){
     cliente.concesionarioId = (WZ.concesionarioId !== undefined ? WZ.concesionarioId : _concDefaultId());
@@ -3451,6 +3463,7 @@ function _wzGuardar(){
 
   // Crear crédito — ID monotónico (no se recicla aunque haya eliminaciones)
   nextCredIdAsync().then(function(credId){
+  if(solicitud!==WZ || window._wzEditando!==editando) return;
   var _finNew = _wzCredPlanFields(r, null);
   var _catNew = (typeof planCatalogoCampos==='function') ? planCatalogoCampos(_finNew.precioBaseReal, _finNew.ini, _finNew.plazo, _finNew.cuotaQ) : {};
   var newCred = {
@@ -3487,7 +3500,7 @@ function _wzGuardar(){
     cuotaFormula: _catNew.cuotaFormula || null,
     cuotaEditada: !!_catNew.cuotaEditada,
     frecuencia: 'quincenal',
-    fecha: hoyLocalISO(),
+    fecha: selloVenta.fecha,
     // 24-sep-2026, Adam: la aprobacion se hace por WhatsApp ANTES de crear la solicitud,
     // asi que el credito nace activo. Solo las del vendedor de concesionario (externo)
     // pasan por la bandeja de Aprobaciones.
@@ -3505,7 +3518,7 @@ function _wzGuardar(){
     // El score del dia de la aprobacion, con los datos con que salio. No se recalcula
     // nunca: el del cliente si cambia con el tiempo, este es la foto de ese dia.
     score_aprobacion: WZ.score||0,
-    score_aprobacion_fecha: new Date().toISOString(),
+    score_aprobacion_fecha: selloVenta.iso,
     score_input: WZ.scoreInput||null,
     emp_tipo: WZ.emp||'',
     uso_moto: WZ.uso||'',
@@ -3519,7 +3532,7 @@ function _wzGuardar(){
     vendedorUid: WZ.vendedorUid || (S.currentUser&&S.currentUser.uid) || '',
     vendedorNombre: WZ.vendedorNombre || (S.currentUser&&S.currentUser.nombre) || '',
     creadoPor: (S.currentUser&&S.currentUser.nombre)||'Admin',
-    creado: new Date().toISOString(),
+    creado: selloVenta.iso,
     contratoFirmado: false,
     // Solo wizardDraft: duplicarlo en wizardData doblaba el peso del credito
     wizardDraft: _wizardDraft,
@@ -3725,7 +3738,7 @@ function _wzGuardar(){
   var _partesIni = _wzIniPartes(r.ini) || [{ cuenta: iniMetodo, monto: r.ini, ref: iniRef }];
   _partesIni[0].cuenta = _partesIni[0].cuenta || iniMetodo; _partesIni[0].ref = _partesIni[0].ref || iniRef;
   _partesIni.forEach(function(parte, _ip){
-  var pagoIniId = 'PAG-'+Date.now()+'-'+Math.floor(Math.random()*10000)+(_ip ? '-'+_ip : '');
+  var pagoIniId = 'PAG-'+selloVenta.ms+'-'+Math.floor(Math.random()*10000)+(_ip ? '-'+_ip : '');
   var pagoIni = {
     id:pagoIniId,
     cli:newCred.cli,
@@ -3749,7 +3762,7 @@ function _wzGuardar(){
 
   // Movimiento de inicial
   var movIni = {
-    id:'MOV-'+Date.now()+'-'+Math.floor(Math.random()*10000)+(_ip ? '-'+_ip : ''),
+    id:'MOV-'+selloVenta.ms+'-'+Math.floor(Math.random()*10000)+(_ip ? '-'+_ip : ''),
     tipo:'deposito',
     tipoOperacion:'inicial_credito',
     conceptoPago:pagoIniId,
@@ -3761,7 +3774,7 @@ function _wzGuardar(){
     fecha:newCred.fecha,
     referencia:parte.ref||'',
     realizadoPor:(S.currentUser&&S.currentUser.nombre)||'Admin',
-    hora:new Date().toLocaleTimeString('es-VE',{hour:'2-digit',minute:'2-digit',hour12:false})
+    hora:selloVenta.hora
   };
   S.movimientos.push(movIni);
   DB.saveMovimiento(movIni);

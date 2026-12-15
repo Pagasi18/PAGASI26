@@ -464,8 +464,9 @@ function openAmort(id){
   // Fecha fin del contrato
   var fechaFin = new Date(startDate.getTime()+(n*15*24*60*60*1000));
   var fechaFinStr = fechaFin.toLocaleDateString('es-VE',{day:'2-digit',month:'long',year:'numeric'});
-  var diasTranscurridos = Math.floor((new Date()-startDate)/(1000*60*60*24));
-  var diasRestantes = Math.max(0, Math.floor((fechaFin-new Date())/(1000*60*60*24)));
+  var hoyPlan = parseFechaLocal(hoyLocalISO());
+  var diasTranscurridos = Math.round((hoyPlan-startDate)/(1000*60*60*24));
+  var diasRestantes = Math.max(0, Math.round((fechaFin-hoyPlan)/(1000*60*60*24)));
   var duracionTotalDias = Math.floor((fechaFin-startDate)/(1000*60*60*24));
 
   // Estado del crédito con color
@@ -1343,7 +1344,9 @@ function _creditoAlDia(c, cuotasPagadas, totalCuotas, estado){
   if(estado==='completado') return true;
   if(totalCuotas>0 && cuotasPagadas>=totalCuotas) return true;
   if(!c || !c.fecha) return false;
-  var hoy=new Date(); hoy.setHours(0,0,0,0);
+  // El proceso de limpieza en el servidor carga esta función sin el panel.
+  var hoy=typeof hoyLocalISO==='function' ? parseFechaLocal(hoyLocalISO()) : new Date();
+  hoy.setHours(0,0,0,0);
   var inicio=parseFechaLocal(c.fecha); inicio.setHours(0,0,0,0);
   var fechaVence=new Date(inicio.getTime()+((cuotasPagadas+1)*15*24*60*60*1000));
   fechaVence.setHours(0,0,0,0);
@@ -1633,7 +1636,14 @@ function confirmarPago(pagoId){
 // ── MORA: CALCULAR DÍAS AUTOMÁTICAMENTE AL CARGAR ──
 var _MORA_NO_RECALCULA = ['completado','cancelado','recuperado','recuperada','pendiente_revision','rechazado','rechazada'];
 function calcularMoraAuto(){
-  var hoy=new Date(); hoy.setHours(0,0,0,0);
+  // Este cálculo escribe en toda la cartera. Si falta una lectura reciente
+  // del servidor, conservar los estados hasta la siguiente sincronización.
+  if(FIREBASE_READY && !relojPagasi.reciente()){
+    return relojPagasi.sincronizar().then(calcularMoraAuto, function(){
+      console.warn('Mora sin actualizar. No se pudo comprobar la fecha del servidor.');
+    });
+  }
+  var hoy=parseFechaLocal(hoyLocalISO()); hoy.setHours(0,0,0,0);
   (S.creds||[]).forEach(function(c){
     if(!c || c.eliminado || !c.fecha) return;
     // Cerrados o fuera de la cartera: no deben dias de atraso y su estado NO se toca.
