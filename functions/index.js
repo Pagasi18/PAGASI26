@@ -260,7 +260,7 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: ['webhook-gat
     if ((req.body || {}).accion === 'clientePorCedula') {
       res.set('Cache-Control', 'private, no-store');
       try {
-        const r = await clienteCedula.buscar(bases['26'], quien, req.body.cedula);
+        const r = await clienteCedula.buscar(bases['26'], quien, req.body.cedula, Date.now(), req.body.conPerfil === true);
         return res.status(200).json({ ok: true, cliente: r.cliente });
       } catch (e) {
         if ([400, 403, 409, 429].includes(e.status)) return res.status(e.status).json({ error: e.message });

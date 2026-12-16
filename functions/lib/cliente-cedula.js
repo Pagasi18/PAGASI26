@@ -50,7 +50,46 @@ async function consumir(db, uid, ahora) {
   });
 }
 
-async function buscar(db, quien, valor, ahora = Date.now()) {
+// Solo los datos de la ficha que el vendedor puede consultar al preparar una
+// solicitud. Las notas internas, documentos, evaluaciones y operaciones no viajan.
+const camposPerfil = [
+  'tel','wa','email','fecha_nacimiento','rif','nacionalidad','emergencia','conocio',
+  'pep','pep_detalle','ciudad','estado_ubi','dir','vivienda','tiempo_dir',
+  'terremoto_afectado','terremoto_danos','trabajo','empresa','cargo','dir_trabajo',
+  'tel_trabajo','antiguedad','ingreso','ingreso_familiar','ingreso_rango','ingreso_exacto',
+  'ingreso_comprobante','dia_cobro','remesas','dependientes','historial','deudas',
+  'deuda_mensual','banco_estado','banco_nombre','banco_cobro','cuenta_digitos','ahorro',
+  'cashea','cashea_nivel','cashea_estado','cashea_deuda','cashea_monto','cashea_cuotas_pend',
+  'cashea_linea','cashea_compras_activas','cashea_prox_monto','cashea_verificado','cashea_obs',
+  'fiador','fiador_nom','fiador_ci','fiador_dir','fiador_tel','fiador_rel','fiador_ing',
+  'fiador_rif','fiador_email','uso_moto','moto_previa','moto_interes_modelo',
+  'moto_interes_sede','inicial_rango'
+];
+const camposRef = ['nom','ci','tel','rel','obs'];
+const referencias = ['ref1','ref2'];
+const proyeccion = camposPerfil.concat(referencias.flatMap(k => camposRef.map(f => k+'.'+f)));
+
+function copiarCampos(origen, campos) {
+  const salida = {};
+  for (const clave of campos) {
+    const v = origen[clave];
+    if (typeof v === 'string' && v.trim()) salida[clave] = v.trim();
+    else if (Number.isFinite(v) || typeof v === 'boolean') salida[clave] = v;
+  }
+  return salida;
+}
+
+function perfilSolicitud(c) {
+  const perfil = copiarCampos(c, camposPerfil);
+  if (perfil.cuenta_digitos != null) perfil.cuenta_digitos = String(perfil.cuenta_digitos).replace(/\D/g, '').slice(-4);
+  for (const k of referencias) {
+    const ref = copiarCampos(c[k] || {}, camposRef);
+    if (Object.keys(ref).length) perfil[k] = ref;
+  }
+  return perfil;
+}
+
+async function buscar(db, quien, valor, ahora = Date.now(), conPerfil = false) {
   if (!quien || quien.empresa !== '26' || quien.rol !== 'Vendedor Concesionario' ||
       !quien.uid || !Array.isArray(quien.sedes) || !quien.sedes.some(s => typeof s === 'string' && s.trim())) {
     fallo(403, 'Esta consulta requiere un vendedor de concesionario con sede asignada.');
@@ -59,7 +98,7 @@ async function buscar(db, quien, valor, ahora = Date.now()) {
   if (!ci) fallo(400, 'Escribe la cédula completa.');
   await consumir(db, quien.uid, ahora);
   const resultado = await db.collection('clientes').where('cedula', 'in', variantes(ci))
-    .select('id', 'nombre', 'cedula', 'eliminado').get();
+    .select('id', 'nombre', 'cedula', 'eliminado', ...(conPerfil === true ? proyeccion : [])).get();
   const filas = resultado.docs.filter(d => {
     const c = d.data();
     return !c.eliminado && normalizar(String(c.cedula)) === ci;
@@ -70,7 +109,9 @@ async function buscar(db, quien, valor, ahora = Date.now()) {
       (c.id != null && String(c.id) !== doc.id)) {
     fallo(409, 'Esa cédula requiere revisión de Administración. No crees otra ficha.');
   }
-  return { cliente: { id: c.id ?? doc.id, nombre: c.nombre.trim(), cedula: ci } };
+  const cliente = { id: c.id ?? doc.id, nombre: c.nombre.trim(), cedula: ci };
+  if (conPerfil === true) cliente.perfil = perfilSolicitud(c);
+  return { cliente };
 }
 
 module.exports = { buscar, normalizar, variantes };

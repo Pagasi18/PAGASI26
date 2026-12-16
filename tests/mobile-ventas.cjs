@@ -150,6 +150,14 @@ async function snapshot(page,name){
       consultasCI.push(q);
       if(q.cedula==='V-00000004') return Promise.resolve(new Response('{}',{status:409}));
       const cliente=q.cedula==='V-00000002'?{id:98765,nombre:'VALERIA EJEMPLO',cedula:q.cedula}:null;
+      if(cliente && q.conPerfil) cliente.perfil={
+       tel:'04120000001',wa:'04120000009',email:'valeria@example.org',fecha_nacimiento:'1995-04-07',
+       rif:'V-00000002-3',nacionalidad:'Venezolana',ciudad:'Mérida',dir:'Calle de ejemplo',vivienda:'propia',
+       trabajo:'formal',ingreso:750,empresa:'Empresa de ejemplo',cargo:'Analista',dependientes:0,
+       banco_nombre:'Banco de prueba',cuenta_digitos:'1234',cashea:'si',cashea_nivel:'2',
+       ref1:{nom:'Referencia Uno',tel:'04120000007'},ref2:{nom:'Referencia Dos',tel:'04120000008'},
+       fiador_nom:'Fiador Ejemplo',fiador_tel:'04120000004',emergencia:'<b>Contacto</b>'
+      };
       return Promise.resolve(new Response(JSON.stringify({ok:true,cliente})));
      };
     });
@@ -161,12 +169,19 @@ async function snapshot(page,name){
     await campo.fill('00000003');await campo.press('Enter');
     await zona.getByText(/No se encontró/).waitFor();
     await campo.fill('V-00.000.002');await buscar.click();
+    await zona.locator('summary').click();
+    assert.match(await zona.innerText(),/04120000001/);
+    assert.match(await zona.innerText(),/Referencia Dos/);
+    assert.equal(await zona.locator('details b').count(),0,'el texto del cliente no se procesa como HTML');
+    await snapshot(page,prefix+'-ficha-por-cedula');
     await zona.getByRole('button',{name:'Usar este cliente'}).click();
     await page.locator('#wz_cli_chip').waitFor({state:'visible',timeout:3000});
     assert.equal(await page.locator('#wz_ci').inputValue(),'V-00000002');
     assert.equal(await page.locator('#wz_nom').inputValue(),'VALERIA EJEMPLO');
     assert(!await page.locator('#wz_ci').isEditable()&&!await page.locator('#wz_nom').isEditable());
-    assert.equal(await page.locator('#wz_tel').inputValue(),'','sin teléfono de la otra sede');
+    for(const [id,v] of Object.entries({tel:'04120000001',wa:'04120000009',email:'valeria@example.org',
+       ciudad:'Mérida',fecha_nacimiento:'1995-04-07'}))
+      assert.equal(await page.locator('#wz_'+id).inputValue(),v,'se rellena '+id);
     assert(await page.evaluate(()=>_wzCurrentClienteKey().startsWith('TMP-solicitudes/'+S.currentUser.uid+'/')));
     assert(!await page.evaluate(()=>S.clientes.some(x=>x.id===98765)),'la ficha no pasa al listado local');
    }else{
@@ -176,6 +191,13 @@ async function snapshot(page,name){
    await page.locator('#wz_tel').fill('04120000002');
    await page.locator('[onclick="_wzNext()"]').click();await page.waitForTimeout(100);
    assert.equal(await page.evaluate(()=>WZ.step),2);
+   if(role==='Vendedor Concesionario'){
+    for(const [id,v] of Object.entries({ing:'750',empresa:'Empresa de ejemplo',cargo:'Analista',dir_det:'Calle de ejemplo',
+       banco_nm:'Banco de prueba',cuenta:'1234',cashea_nivel:'2',r1n:'Referencia Uno',r2n:'Referencia Dos'}))
+      assert.equal(await page.locator('#wz_'+id).inputValue(),v,'se rellena '+id);
+    assert.match(await page.locator('#wz_fiador_sug').textContent(),/Fiador Ejemplo/);
+    assert.equal(await page.locator('#wz_fiador_nom').inputValue(),'','el vendedor debe confirmar al fiador');
+   }
    await snapshot(page,prefix+'-paso2');
    if(!AUDIT){
     if(width===390&&!scenario.role){await page.evaluate(()=>toggleDark());await snapshot(page,prefix+'-perfil-oscuro');await page.evaluate(()=>toggleDark());}
@@ -277,6 +299,11 @@ async function snapshot(page,name){
      assert.equal(saved.credits[0].clienteId,98765);
      assert.equal(saved.credits[0].clientePorCedula,true);
      assert.equal(saved.credits[0].wizardDraft.tel,'04120000002');
+     assert.equal(saved.credits[0].wizardDraft.rif,'V-00000002-3');
+     assert.equal(saved.credits[0].wizardDraft.r2n,'Referencia Dos');
+     assert.equal(saved.credits[0].wizardDraft.ing,900);
+     assert(!saved.credits[0].wizardDraft.fiador_sug);
+     assert.deepEqual(await page.evaluate(()=>consultasCI.filter(q=>q.cedula==='V-00000002').map(q=>q.conPerfil)),[true,false]);
      assert.equal(await page.evaluate(()=>consultasCI.filter(q=>q.cedula==='V-00000002').length),2,'vuelve a validar al guardar');
      assert(!await page.evaluate(()=>__prueba.escrituras.some(w=>w.ruta.startsWith('clientes/'))),'sin altas ni cambios en fichas');
     }

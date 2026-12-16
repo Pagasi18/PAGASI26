@@ -1236,7 +1236,8 @@ function _wzPickCliente(sel){
     // lead equivocado y escribir otro cliente, eso se quedaba pegado y se guardaba con el.
     var keys = ['nom','ci','tel','wa','email','ciudad','emp','ant','ing','ifam','conocio','viv','tdir','estado_ubi','ciudad_res','dir_det','dir_q','empresa','cargo','rem','dep','hist','deuda','banco','banco_nm','banco_cobro','cuenta','ahorro','cashea','cashea_nivel','cashea_estado','cashea_deuda','cashea_monto','cashea_cuotas_pend','cashea_obs','fiador_tiene','fiador_nom','fiador_tel','fiador_ci','fiador_rel','fiador_dir','fiador_ing','r1n','r1ci','r1t','r1r','r1obs','r2n','r2ci','r2t','r2r','r2obs','impresion','obs',
       'uso','moto_interes_modelo','moto_interes_sede','inicial_rango','ingreso_rango','ingreso_exacto'].concat(_casheaKeys(), _perfilExtraKeys());
-    keys.forEach(function(k){ WZ[k]=''; });
+    keys.concat(['rif','nacionalidad','emergencia','dir_trabajo','tel_trabajo','terremoto','terremotoDanos',
+      'fiador_email','fiador_rif']).forEach(function(k){ WZ[k]=''; });
     // Limpiar también todos los aliases wz_*
     var wzKeys = ['wz_nom','wz_ci','wz_tel','wz_wa','wz_email','wz_ciudad','wz_emp','wz_ant','wz_ing','wz_ifam','wz_conocio','wz_viv','wz_tdir','wz_terremoto','wz_terremoto_danos','wz_estado','wz_ciudad_res','wz_dir_det','wz_dir_q','wz_empresa','wz_cargo','wz_rem','wz_banco','wz_banco_nm','wz_banco_cobro','wz_cuenta','wz_ahorro','wz_cashea_nivel','wz_cashea_estado','wz_cashea_deuda','wz_cashea_monto','wz_cashea_cuotas_pend','wz_cashea_obs','wz_fiador_nom','wz_fiador_tel','wz_fiador_ci','wz_fiador_rel','wz_fiador_dir','wz_fiador_ing','wz_r1n','wz_r1ci','wz_r1t','wz_r1r','wz_r1obs','wz_r2n','wz_r2ci','wz_r2t','wz_r2r','wz_r2obs','wz_impresion','wz_obs','wz_uso'].concat(_casheaIds(), _perfilExtraIds());
     wzKeys.forEach(function(k){ WZ[k]=''; });
@@ -1251,6 +1252,11 @@ function _wzPickCliente(sel){
   // Datos personales
   WZ.nom = WZ.wz_nom = c.nombre || '';
   WZ.ci = WZ.wz_ci = _wzFmtCedula(c.cedula || '');
+  // También se conservan los datos de la ficha que usa el contrato, aunque
+  // no tengan una casilla editable en la solicitud.
+  if(typeof ClienteCedula!=='undefined' && ClienteCedula.elegido(id)){
+    ['rif','nacionalidad','emergencia','dir_trabajo','tel_trabajo'].forEach(function(k){ WZ[k]=c[k]||''; });
+  }
   WZ.tel = WZ.wz_tel = c.tel || '';
   WZ.wa = WZ.wz_wa = c.wa || c.tel || '';
   WZ.email = WZ.wz_email = c.email || '';
@@ -1270,7 +1276,7 @@ function _wzPickCliente(sel){
   WZ.empresa = WZ.wz_empresa = c.empresa || '';
   WZ.cargo = WZ.wz_cargo = c.cargo || '';
   WZ.ing = WZ.wz_ing = c.ingreso || '';
-  WZ.ifam = WZ.wz_ifam = c.ingreso_familiar || '';
+  WZ.ifam = WZ.wz_ifam = c.ingreso_familiar ?? '';
   WZ.ant = WZ.wz_ant = c.antiguedad || '';
   WZ.rem = WZ.wz_rem = c.remesas || '';
   // Sin dato queda sin marcar (27-sep-2026): antes "dependientes" vacio salia como
@@ -1289,8 +1295,8 @@ function _wzPickCliente(sel){
   WZ.cashea_nivel = WZ.wz_cashea_nivel = c.cashea_nivel || '';
   WZ.cashea_estado = WZ.wz_cashea_estado = c.cashea_estado || '';
   WZ.cashea_deuda = WZ.wz_cashea_deuda = c.cashea_deuda || '';
-  WZ.cashea_monto = WZ.wz_cashea_monto = c.cashea_monto || '';
-  WZ.cashea_cuotas_pend = WZ.wz_cashea_cuotas_pend = c.cashea_cuotas_pend || '';
+  WZ.cashea_monto = WZ.wz_cashea_monto = c.cashea_monto ?? '';
+  WZ.cashea_cuotas_pend = WZ.wz_cashea_cuotas_pend = c.cashea_cuotas_pend ?? '';
   WZ.cashea_obs = WZ.wz_cashea_obs = c.cashea_obs || '';
   CASHEA_EXTRA.forEach(function(f){ WZ[f.k] = WZ['wz_'+f.k] = (c[f.k]==null ? '' : c[f.k]); });
   PERFIL_EXTRA.forEach(function(f){ WZ[f.k] = WZ['wz_'+f.k] = (c[f.k]==null ? '' : c[f.k]); });
@@ -1317,7 +1323,7 @@ function _wzPickCliente(sel){
   // Si la ficha dice «no», sigue saliendo «Sin fiador».
   WZ.fiador_tiene = (c.fiador === 'no') ? 'no' : '';
   WZ.fiador_sug = _wzFiadorEsNombre(c.fiador_nom)
-    ? { nom: String(c.fiador_nom).trim(), tel: c.fiador_tel || '', ci: _wzFmtCedula(c.fiador_ci || ''), dir: c.fiador_dir || '', ing: c.fiador_ing || '', rel: c.fiador_rel || '' }
+    ? { nom: String(c.fiador_nom).trim(), tel: c.fiador_tel || '', ci: _wzFmtCedula(c.fiador_ci || ''), dir: c.fiador_dir || '', ing: c.fiador_ing || '', rel: c.fiador_rel || '', rif:c.fiador_rif||'', email:c.fiador_email||'' }
     : null;
   WZ.fiador_nom = WZ.wz_fiador_nom = '';
   WZ.fiador_tel = WZ.wz_fiador_tel = '';
@@ -3043,6 +3049,14 @@ async function _wzGuardar(){
     toast('Revisa el precio de la moto en el paso 3 antes de guardar.','error');
     if(btn){ btn.textContent='Guardar cambios'; btn.disabled=false; }
     return;
+  }
+  if(vinculado && !editando && WZ.fiador_sug){
+    // Estos dos datos solo están en la ficha. No arrastrarlos si se eligió otro fiador.
+    var sugerido=WZ.fiador_sug;
+    var mismoFiador=_wzFiadorValor()==='si' && String(WZ.fiador_nom||'').trim()===sugerido.nom &&
+      (sugerido.ci ? _wzFmtCedula(WZ.fiador_ci)===sugerido.ci : WZ.fiador_tel===sugerido.tel);
+    WZ.fiador_rif=mismoFiador?sugerido.rif:'';
+    WZ.fiador_email=mismoFiador?sugerido.email:'';
   }
   var _wizardDraft = _wzDraftSnapshot();
   var r = (editando || WZ.precio>0) ? getWzPlanConfig() : {mode:'global',precioBaseReal:0,ini:0,fin:0,total:0,cuotaQ:0,totalPagado:0,cuotaM:0,plazo:PLAN.plazo,totalCuotas:PLAN.plazo*2,factor:PLAN.factor,inicialPct:PLAN.inicial,tasaMensual:PLAN.tasaMensual,apy:PLAN.apy,sourcePlan:{plazo:PLAN.plazo, factor:PLAN.factor, inicial:PLAN.inicial, tasaMensual:PLAN.tasaMensual, apy:PLAN.apy}};

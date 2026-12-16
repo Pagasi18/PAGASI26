@@ -14,7 +14,12 @@ function base(filas){
       return {where(k,op,vs){
         assert.equal(k,'cedula');assert.equal(op,'in');assert(vs.length<=30);
         return {select(...campos){
-          assert.deepEqual(campos,['id','nombre','cedula','eliminado']);
+          assert.deepEqual(campos.slice(0,4),['id','nombre','cedula','eliminado']);
+          if(campos.length>4){
+            for(const clave of ['tel','wa','fecha_nacimiento','ingreso','fiador_ci','ref1.nom','ref2.tel','dir','cashea_nivel'])
+              assert(campos.includes(clave),clave);
+            assert(!campos.some(k=>/^(documentos|contratos|pagos|notas|score|aml_|ref[12]$|concesionarioId)/.test(k)));
+          }
           return {get:async()=>({docs:filas.filter(x=>vs.includes(x.cedula)).map(x=>({id:x.key||String(x.id),data:()=>x}))})};
         }};
       }};
@@ -33,6 +38,21 @@ function base(filas){
     ok('Cédula completa '+entrada+' devuelve solo identidad e identificador',true);
   }
   ok('Una E no se confunde con una V',(await buscar(x.db,quien,'E-12345678')).cliente.id===900);
+  const datos={tel:'04120000000',wa:'04120000001',email:'demo@example.org',rif:'V-00000000-1',
+    fecha_nacimiento:'1990-04-02',ciudad:'Mérida',dir:'Calle de ejemplo',empresa:'Ejemplo',ingreso:800,
+    dependientes:0,ingreso_exacto:false,fiador_nom:'Fiador Ejemplo',cashea_nivel:'2',
+    ref1:{nom:'Referencia Uno',rel:'Familiar'},ref2:{nom:'Referencia Dos',tel:'04120000003'}};
+  const detalle=base([{...ficha,...datos,notas:'solo interno',aml_listas:{},documentos:[{}],pagos:[{}],
+    cuenta_digitos:'123456780001',cargo:{contrato:'oculto'},ref1:{...datos.ref1,contrato:'oculto'}}]);
+  const consulta=(q,ci)=>buscar(detalle.db,q,ci,Date.now(),true);
+  const perfil=await consulta(quien,'V-12.345.678');
+  assert.deepEqual(perfil.cliente,{id:870,nombre:ficha.nombre,cedula:ficha.cedula,perfil:{...datos,cuenta_digitos:'0001'}});
+  ok('La búsqueda explícita trae el perfil y ambas referencias sin documentos, notas internas ni operaciones',true);
+  assert.equal((await consulta(quien,'1234567')).cliente,null);
+  await assert.rejects(consulta({...quien,sedes:[]},ficha.cedula),e=>e.status===403);
+  await assert.rejects(consulta({...quien,rol:'Aliado'},ficha.cedula),e=>e.status===403);
+  await assert.rejects(buscar(base([ficha,{...ficha,id:2}]).db,quien,ficha.cedula,Date.now(),true),e=>e.status===409);
+  ok('El perfil también exige sede, rol y cédula exacta y única',true);
   ok('Un número incompleto no coincide por prefijo',!(await buscar(x.db,quien,'1234567')).cliente);
   ok('No lee contratos, pagos, documentos ni créditos',x.lecturas.every(k=>['clientes','limitesConsultaCedula'].includes(k)));
   ok('No guarda cédulas en el control de frecuencia',!JSON.stringify(x.total()).includes('12345678'));
