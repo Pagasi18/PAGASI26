@@ -345,8 +345,7 @@ function _docLibreWizardRefreshList(){
 // ── Manejar upload individual en wizard (sin re-renderizar) ──
 function _wzHandleDocLibre(file, docId, label, onDone){
   var cliId = _wzCurrentClienteKey();
-  var tempKey = _wzEnsureDocsTempKey();
-  var useKey = (cliId && String(cliId).indexOf('TMP-')!==0) ? String(cliId) : tempKey;
+  var useKey = cliId || _wzEnsureDocsTempKey();
 
   var meta = {
     id: docId,
@@ -681,6 +680,15 @@ function _wzEnsureDocsTempKey(){
   return WZ._docsTempKey;
 }
 function _wzCurrentClienteKey(){
+  // Una solicitud vinculada no puede escribir documentos en la ficha de origen.
+  // Mientras se digita la identidad aún puede tratarse de un cliente de otra sede.
+  var vinculado=typeof ClienteCedula!=='undefined' && ClienteCedula.elegido(WZ.clienteSel);
+  if(typeof S!=='undefined' && S.currentUser && S.currentUser.rol==='Vendedor Concesionario'){
+    if(!vinculado && WZ.clienteSel && S.clientes.some(function(c){return !c.eliminado && String(c.id)===String(WZ.clienteSel);}))
+      return String(WZ.clienteSel);
+    return 'TMP-solicitudes/'+S.currentUser.uid+'/'+_wzEnsureDocsTempKey();
+  }
+  if(vinculado) return _wzEnsureDocsTempKey();
   return String((WZ.id||WZ.ci||WZ._solClienteId||_wzEnsureDocsTempKey())||'').trim();
 }
 function _wzGetClientDocsArray(){
@@ -714,7 +722,7 @@ function _wzPersistDocsToClienteIfPossible(){
   WZ.docsCount=docs.length;
   if(!db || !cliId || String(cliId).indexOf('TMP-')===0) return Promise.resolve(false);
   return db.collection('clientes').doc(String(cliId)).set({
-    id:String(cliId),
+    ...(S.currentUser && S.currentUser.rol==='Vendedor Concesionario' ? {} : {id:String(cliId)}),
     documentos:docs,
     docs_count:docs.length,
     editadoEn:new Date().toISOString(),

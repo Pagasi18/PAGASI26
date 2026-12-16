@@ -281,6 +281,18 @@ function _ctrLlevaFiador(c, cli){
 // La ficha tal como la leen los contratos: sin los datos del fiador cuando el crédito no lo
 // lleva. Es una copia: la ficha guardada no se toca (lo que escribió el cliente sigue ahí).
 function _ctrClienteParaContrato(c, cli){
+  // La ficha de otra sede permanece privada. Incluso si hay un homónimo local,
+  // el contrato de esta venta usa los datos confirmados en esta solicitud.
+  if(c && c.clientePorCedula){
+    var d=c.wizardDraft||{};
+    cli={id:c.clienteId, nombre:c.cli, cedula:d.ci, rif:d.rif, nacionalidad:d.nacionalidad,
+      tel:d.tel, wa:d.wa, email:d.email, dir:d.dir_det, ciudad:d.ciudad_res||d.ciudad,
+      estado_ubi:d.estado_ubi, empresa:d.empresa, cargo:d.cargo, trabajo:d.emp,
+      dir_trabajo:d.dir_trabajo, tel_trabajo:d.tel_trabajo, ingreso:d.ing,
+      fiador:c.fiador_tiene, fiador_nom:c.fiador_nom, fiador_ci:c.fiador_ci,
+      fiador_rif:c.fiador_rif, fiador_tel:c.fiador_tel, fiador_dir:c.fiador_dir,
+      fiador_email:c.fiador_email, fiador_rel:c.fiador_rel, fiador_ing:c.fiador_ing};
+  }
   if(!cli || !String(cli.fiador_nom || '').trim() || _ctrLlevaFiador(c, cli)) return cli;
   var copia = Object.assign({}, cli);
   ['fiador_nom','fiador_ci','fiador_rif','fiador_dir','fiador_email','fiador_tel','fiador_rel','fiador_ing'].forEach(function(k){ copia[k] = ''; });

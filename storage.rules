@@ -20,8 +20,29 @@ service firebase.storage {
         && firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.get('rol', '') != 'Aliado';
     }
 
+    // Conocer el ID de un cliente no da acceso a sus archivos ni a contratos
+    // ajenos. La sede se toma de Firestore, nunca de la petición del vendedor.
+    function vendedor() {
+      return firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.get('rol', '') == 'Vendedor Concesionario';
+    }
+    function sedes() {
+      return firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.get('concesionarios', []);
+    }
+    function deMiSede(id) {
+      let sede = firestore.get(/databases/(default)/documents/clientes/$(id)).data.get('concesionarioId', '');
+      return sede is string && sede != '' && sede in sedes();
+    }
     match /{allPaths=**} {
-      allow read, write: if esStaff();
+      allow read, write: if esStaff() && !vendedor();
+    }
+    match /{area}/{archivo=**} {
+      allow get, write: if area != 'clientes' && esStaff();
+    }
+    match /clientes/{id}/{archivo=**} {
+      allow get, write: if id != 'TMP-solicitudes' && esStaff() && vendedor() && deMiSede(id);
+    }
+    match /clientes/TMP-solicitudes/{uid}/{borrador}/{archivo=**} {
+      allow get, write: if esStaff() && uid == request.auth.uid && sedes().size() > 0;
     }
 
     // Comprobantes de pago que sube el cliente desde el portal (micuenta.html).

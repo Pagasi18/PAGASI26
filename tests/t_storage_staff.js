@@ -33,9 +33,13 @@ ok('Storage sigue sin aceptar la sesión anónima', /sign_in_provider\s*!=\s*'an
 ok('Storage sigue pidiendo la ficha en /usuarios', /firestore\.exists\(\/databases\/\(default\)\/documents\/usuarios\/\$\(request\.auth\.uid\)\)/.test(stStaff));
 
 // Fuera de esStaff() nadie vuelve a entrar con solo tener ficha
-const resto = st.replace(stStaff, '');
+const resto = st.replace(stStaff, '').replace(cuerpo(st, 'vendedor'), '').replace(cuerpo(st, 'sedes'), '');
 ok('ninguna regla abre el Storage con solo tener ficha en /usuarios', !/documents\/usuarios\//.test(resto));
-ok('la regla general pasa por esStaff()', /match \/\{allPaths=\*\*\}\s*\{\s*allow read, write: if esStaff\(\);/.test(st));
+ok('la regla general solo abre al personal interno', /match \/\{allPaths=\*\*\}\s*\{\s*allow read, write: if esStaff\(\) && !vendedor\(\);/.test(st));
+ok('la regla por carpeta excluye clientes', /area != 'clientes' && esStaff\(\)/.test(st));
+ok('la sede de la ficha restringe adjuntos incluso para vendedores con Contratos',
+  /allow get, write: if id != 'TMP-solicitudes' && esStaff\(\) && vendedor\(\) && deMiSede\(id\)/.test(st) &&
+  /documents\/clientes\/\$\(id\)/.test(st) && /sede in sedes\(\)/.test(st));
 ok('leer los comprobantes de un cliente pasa por esStaff() o por la sesión de ese cliente',
   /allow read: if request\.auth != null\s*&&\s*\(\s*esStaff\(\)\s*\|\|\s*firestore\.get\(\/databases\/\(default\)\/documents\/sesiones_cliente\/\$\(request\.auth\.uid\)\)\.data\.clienteId == clienteId/.test(st));
 ok('el cliente sigue subiendo solo a su carpeta, imagen o PDF de hasta 8 MB',

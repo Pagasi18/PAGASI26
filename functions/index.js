@@ -30,6 +30,7 @@ const grupo = require('./lib/grupo');
 const ai = require('./lib/ai');
 const aiConsultas = require('./lib/ai-consultas');
 const expediente = require('./lib/expediente');
+const clienteCedula = require('./lib/cliente-cedula');
 const { crearImprentaAutomatica } = require('./lib/imprenta-automatica');
 const { imprentaHka } = require('./lib/imprenta-hka');
 
@@ -219,7 +220,7 @@ async function quienEscribe(req) {
     try {
       const dec = await getAuth(apps[emp]).verifyIdToken(tok);
       const u = await bases[emp].collection('usuarios').doc(dec.uid).get();
-      if (u.exists && u.data().rol !== 'Aliado' && u.data().suspendido !== true && u.data().eliminado !== true) return { empresa: emp, uid: dec.uid, nombre: u.data().nombre || dec.email || 'Equipo', admin: ['Administrador', 'admin'].includes(u.data().rol), rol: u.data().rol || '', permisos: Array.isArray(u.data().permisos) ? u.data().permisos : [] };
+      if (u.exists && u.data().rol !== 'Aliado' && u.data().suspendido !== true && u.data().eliminado !== true) return { empresa: emp, uid: dec.uid, nombre: u.data().nombre || dec.email || 'Equipo', admin: ['Administrador', 'admin'].includes(u.data().rol), rol: u.data().rol || '', sedes: u.data().concesionarios || [], permisos: Array.isArray(u.data().permisos) ? u.data().permisos : [] };
     } catch (e) { /* no es de esta compania */ }
   }
   return null;
@@ -254,6 +255,18 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: ['webhook-gat
         const r = await grupo.resumenGrupo({ bases, hoy: hoyCaracas(), ahora: new Date().toISOString(), log: (q, d) => logger.info(q, d) }, { fresco: (req.body || {}).fresco === true });
         return res.status(200).json(Object.assign({ ok: true }, r));
       } catch (e) { logger.error('grupo', e); return res.status(500).json({ error: 'No se pudo calcular: ' + String(e && e.message || e).slice(0, 160) }); }
+    }
+    // Cliente registrado en otra sede. Solo la sesión verificada determina la empresa y el rol.
+    if ((req.body || {}).accion === 'clientePorCedula') {
+      res.set('Cache-Control', 'private, no-store');
+      try {
+        const r = await clienteCedula.buscar(bases['26'], quien, req.body.cedula);
+        return res.status(200).json({ ok: true, cliente: r.cliente });
+      } catch (e) {
+        if ([400, 403, 409, 429].includes(e.status)) return res.status(e.status).json({ error: e.message });
+        logger.warn('Fallo en consulta de cliente por cédula', { codigo: e.code || 'consulta' });
+        return res.status(503).json({ error: 'No se pudo verificar la cédula. Intenta de nuevo.' });
+      }
     }
     // AI (21-nov-2026): las preguntas de los administradores sobre los datos de las dos compañías.
     // OpenAI escoge las consultas (functions/lib/ai-consultas.js) y explica lo que dan. Solo lee.

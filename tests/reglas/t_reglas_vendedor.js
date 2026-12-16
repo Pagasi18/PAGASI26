@@ -70,6 +70,10 @@ async function prueba(nombre, promesa) {
   await prueba('escribe en la bitacora', assertSucceeds(setDoc(doc(vendedor, 'logs/L1'), { accion: 'x' })));
 
   // ── Lo ajeno no ──
+  await prueba('puede vincular en su sede una solicitud al cliente de C2', assertSucceeds(setDoc(doc(vendedor, 'creditos/CRED-5'),
+    {id:'CRED-5', clienteId:2, cli:'CLIENTE DE C2', concesionarioId:'C1', estado:'pendiente_revision', clientePorCedula:true})));
+  await prueba('el vínculo no le permite cambiar la ficha de C2', assertFails(updateDoc(doc(vendedor, 'clientes/2'),{nombre:'Cambio'})));
+  await prueba('no puede restablecer el contador de consultas', assertFails(setDoc(doc(vendedor, 'limitesConsultaCedula/vc1'),{porDia:0})));
   await prueba('NO lee un cliente de otra sede', assertFails(getDoc(doc(vendedor, 'clientes/2'))));
   await prueba('NO lee un cliente viejo sin sede', assertFails(getDoc(doc(vendedor, 'clientes/3'))));
   await prueba('NO lista todos los clientes (consulta sin filtro)', assertFails(getDocs(collection(vendedor, 'clientes'))));

@@ -93,6 +93,12 @@ const limpiar = () => { pedidos.length = 0; ctx._rtStarted = false; if (typeof c
   S.concesionarioActivo = null;
   ok('sin sede no hay contratos aunque queden datos en memoria', ctx._contratosDeSede().length===0);
   S.currentUser.concesionarios = ['A'];
+  S.creds[0].clientePorCedula=true;
+  S.creds[0].wizardDraft={ci:'V-00000012',tel:'tel de esta venta',dir_det:'dirección de esta venta'};
+  const deEstaVenta=ctx._ctrClienteParaContrato(S.creds[0],{id:'otro',nombre:'Demo',tel:'otro teléfono',notas:'privado'});
+  ok('el contrato vinculado toma la identificación y el contacto de esta venta sin copiar otra ficha',
+    deEstaVenta.cedula==='V-00000012' && deEstaVenta.tel==='tel de esta venta' && !deEstaVenta.notas);
+  ok('el mismo titular en dos sedes no habilita su otro contrato',ctx._contratosDeSede().map(x=>x.id).join()==='M-1');
   const pantalla = ctx.PG.contratos();
   ok('solo lista contratos de su sede y la fila abre la consulta', /data-id="M-1"[^>]+onclick="verContratoById\(this.dataset.id\)"/.test(pantalla) && !/M-[2-6]/.test(pantalla));
   ok('sin acciones de administración ni exportaciones', !/openAmort|exportarCSV|descargarContrato|imprimirContratos|sel-cred|Generador de Contrato/.test(pantalla));

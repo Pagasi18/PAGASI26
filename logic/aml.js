@@ -146,7 +146,7 @@ function amlRevisarCliente(c, opts){
   return amlCargarListas().then(function(L){
     var r = amlResultado(c, amlBuscar(c.nombre, c.cedula || c.ci, L), L, _amlQuien());
     var rf = _amlResultadoFiador(c, L, _amlQuien());
-    return Promise.resolve(_amlGuardar(c, r, rf)).then(function(){
+    return Promise.resolve(opts.soloConsulta ? null : _amlGuardar(c, r, rf)).then(function(){
       if(!opts.silencio && r.estado === 'pendiente' && typeof toast === 'function')
         toast('⚠️ ' + c.nombre + ': posible coincidencia en lista de sanciones. No entregar la moto hasta que el Oficial de Cumplimiento la revise.', 'warn');
       if(!opts.silencio && rf && rf.estado === 'pendiente' && typeof toast === 'function')

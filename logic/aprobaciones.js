@@ -199,6 +199,10 @@ async function _aprAprobarConfirm(credId){
     if(_selloCtr) Object.assign(c, _selloCtr);
   }
   if(DB && DB.saveCred) DB.saveCred(c);
+  if(c.clientePorCedula && typeof amlTrasGuardarCliente==='function'){
+    var titular=(S.clientes||[]).find(function(x){return !x.eliminado && String(x.id)===String(c.clienteId);});
+    if(titular) amlTrasGuardarCliente(titular);
+  }
   // Registrar la inicial como pago (mismo formato que la creación directa)
   var pagoIniId = 'PAG-'+instante.ms+'-'+credId;
   var pagoIni = {

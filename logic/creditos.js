@@ -363,7 +363,14 @@ function _wzCedulaFicha(el){
   if(window._wzEditando) return;   // editando un credito: su cliente ya esta amarrado
   var dig = String((el && el.value) || '').replace(/[^0-9]/g,'');
   if(dig.length < 5) return;
-  var todas = (S.clientes||[]).filter(function(x){ return x && !x.eliminado && String(x.cedula||'').replace(/[^0-9]/g,'') === dig; });
+  var porCedula=typeof ClienteCedula!=='undefined' && ClienteCedula.disponible();
+  if(porCedula && ClienteCedula.elegido(WZ.clienteSel)) return;
+  var completa=porCedula && ClienteCedula.normalizar(el.value);
+  var todas = (S.clientes||[]).filter(function(x){
+    if(!x || x.eliminado) return false;
+    if(porCedula) return !!completa && ClienteCedula.normalizar(String(x.cedula))===completa;
+    return String(x.cedula||'').replace(/[^0-9]/g,'') === dig;
+  });
   if(!todas.length) return;
   var sel = String(WZ.clienteSel||'');
   if(sel && todas.some(function(x){ return String(x.id) === sel; })) return;
@@ -439,6 +446,7 @@ function openAddCred(motoId=null){
 }
 
 function _wzClose(){
+  if(typeof ClienteCedula!=='undefined') ClienteCedula.limpiar();
   var ov = document.getElementById('wz-overlay');
   if(ov) ov.style.display = 'none';
   document.body.style.overflow = '';
@@ -482,6 +490,7 @@ function _wzRender(motoId){
     : '<div class="wz-score-empty" style="font-size:12px;color:var(--ink3);padding:7px 16px;background:var(--surf2);border-radius:50px;border:1px solid var(--rim)">Score aparece al completar datos</div>';
 
   // ── PASO 1: Datos del cliente ──
+  var buscaGlobal = typeof ClienteCedula!=='undefined' && ClienteCedula.disponible();
   var step1 = '<div class="fg" style="margin-bottom:10px"><label class="fsec" style="display:block;margin-bottom:5px">Cliente registrado</label>'
     + '<div id="wz_cli_search_wrap" style="position:relative">'
     + '<div id="wz_cli_chip" style="display:none;align-items:center;gap:8px;padding:9px 11px;background:rgba(74,107,255,.1);border:1.5px solid var(--p1);border-radius:9px">'
@@ -489,12 +498,14 @@ function _wzRender(motoId){
     + '<div style="flex:1;min-width:0"><div id="wz_cli_chip_nom" style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div id="wz_cli_chip_ci" style="font-size:11px;color:var(--ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div></div>'
     + '<button type="button" onclick="_wzCliClear()" style="border:none;background:rgba(255,71,87,.12);color:var(--red);width:26px;height:26px;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700">x</button>'
     + '</div>'
-    + '<input type="text" class="fi" id="wz_cli_search" autocomplete="off" placeholder="Buscar cliente por nombre o cédula..." oninput="_wzCliSearch()" onfocus="_wzCliSearch()" onblur="setTimeout(_wzCliBlur,200)">'
+    + (buscaGlobal ? '<div style="display:flex;gap:6px;align-items:center">' : '')
+    + '<input type="text" class="fi" id="wz_cli_search" autocomplete="off" style="min-width:0;flex:1" placeholder="'+(buscaGlobal?'Nombre o cédula':'Buscar cliente por nombre o cédula...')+'" oninput="_wzCliSearch()" onfocus="_wzCliSearch()" onblur="setTimeout(_wzCliBlur,200)">'
+    + (buscaGlobal ? ClienteCedula.texto()+'</div>' : '')
     + '<input type="hidden" id="wz_cliente_sel" value="">'
     + '<div id="wz_cli_dd" style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:4px;background:var(--surf);border:1px solid var(--rim);border-radius:9px;max-height:280px;overflow-y:auto;box-shadow:0 10px 30px rgba(0,0,0,.12);z-index:100"></div>'
     + '</div>'
     + '<div id="wz_cli_aviso" style="display:none;margin-top:8px;background:rgba(255,165,0,.12);border:1.5px solid var(--amber);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.5;color:var(--ink)"></div>'
-    + '<div style="font-size:11px;color:var(--ink3);margin-top:6px">Busca un cliente existente o deja vacío para crear uno nuevo con los datos de abajo.</div></div>'
+    + (buscaGlobal ? ClienteCedula.ayuda() : '<div style="font-size:11px;color:var(--ink3);margin-top:6px">Busca un cliente existente o deja vacío para crear uno nuevo con los datos de abajo.</div>') + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
     + _wzFg('Nombre completo *','wz_nom','text','Ej: Carlos Pérez','',true)
     + _wzFg('N° Cédula *','wz_ci','text','V-12345678','oninput="_wzCedulaInput(event)" onblur="_wzCedulaFicha(this)" autocapitalize="characters"',true)
@@ -940,7 +951,7 @@ function _wzCliSearch(){
   } else {
     resultados = list.filter(function(c){
       var nombre = (c.nombre||'').toLowerCase();
-      var ced = (c.cedula||'').toLowerCase().replace(/[.\-\s]/g,'').replace(/^[ve]/,'');
+      var ced = String(c.cedula||'').toLowerCase().replace(/[.\-\s]/g,'').replace(/^[ve]/,'');
       var tel = (c.tel||'').replace(/[.\-\s]/g,'');
       return nombre.indexOf(q) !== -1
         || (qNorm && ced.indexOf(qNorm) !== -1)
@@ -948,6 +959,7 @@ function _wzCliSearch(){
     }).slice(0, 30);
   }
   if(resultados.length === 0){
+    if(typeof ClienteCedula!=='undefined' && ClienteCedula.disponible()){ dd.style.display='none'; return; }
     dd.innerHTML = '<div style="padding:14px;color:var(--ink3);font-size:12px;text-align:center">'
       + (q ? 'Sin resultados — el cliente se creará como nuevo' : 'Sin clientes registrados')
       + '</div>';
@@ -1014,7 +1026,7 @@ function _wzCliPick(id){
   var dd = document.getElementById('wz_cli_dd');
   if(dd) dd.style.display = 'none';
   // Buscar cliente
-  var c = (S.clientes||[]).find(function(x){ return String(x.id) === String(id); });
+  var c = (typeof ClienteCedula!=='undefined' && ClienteCedula.elegido(id)) || (S.clientes||[]).find(function(x){ return String(x.id) === String(id); });
   if(!c){ if(typeof toast === 'function') toast('Cliente no encontrado','error'); return; }
   // Mostrar el chip con el cliente seleccionado, ocultar input
   var inp = document.getElementById('wz_cli_search');
@@ -1036,6 +1048,7 @@ function _wzCliPick(id){
 
 // Limpiar la selección de cliente (volver al modo búsqueda)
 function _wzCliClear(){
+  if(typeof ClienteCedula!=='undefined') ClienteCedula.limpiar();
   var inp = document.getElementById('wz_cli_search');
   var chip = document.getElementById('wz_cli_chip');
   var hidden = document.getElementById('wz_cliente_sel');
@@ -1063,7 +1076,7 @@ function _wzCliHidratar(){
     hidden.value = '';
     return;
   }
-  var c = (S.clientes||[]).find(function(x){ return String(x.id) === String(id); });
+  var c = (typeof ClienteCedula!=='undefined' && ClienteCedula.elegido(id)) || (S.clientes||[]).find(function(x){ return String(x.id) === String(id); });
   if(!c){
     hidden.value = '';
     return;
@@ -1145,6 +1158,7 @@ function _wzHydrate(){
   _wzScore();
   // Sincronizar el buscador de cliente (mostrar chip si ya había selección)
   if(typeof _wzCliHidratar === 'function') _wzCliHidratar();
+  if(typeof ClienteCedula!=='undefined' && WZ.step===1) ClienteCedula.pintar();
   if(typeof _wzClienteAviso==='function') _wzClienteAviso();
   if(typeof _wzFiadorAviso==='function') _wzFiadorAviso();
 }
@@ -1204,6 +1218,7 @@ function _wzDraftSnapshot(){
   Object.keys(WZ||{}).forEach(function(k){
     var v = WZ[k];
     if(typeof v === 'function' || v === undefined) return;
+    if(k === 'wz_cli_search') return;
     if(k === 'fiador_sug') return;   // el fiador que se ofrecio y no se tomo no se guarda con el credito
     try { JSON.stringify(v); out[k] = v; } catch(e){}
   });
@@ -1231,7 +1246,7 @@ function _wzPickCliente(sel){
     _wzDocsUp={}; WZ.documentos=[]; WZ.docsCount=0;
     return _wzRender();
   }
-  var c = (S.clientes||[]).find(function(x){ return String((x&&x.id)!=null ? x.id : '').trim()===id; });
+  var c = (typeof ClienteCedula!=='undefined' && ClienteCedula.elegido(id)) || (S.clientes||[]).find(function(x){ return String((x&&x.id)!=null ? x.id : '').trim()===id; });
   if(!c) return;
   // Datos personales
   WZ.nom = WZ.wz_nom = c.nombre || '';
@@ -2414,6 +2429,8 @@ function _wzValidar(){
   if(s===1 && !_modoEdicion){
     if(!g('wz_nom')){ return _wzFieldError('wz_nom','El nombre es obligatorio'); }
     if(!g('wz_ci')){ return _wzFieldError('wz_ci','La cédula es obligatoria'); }
+    if(typeof ClienteCedula!=='undefined' && ClienteCedula.disponible() && !ClienteCedula.normalizar(g('wz_ci')))
+      return _wzFieldError('wz_ci','Verifica la cédula completa del cliente');
     if(!g('wz_tel')){ return _wzFieldError('wz_tel','El teléfono es obligatorio'); }
     // Cliente que ya tiene credito: se avisa UNA vez y se sigue si el operario acepta (7-oct-2026)
     var _rc=_wzClienteLista();
@@ -2948,6 +2965,7 @@ async function _wzGuardar(){
   // todos sus registros automáticos quedan fechados con una sola lectura.
   var selloVenta, solicitud = WZ, editando = window._wzEditando;
   var baseEdicion = window._wzBaseEdicion, usuarioEdicion = S.currentUser && S.currentUser.uid;
+  if(btn && btn._verificandoCedula) return;
   if(editando && window._wzGuardandoEdicion) return;
   if(db || auth){
     selloVenta = await relojPagasi.paraVenta(btn);
@@ -2958,7 +2976,30 @@ async function _wzGuardar(){
     selloVenta = relojPagasi.marca(Date.now());
   }
   if(editando && window._wzGuardandoEdicion) return;
+  var textoGuardar=btn && btn.textContent;
   if(btn){ btn.textContent='Guardando...'; btn.disabled=true; }
+
+  // Verificar la identidad antes de reservar números o escribir en cualquier colección.
+  var vinculado=null;
+  var consultaVendedor=S.currentUser && S.currentUser.rol==='Vendedor Concesionario' && (db || auth);
+  if(consultaVendedor || (editando && baseEdicion && baseEdicion.clientePorCedula)){
+    if(btn){ btn._verificandoCedula=true; btn.textContent='Verificando cédula…'; }
+    try{
+      if(typeof ClienteCedula==='undefined') throw new Error('Recarga PAGASI para verificar la cédula.');
+      vinculado=await ClienteCedula.verificar(solicitud,editando);
+    }catch(e){
+      if(solicitud===WZ && btn && btn.isConnected && usuarioEdicion===(S.currentUser && S.currentUser.uid)) alert(e.message);
+      vinculado=false;
+    }finally{
+      if(btn){ btn._verificandoCedula=false; btn.textContent='Guardando...'; }
+    }
+    if(vinculado===false || solicitud!==WZ || window._wzEditando!==editando ||
+       usuarioEdicion!==(S.currentUser && S.currentUser.uid) || !btn || !btn.isConnected ||
+       document.getElementById('wz-overlay').style.display==='none'){
+      if(btn){ btn.textContent=textoGuardar; btn.disabled=false; }
+      return;
+    }
+  }
 
   // ── Si se eligió "Agregar nueva moto al catálogo" en el wizard, guardarla primero ──
   // Al guardar (paso 4) el paso 3 ya NO esta en pantalla: el selector y los campos de la
@@ -3025,15 +3066,20 @@ async function _wzGuardar(){
   var cliId;
   // Verificar si ya existe por selector o por cédula
   var existing = null;
-  if(WZ.clienteSel){
+  if(!vinculado && WZ.clienteSel){
     existing = S.clientes.find(function(c){ return !c.eliminado && String(c.id)===String(WZ.clienteSel); }) || null;
   }
-  if(!existing){
-    existing = S.clientes.find(function(c){ return !c.eliminado && c.cedula && c.cedula.replace(/\s/g,'').toLowerCase()===(WZ.ci||'').replace(/\s/g,'').toLowerCase(); }) || null;
+  if(!vinculado && !existing){
+    existing = S.clientes.find(function(c){
+      if(c.eliminado || !c.cedula) return false;
+      if(consultaVendedor && !editando) return ClienteCedula.normalizar(String(c.cedula))===ClienteCedula.normalizar(WZ.ci);
+      return String(c.cedula).replace(/\s/g,'').toLowerCase()===(WZ.ci||'').replace(/\s/g,'').toLowerCase();
+    }) || null;
   }
   var clienteAntes=existing && Object.assign({},existing);
   if(editando && existing) existing=Object.assign({},existing);
-  if(!existing){
+  if(vinculado) cliId=vinculado.id;
+  else if(!existing){
     cliId=await nextClienteIdAsync();
     if(solicitud!==WZ || window._wzEditando!==editando) return;
   }
@@ -3147,14 +3193,17 @@ async function _wzGuardar(){
     estado: 'activo',
     creado: selloVenta.iso
   };
-  if(!existing){
+  if(!existing && !vinculado){
     cliente.concesionarioId = (WZ.concesionarioId !== undefined ? WZ.concesionarioId : _concDefaultId());
     if(!editando){ S.clientes.push(cliente); DB.saveCliente(cliente); }
   }
   // Programa LC/FT (9-oct-2026): cada cliente que entra a un credito se revisa contra OFAC y
   // ONU, y si es PEP se avisa que falta la aprobacion del Oficial de Cumplimiento. No bloquea.
   function trasCliente(){
-  if(typeof amlTrasGuardarCliente==='function') amlTrasGuardarCliente(cliente);
+  if(vinculado){
+    // La revisión local no escribe en una ficha ajena. Al aprobar se guarda desde Administración.
+    if(typeof amlRevisarCliente==='function') amlRevisarCliente(cliente,{soloConsulta:true});
+  } else if(typeof amlTrasGuardarCliente==='function') amlTrasGuardarCliente(cliente);
   if(cliente.pep==='si' && !cliente.pep_aprobadoEn && typeof toast==='function') toast('Cliente PEP: el Oficial de Cumplimiento tiene que aprobarlo (debida diligencia reforzada) antes de firmar','warn');
 
   }
@@ -3290,14 +3339,14 @@ async function _wzGuardar(){
         if(WZ.ing) cliente.ing=WZ.ing;
       }
       var vigente=function(){return solicitud===WZ && window._wzEditando===editando && window._wzBaseEdicion===_base && (S.currentUser && S.currentUser.uid)===usuarioEdicion;};
-      var guardado=await EdicionCredito.guardar({c:_base,u:_upd,cliente:cliente,clienteAntes:clienteAntes,
+      var guardado=await EdicionCredito.guardar({c:_base,u:_upd,cliente:vinculado?null:cliente,clienteAntes:clienteAntes,
         catalogo:catalogoEdicion,sello:selloVenta,placa:_placaQuiso,vigente:vigente});
       if(!guardado) return;
       edicionConfirmada=true;
       if(vigente()){ _wzClose(); nav('creditos'); }
       toast('Solicitud actualizada correctamente · '+_editId,'success');
       trasCliente();
-      if(typeof syncEstadoClientePorCredito==='function') syncEstadoClientePorCredito(_editId);
+      if(!vinculado && typeof syncEstadoClientePorCredito==='function') syncEstadoClientePorCredito(_editId);
       return;
   }
   trasCliente();
@@ -3410,6 +3459,7 @@ async function _wzGuardar(){
     impresion: WZ.impresion||'',
     conocio: WZ.conocio||''
   };
+  if(vinculado) newCred.clientePorCedula=true;
   // (2-dic-2026) El crédito nace con el SELLO de su contrato (logic/contratos-ga.js): así, cuando llegue
   // otro contrato o le cambien la fecha, este sigue imprimiendo el suyo.
   if(typeof _gaSelloNuevo === 'function'){
@@ -4144,7 +4194,7 @@ function editarCredSinFirma(credId){
   }
 
   // Buscar cliente asociado
-  var cli = (S.clientes||[]).find(function(x){ return String(x.id)===String(c.clienteId||c.cliId); });
+  var cli = c.clientePorCedula ? null : (S.clientes||[]).find(function(x){ return String(x.id)===String(c.clienteId||c.cliId); });
 
   // Construir preload con los nombres que _wzFg espera (WZ['wz_nom'] etc.)
   // Los creditos sin firma guardan una foto completa del wizard para restaurar campos no mapeados.
@@ -4180,6 +4230,7 @@ function editarCredSinFirma(credId){
   preload.wa   = waVal;   preload.email= emailVal;preload.ciudad=ciudadVal;
   preload.emp  = empVal;  preload.ing = ingVal;   preload.ant = antVal;
   if(cli) preload.clienteSel = cli.id;
+  if(c.clientePorCedula) preload.clienteSel = c.clienteId;
 
   // Datos de la moto — _wzFg lee WZ['wz_vin'] etc.
   preload['wz_vin']          = c.vin||'';
