@@ -31,6 +31,7 @@ const ai = require('./lib/ai');
 const aiConsultas = require('./lib/ai-consultas');
 const expediente = require('./lib/expediente');
 const clienteCedula = require('./lib/cliente-cedula');
+const { historial } = require('./lib/historial-cedula');
 const { crearImprentaAutomatica } = require('./lib/imprenta-automatica');
 const { imprentaHka } = require('./lib/imprenta-hka');
 
@@ -257,13 +258,20 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: ['webhook-gat
       } catch (e) { logger.error('grupo', e); return res.status(500).json({ error: 'No se pudo calcular: ' + String(e && e.message || e).slice(0, 160) }); }
     }
     // Cliente registrado en otra sede. Solo la sesión verificada determina la empresa y el rol.
-    if ((req.body || {}).accion === 'clientePorCedula') {
+    if (['clientePorCedula','historialPorCedula'].includes((req.body || {}).accion)) {
       res.set('Cache-Control', 'private, no-store');
       try {
+        if (req.body.accion === 'historialPorCedula') {
+          const r = await historial(bases['26'], quien, req.body, () => getStorage(app26).bucket(BUCKETS['26']));
+          logger.info('Consulta por cédula', { usuario:quien.uid, archivo:!!r.bytes,
+            ficha:crypto.createHash('sha256').update(String(req.body.clienteId)).digest('hex').slice(0,20) });
+          if (r.bytes) return res.status(200).set('X-Content-Type-Options','nosniff').type('application/octet-stream').send(r.bytes);
+          return res.status(200).json({ok:true, historial:r.historial});
+        }
         const r = await clienteCedula.buscar(bases['26'], quien, req.body.cedula, Date.now(), req.body.conPerfil === true);
         return res.status(200).json({ ok: true, cliente: r.cliente });
       } catch (e) {
-        if ([400, 403, 409, 429].includes(e.status)) return res.status(e.status).json({ error: e.message });
+        if ([400, 403, 404, 409, 413, 429].includes(e.status)) return res.status(e.status).json({ error: e.message });
         logger.warn('Fallo en consulta de cliente por cédula', { codigo: e.code || 'consulta' });
         return res.status(503).json({ error: 'No se pudo verificar la cédula. Intenta de nuevo.' });
       }

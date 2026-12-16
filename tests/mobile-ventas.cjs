@@ -144,6 +144,16 @@ async function snapshot(page,name){
      window.fetch=(url,opts)=>{
       if(url!==WA_URL_EQUIPO || !opts || !opts.body) return previo(url,opts);
       const q=JSON.parse(opts.body);
+      if(q.accion==='historialPorCedula'){
+       if(q.cedula!=='V-00000002'||q.clienteId!==98765||opts.headers.Authorization!=='Bearer token-de-prueba') throw Error('Ficha incorrecta');
+       if(q.archivo==='ejemplo') return Promise.resolve(new Response(new Uint8Array([255,216,255,217])));
+       const credito={id:'M-812',clienteId:98765,cli:'VALERIA EJEMPLO',modelo:'MOTO DE PRUEBA',estado:'activo',
+        fecha:'2026-12-16',precio:2500,ini:1000,cuotaQ:85,plazo:12,contratoVersion:'ga',contratoTexto:'fiscal'};
+       return Promise.resolve(new Response(JSON.stringify({ok:true,historial:{clienteId:98765,
+        contratos:[{credito,sede:{nombre:'Sede de prueba'},moto:{}}],
+        pagos:[{cred:'M-812',fecha:'2026-12-16',monto:1000,metodo:'Pago de prueba',esInicial:true}],
+        notas:[{origen:'Ficha',texto:'<b>Nota interna</b>'}],documentos:[{origen:'Ficha',label:'Adjunto',llave:'ejemplo'}]}})));
+      }
       if(q.accion!=='clientePorCedula') return previo(url,opts);
       if(opts.headers.Authorization!=='Bearer token-de-prueba') throw Error('Falta la sesión');
       if(window.sinConexionCI) return Promise.resolve(new Response('{}',{status:503}));
@@ -169,11 +179,44 @@ async function snapshot(page,name){
     await campo.fill('00000003');await campo.press('Enter');
     await zona.getByText(/No se encontró/).waitFor();
     await campo.fill('V-00.000.002');await buscar.click();
-    await zona.locator('summary').click();
+    await zona.getByText('Ver ficha completa',{exact:true}).click();
     assert.match(await zona.innerText(),/04120000001/);
     assert.match(await zona.innerText(),/Referencia Dos/);
     assert.equal(await zona.locator('details b').count(),0,'el texto del cliente no se procesa como HTML');
     await snapshot(page,prefix+'-ficha-por-cedula');
+    await zona.getByText('Ver ficha completa',{exact:true}).click();
+    await zona.getByText('Contratos, pagos, documentos y notas',{exact:true}).click();
+    await zona.getByRole('button',{name:'Ver contrato'}).waitFor({state:'visible',timeout:4000});
+    assert.match(await zona.innerText(),/M-812/);
+    assert(!await page.evaluate(()=>S.creds.some(x=>x.id==='M-812')||S.pagos.some(x=>x.cred==='M-812')));
+    await page.evaluate(()=>{
+      const crear=marcoHojaContrato;
+      marcoHojaContrato=(...args)=>{
+        const marco=crear(...args);
+        marco.addEventListener('load',()=>{
+          const w=marco.contentWindow;
+          w.addEventListener('beforeprint',()=>{window.contratoImpreso=w.document.body.innerText;});
+        });
+        return marco;
+      };
+    });
+    await zona.getByRole('button',{name:'Ver contrato'}).click();
+    const lector=page.locator('dialog[open]');
+    const impreso=await lector.frameLocator('iframe').locator('body').innerText();
+    assert(impreso.includes('M-812')&&impreso.includes('VALERIA EJEMPLO')&&impreso.includes('Sede de prueba'));
+    await lector.getByRole('button',{name:'Imprimir'}).click();
+    await page.waitForFunction(()=>window.contratoImpreso?.includes('M-812'),null,{timeout:4000});
+    assert.equal(await page.evaluate(()=>window.contratoImpreso),impreso,'la hoja impresa coincide con la vista previa');
+    await lector.getByRole('button',{name:'Cerrar'}).click();
+    await zona.getByText('Pagos (1)',{exact:true}).click();
+    assert.match(await zona.innerText(),/Pago de prueba/);
+    await zona.getByText('Documentos (1)',{exact:true}).click();
+    await zona.getByRole('button',{name:'Abrir documento'}).click();
+    await lector.locator('img').waitFor({state:'attached',timeout:4000});
+    await lector.getByRole('button',{name:'Cerrar'}).click();
+    await zona.getByText('Notas internas (1)',{exact:true}).click();
+    assert.match(await zona.innerText(),/<b>Nota interna<\/b>/);
+    await snapshot(page,prefix+'-historial-por-cedula');
     await zona.getByRole('button',{name:'Usar este cliente'}).click();
     await page.locator('#wz_cli_chip').waitFor({state:'visible',timeout:3000});
     assert.equal(await page.locator('#wz_ci').inputValue(),'V-00000002');
@@ -302,6 +345,7 @@ async function snapshot(page,name){
      assert.equal(saved.credits[0].wizardDraft.rif,'V-00000002-3');
      assert.equal(saved.credits[0].wizardDraft.r2n,'Referencia Dos');
      assert.equal(saved.credits[0].wizardDraft.ing,900);
+     assert(!JSON.stringify(saved.credits[0]).includes('M-812'),'el historial consultado no se copia a la nueva venta');
      assert(!saved.credits[0].wizardDraft.fiador_sug);
      assert.deepEqual(await page.evaluate(()=>consultasCI.filter(q=>q.cedula==='V-00000002').map(q=>q.conPerfil)),[true,false]);
      assert.equal(await page.evaluate(()=>consultasCI.filter(q=>q.cedula==='V-00000002').length),2,'vuelve a validar al guardar');

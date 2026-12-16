@@ -3,6 +3,7 @@
 var ClienteCedula = (function(){
   'use strict';
   const seleccion = new WeakMap();
+  const consultada = new WeakMap();
   const guardando = new WeakSet();
   const el = id => document.getElementById(id);
   const vendedor = () => !!S.currentUser && S.currentUser.rol==='Vendedor Concesionario';
@@ -86,9 +87,11 @@ var ClienteCedula = (function(){
     seccion('Referencia 1',camposRef,c.ref1);
     seccion('Referencia 2',camposRef,c.ref2);
     zona.appendChild(detalle);
+    if(typeof HistorialCedula!=='undefined') HistorialCedula.agregar(zona,c);
   }
   function limpiar(){
     seleccion.delete(WZ);
+    consultada.delete(WZ);
     invalidar();
   }
   function invalidar(){
@@ -120,7 +123,8 @@ var ClienteCedula = (function(){
     }
     if(estado && WZ.clienteSel){
       estado.textContent=c?'Se cargó la ficha. Confirma los datos con el cliente. Los cambios se guardan solo en esta solicitud.':'Cliente de tu sede.';
-      if(c) mostrarPerfil(estado,c);
+      const ficha=consultada.get(WZ);
+      if(ficha && misma(ficha.id,WZ.clienteSel)) mostrarPerfil(estado,ficha);
     }
     if(c){
       for(const campo of ['wz_nom','wz_ci']) if(el(campo)) el(campo).readOnly=true;
@@ -189,6 +193,7 @@ var ClienteCedula = (function(){
       usar.onclick=function(){
         if(!vigente()) return;
         const local=(S.clientes||[]).find(x=>!x.eliminado && misma(x.id,c.id));
+        consultada.set(form,c);
         if(!local) seleccion.set(form,c);
         actual=null;
         _wzCliPick(c.id);

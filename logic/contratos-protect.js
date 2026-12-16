@@ -119,17 +119,20 @@ function _protectFinanzas(c){
 }
 
 // ── Datos del documento ─────────────────────────────────────────────────
-function _protectDatos(credId){
+function _protectDatos(credId,consulta){
   var id = credId || ($('sel-cred') && $('sel-cred').value);
-  var c = (S.creds||[]).find(function(x){ return String(x.id)===String(id); }) || (S.creds||[])[0];
+  // La consulta por cédula trae su propio contexto. No insertar datos de otra
+  // sede en el estado compartido ni buscar sustitutos por nombre o posición.
+  var c = consulta ? consulta.credito : (S.creds||[]).find(function(x){ return String(x.id)===String(id); }) || (S.creds||[])[0];
   if(!c) return null;
-  var cli  = (S.clientes||[]).find(function(x){ return String(x.id)===String(c.clienteId); })
+  if(consulta && (String(c.id)!==String(id) || !consulta.cliente || String(c.clienteId)!==String(consulta.cliente.id))) return null;
+  var cli  = consulta ? consulta.cliente : (S.clientes||[]).find(function(x){ return String(x.id)===String(c.clienteId); })
           || (S.clientes||[]).find(function(x){ return x.nombre===c.cli; }) || {};
   if(typeof _ctrClienteParaContrato==='function') cli = _ctrClienteParaContrato(c, cli);   // «Sin fiador» manda (21-nov-2026)
-  var moto = (S.motos||[]).find(function(m){ return String(m.id)===String(c.motoId); }) || {};
+  var moto = consulta ? (consulta.moto || {}) : (S.motos||[]).find(function(m){ return String(m.id)===String(c.motoId); }) || {};
   var emp  = (typeof getEmpresa==='function') ? getEmpresa() : {};
-  var conc = (c.concesionarioId && typeof _concGetById==='function') ? (_concGetById(c.concesionarioId)||{}) : {};
-  var gps  = (S.gps||[]).find(function(g){ return g && !g.eliminado && String(g.creditoId)===String(c.id); }) || {};
+  var conc = consulta ? (consulta.sede || {}) : (c.concesionarioId && typeof _concGetById==='function') ? (_concGetById(c.concesionarioId)||{}) : {};
+  var gps  = consulta ? {} : (S.gps||[]).find(function(g){ return g && !g.eliminado && String(g.creditoId)===String(c.id); }) || {};
   var F    = _protectFinanzas(c);
   var dc   = c.docsContrato || {};
   // Lo que escribe un empleado se imprime escapado: un '<' en el nombre de
@@ -589,8 +592,8 @@ function _protectAnexoD(D, S_){
 }
 
 // ── Ensamblado ──────────────────────────────────────────────────────────
-function _htmlContratoProtect(credId){
-  var D = _protectDatos(credId); if(!D) return null;
+function _htmlContratoProtect(credId,consulta){
+  var D = _protectDatos(credId,consulta); if(!D) return null;
   var S_ = _protectEstilos(), c = D.c;
   var logo = _draLogo();
   var fecha = c.fecha ? new Date(c.fecha+'T12:00:00').toLocaleDateString('es-VE',{day:'2-digit',month:'long',year:'numeric'}) : '';

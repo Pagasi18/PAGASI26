@@ -158,8 +158,8 @@ function _gaOpcionHtml(c){
   return '<option value="ga"'+elegida+'>Gasto Administrativo y pago en dólares — el que se firma desde el '+desde+'</option>';
 }
 
-function _gaDatos(credId){
-  var D = _protectDatos(credId); if(!D) return null;
+function _gaDatos(credId,consulta){
+  var D = _protectDatos(credId,consulta); if(!D) return null;
   D.gasto = D.protect;            // mismo número, otro nombre: US$ con dos decimales, en negrita
   // Qué texto le toca: el sello del crédito si lo trae, o su fecha. «consolidado» = ya sin la hoja de dólares.
   D.variante = _gaVarianteDe(D.c);
@@ -569,8 +569,8 @@ function _gaAnexoD(D, S_){
 }
 
 // ── Ensamblado ──────────────────────────────────────────────────────────
-function _htmlContratoGA(credId){
-  var D = _gaDatos(credId); if(!D) return null;
+function _htmlContratoGA(credId,consulta){
+  var D = _gaDatos(credId,consulta); if(!D) return null;
   // La revisión fiscal tiene su propio documento (más abajo); de aquí para abajo es el de siempre, intacto.
   if(D.fiscal) return _gaProDoc(D);
   var S_ = _gaEstilos(), c = D.c;
