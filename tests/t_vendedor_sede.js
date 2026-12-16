@@ -108,12 +108,20 @@ const limpiar = () => { pedidos.length = 0; ctx._rtStarted = false; if (typeof c
   ok('un adjunto de otro cliente queda fuera', !ctx._contratoAdjuntoDe('M-1'));
   let abiertos = [];
   ctx._htmlContratoGA = id => 'Documento ' + id;
+  const impresos=[];
+  ctx.imprimirHojaContrato=(titulo,html)=>impresos.push([titulo,html]);
+  for(const id of ['M-1','M-2','M-3','M-4','M-5','M-6','M-404']) ctx.imprimirContratoSede(id);
+  ok('imprime la versión del contrato autorizado sin selector de Administración',
+    /imprimirContratoSede\(this.dataset.id\)/.test(pantalla) && impresos.length===1 && impresos[0][0].startsWith('M-1') &&
+    impresos[0][1]==='Documento M-1');
   ctx._mostrarContratoOverlay = (id, html) => abiertos.push(html);
   ctx.verContratoById('M-1'); ctx.verContratoById('M-2'); ctx.verContratoById('M-3'); ctx.verContratoById('M-404');
   ok('no abre contratos ajenos, pendientes ni inexistentes por número', abiertos.join() === 'Documento M-1');
   S.currentUser.concesionarios.push('B'); S.concesionarioActivo = 'B';
   ok('respeta la sede elegida entre varias asignadas', ctx._contratosDeSede().map(c=>c.id).join() === 'M-2');
   S.currentUser.permisos = ['creditos']; ctx.verContratoById('M-2');
+  ctx.imprimirContratoSede('M-2');
+  ok('si se retiró el permiso no imprime desde una ventana anterior',impresos.length===1);
   ok('al retirar el acceso ya no abre el documento', abiertos.length===1 && !movil() && !menu().includes('data-nav="contratos"'));
   S.creds = []; S.concesionarioActivo = null;
 

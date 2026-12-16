@@ -100,7 +100,8 @@ PG.contratos = function(){
           +'<td><span style="display:inline-block;padding:2px 9px;border-radius:20px;font-size:9.5px;font-weight:800;color:#fff;background:'+estColor+';white-space:nowrap">'+E(estLabel)+'</span></td>'
           +'<td onclick="event.stopPropagation()" style="white-space:nowrap;text-align:right"><div style="display:inline-flex;gap:4px">'
             +'<button class="btn btn-g btn-xs" data-id="'+idE+'" onclick="event.stopPropagation();verContratoById(this.dataset.id)" title="Ver contrato">Ver</button>'
-            +(soloSede ? '' : '<button class="btn btn-p btn-xs" data-id="'+idE+'" onclick="descargarContratoPDFById(this.dataset.id)" title="Descargar PDF">↓ PDF</button>')
+            +(soloSede ? '<button type="button" class="btn btn-p btn-xs" data-id="'+idE+'" onclick="event.stopPropagation();imprimirContratoSede(this.dataset.id)" title="Imprimir o guardar en PDF">Imprimir</button>'
+              : '<button class="btn btn-p btn-xs" data-id="'+idE+'" onclick="descargarContratoPDFById(this.dataset.id)" title="Descargar PDF">↓ PDF</button>')
           +'</div></td>'
           +'</tr>';
       }).join('')}</tbody>

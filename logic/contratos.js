@@ -1324,6 +1324,45 @@ function _contratosDeSede(){
       && !c.rechazadoEn && c.estado !== 'pendiente_revision' && c.estado !== 'rechazado';
   });
 }
+// Imprimir desde el clic del vendedor sin necesitar el selector del generador
+// de Administración. Se vuelve a comprobar la sede y el estado al imprimir.
+function imprimirContratoSede(credId){
+  var c=_contratosDeSede().find(function(x){ return String(x.id)===String(credId); });
+  if(!c){ toast('Contrato no disponible en esta sede.','info'); return; }
+  var html=_htmlContratoDelCredito(c);
+  if(!html){ toast('No se pudo preparar el contrato para imprimir.','error'); return; }
+  imprimirHojaContrato(_tituloContrato(c.id),html);
+}
+// Marco independiente de la pantalla, sin ventanas emergentes. El navegador
+// recibe únicamente el contrato abierto, incluso si hay otros en el listado.
+function marcoHojaContrato(titulo,html){
+  var hoja=document.createElement('iframe');
+  hoja.title=titulo;
+  hoja.setAttribute('sandbox','allow-same-origin allow-modals');
+  hoja.srcdoc='<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">'
+    +'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; base-uri \'none\'; form-action \'none\'">'
+    +'<title>'+_ctrOvEsc(titulo)+'</title><style>*{box-sizing:border-box}@page{size:Letter;margin:12mm}'
+    +'body{margin:0;color:#1f2937;font:12px/1.7 Nunito,Arial,sans-serif;print-color-adjust:exact;-webkit-print-color-adjust:exact}'
+    +'@media print{button{display:none!important}}</style></head><body>'
+    +html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')+'</body></html>';
+  return hoja;
+}
+function imprimirHojaContrato(titulo,html){
+  var hoja=marcoHojaContrato(titulo,html);
+  hoja.style.cssText='position:fixed;left:-10000px;top:0;width:820px;height:1060px;border:0';
+  hoja.setAttribute('aria-hidden','true');
+  var retirar=function(){ hoja.remove(); };
+  hoja.onload=function(){
+    if(!hoja.contentDocument || !hoja.contentDocument.body || !hoja.contentDocument.body.textContent.trim()) return;
+    hoja.onload=null;
+    var w=hoja.contentWindow;
+    w.addEventListener('afterprint',function(){setTimeout(retirar,1000);},{once:true});
+    try{ w.focus(); w.print(); }
+    catch(e){ retirar(); toast('No se pudo abrir la impresión. Vuelve a abrir el contrato.','error'); }
+  };
+  document.body.appendChild(hoja);
+  setTimeout(retirar,180000);
+}
 function verContratoById(credId){
   if(typeof isVendedorConcesionarioRole === 'function' && isVendedorConcesionarioRole()){
     var lista = _contratosDeSede();
@@ -1471,11 +1510,12 @@ function _mostrarContratoOverlay(credId, html){
   }
   ov.innerHTML =
     '<div style="max-width:920px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.35)">'
-    + '<div style="position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:#0B1F3A;color:#fff">'
+    + '<div style="position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;background:#0B1F3A;color:#fff">'
     +   '<div style="font-weight:800;font-size:14px">Contrato · ' + _ctrOvEsc(credId) + '</div>'
-    +   '<div style="display:flex;gap:8px">'
+    +   '<div style="display:flex;gap:8px;flex-wrap:wrap">'
     + (_contratoAdjuntoDe(credId) ? '<button class="btn btn-g btn-xs" data-id="' + _ctrOvEsc(credId) + '" onclick="abrirAdjuntoContrato(this.dataset.id)">Ver contrato firmado adjunto</button>' : '')
-    + (soloSede ? '' : '<button data-id="' + _ctrOvEsc(credId) + '" onclick="descargarContratoPDFById(this.dataset.id)" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>')
+    + (soloSede ? '<button type="button" class="btn btn-p btn-sm" data-id="'+_ctrOvEsc(credId)+'" onclick="imprimirContratoSede(this.dataset.id)">Imprimir</button>'
+       : '<button data-id="' + _ctrOvEsc(credId) + '" onclick="descargarContratoPDFById(this.dataset.id)" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer">↓ Descargar PDF</button>')
     +     '<button onclick="cerrarContratoOverlay()" style="background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:8px;padding:8px 13px;font-weight:700;font-size:12px;cursor:pointer">✕ Cerrar</button>'
     +   '</div>'
     + '</div>'
