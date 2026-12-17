@@ -39,7 +39,10 @@ const movs=[{id:'MOV-ANT-1',tipoOperacion:'anticipo_concesionario',monto:1500,cu
   const ms=[mov(1),mov(2),{...mov(3),monto:5000},{...mov(4),cuentaOrigen:'Otro'},{...mov(5),concesionarioId:'otra'},{...mov(6),tipoOperacion:'compra_moto'}];
   const cruce=conciliar([anticipo(2)],ms);
   const diferente=conciliar([anticipo(2)],[mov(2),{...mov(1),referencia:'0002'}]);
-  ok('07 no descarta otra referencia ni adivina si falta',diferente.movimientos.length===2 && diferente.revisar.length===1 && conciliar([anticipo(2)],[mov(2),{...mov(1),referencia:''}]).movimientos.length===2);
+  ok('07 mantiene aparte para conciliación los movimientos sin vínculo de otra referencia o sin referencia',diferente.movimientos.length===1 && diferente.revisar.length===1 && diferente.separados.length===0 && diferente.revisar[0].movimiento.referencia==='0002' && conciliar([anticipo(2)],[mov(2),{...mov(1),referencia:''}]).revisar.length===1);
+  const noviembre=conciliar([anticipo(2)],[{...mov(1),referencia:'3795'},{...mov(2),referencia:'00352'}]);
+  const a=Q.qbControlConcesionarios(noviembre.movimientos,'2026-11',()=> 'Sede');
+  ok('07 incluye una vez los 7000 vinculados y muestra ambas referencias sin borrar el movimiento',noviembre.revisar[0].vinculado.referencia==='00352' && noviembre.revisar[0].movimiento.referencia==='3795' && a.length===1 && a[0].monto===7000 && a[0].nro==='CO-ANT-2' && Q.qbControlTotales(a).haber===7000);
   const nuevo={tipo:'concesionario',nro:'CO-2',numerosAnteriores:['CO-1'],monto:7000};
   ok('solo lo nuevo recuerda el número anterior si coincide el importe',Q.qbControlNuevos([nuevo],{'CO-1':7000}).length===0 && Q.qbControlNuevos([nuevo],{'CO-1':6000}).length===1);
   ok('07 aparta solo el movimiento sin vínculo y conserva el segundo con su comprobante',cruce.movimientos.length===5 && cruce.movimientos[0]===ms[1] && cruce.separados.length===1 && cruce.separados[0].movimiento===ms[0] && cruce.separados[0].vinculado===ms[1]);

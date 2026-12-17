@@ -116,7 +116,10 @@ function qbControlConciliarAnticipos(movs, sedes, periodo){
     var ref = _qbcNorm(x.mov.referencia);
     var pares = grupo.filter(function(v){ return ref && ref===_qbcNorm(v.referencia); });
     if(pares.length!==1){
-      revisar.push({movimiento:x.mov, vinculado:grupo[0]});
+      // Otra referencia no prueba una segunda transferencia ni un duplicado.
+      // El asiento sin anticipo queda visible aparte hasta su conciliación.
+      fuera.add(x.mov);
+      revisar.push({movimiento:x.mov, vinculado:grupo[0], unico:grupo.length===1});
       return;
     }
     var otro = pares[0];
@@ -330,7 +333,7 @@ function _qbcDatos(D){
   var co = qbControlConcesionarios(cruce.movimientos, D.st.periodo, _qbcConcDe, (typeof CUENTA_ANTICIPOS !== 'undefined') ? CUENTA_ANTICIPOS : '');
   // La ficha puede haberse vuelto a crear después de la primera descarga.
   // Evitar que solo lo nuevo duplique el asiento previo con otra numeración.
-  cruce.separados.forEach(function(par){
+  cruce.separados.concat(cruce.revisar.filter(function(par){ return par.unico; })).forEach(function(par){
     var asiento = co.find(function(a){ return a.nro === _qbcNumeroTransferencia(par.vinculado.id); });
     if(asiento) (asiento.numerosAnteriores ||= []).push(_qbcNumeroTransferencia(par.movimiento.id));
   });
@@ -345,10 +348,11 @@ function qbControlHtml(D){
   var avisos = [];
   X.revisar.forEach(function(par){
     var m = par.movimiento;
-    avisos.push('Revisar antes de importar · ' + _qbcConcDe(m) + ' · ' + _qbcDMY(m.fecha) + ' · ' + f(m.monto) +
+    avisos.push('Por conciliar fuera del CSV · ' + _qbcConcDe(m) + ' · ' + _qbcDMY(m.fecha) + ' · ' + f(m.monto) +
       ' · ' + _qbcNumeroTransferencia(m.id) + ' sin vínculo, ref. ' + (m.referencia || 'faltante') +
-      ' y ' + _qbcNumeroTransferencia(par.vinculado.id) + ' vinculado, ref. ' + (par.vinculado.referencia || 'faltante') +
-      '. No hay coincidencia única de referencia. Ambos siguen en el reporte.');
+      ' · Se conserva ' + _qbcNumeroTransferencia(par.vinculado.id) + ' vinculado, ref. ' + (par.vinculado.referencia || 'faltante') +
+      '. Verifica el comprobante y los asientos anteriores. Las referencias no confirman un duplicado.' +
+      (par.unico ? ' Si ya descargaste uno, «Solo lo nuevo» no repite el importe.' : ''));
   });
   X.separados.forEach(function(par){
     var m = par.movimiento;
@@ -356,6 +360,12 @@ function qbControlHtml(D){
       ' · ' + _qbcNumeroTransferencia(m.id) + ' sin anticipo vinculado. Coincide en referencia ' + m.referencia + ' con ' + _qbcNumeroTransferencia(par.vinculado.id) +
       '. Si ya descargaste uno, «Solo lo nuevo» no lo repite. Revisa las importaciones anteriores en QuickBooks.');
   });
+  if(X.revisar.length || X.separados.length){
+    var porRevisar = X.revisar.concat(X.separados);
+    avisos.unshift('Se separaron ' + porRevisar.length + ' movimiento(s) sin anticipo vinculado por ' +
+      f(_qbcR2(porRevisar.reduce(function(total,par){ return total + _qbcR2(par.movimiento.monto); },0))) +
+      '. Permanecen en Cuentas. No se modificó QuickBooks.');
+  }
   if(t.sinNumero) avisos.push(t.sinNumero + ' cobro(s) todavía sin N° de factura: su asiento sale con el número del cobro. Numéralos antes de bajar el archivo.');
   if(t.sinCuenta) avisos.push(t.sinCuenta + ' asiento(s) con una cuenta de banco que no está en la plantilla del contador: salen con el nombre de la cuenta del sistema.');
   if(t.sinNombre) avisos.push(t.sinNombre + ' asiento(s) sin nombre de cliente o de concesionario.');
