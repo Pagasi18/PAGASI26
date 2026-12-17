@@ -863,6 +863,52 @@ function confirmarRecuperacion(credId){
 
 // ── PAGOS: CONFIRMAR PAGO PENDIENTE ──
 
+// El número se asigna al enviar, pero la imprenta puede reservar partes
+// de un pago antes. El servidor vuelve a validar el estado en la transacción.
+async function _estadoImprentaPago(p){
+  if(!p || !p.cred || typeof qbCorrelativoActivo!=='function' || !qbCorrelativoActivo()) return {};
+  const snap=await db.collection('imprentaAutoControl').where('modo','==','produccion')
+    .where('creditoId','==',p.cred).get({source:'server'});
+  const facturas=snap.docs.map(d=>d.data()).filter(f=>f.estado!=='solo_capital' &&
+    (f.partes||[]).some(parte=>parte.pagoId===p.id));
+  if(!facturas.length) return {};
+  const emitida=facturas.find(f=>f.estado==='emitida');
+  if(emitida) return {aviso:'Este pago forma parte de la factura N° '+emitida.numero+' ya emitida. Revisa la nota de crédito en Imprenta.'};
+  if(facturas.some(f=>f.estado!=='pendiente' || f.numero || f.numeroControl))
+    return {aviso:'La factura ya tiene número o está en proceso. Revisa su estado en Imprenta.'};
+  if(typeof isAdminUser!=='function' || !isAdminUser())
+    return {aviso:'El pago está reservado para facturación. Solo un administrador puede retirarlo antes del envío.'};
+  return {pendiente:true};
+}
+
+function _confirmarBajaReservada(p){
+  if(!requireDeletePermission() || !p || p.eliminado) return;
+  const original=Object.assign({},p);
+  const otros=(S.pagos||[]).filter(x=>x.id!==p.id && !x.eliminado && x.cred===p.cred && p.referencia &&
+    x.referencia===p.referencia && x.cuenta===p.cuenta && x.fecha===p.fecha);
+  const aviso=otros.length?'<br><br><b>Se conserva con la misma referencia</b><br>'+otros.map(x=>x.id+' · '+fmt(x.monto)).join('<br>'):'';
+  confirmarEliminacion({
+    titulo:'Eliminar pago antes de facturar',
+    descripcion:'<b>'+p.id+' · '+fmt(p.monto)+'</b><br>'+p.cred+' · '+p.cli+' · '+p.fecha+
+      '<br><br>Se retirará este cobro del crédito y de Cuentas. Se recalculará la facturación pendiente con los demás pagos.'+aviso,
+    onConfirm:audit=>ejecutarDelPago(original,'completo',audit,true)
+  });
+}
+
+async function _retirarPagoReservado(p,audit){
+  const usuario=auth && auth.currentUser;
+  if(!usuario || usuario.uid!==S.currentUser.uid || !isAdminUser()) _impedirBajaPago('Vuelve a ingresar como administrador.');
+  const token=await usuario.getIdToken();
+  const resp=await fetch(WA_URL_EQUIPO,{method:'POST',cache:'no-store',
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+    body:JSON.stringify({accion:'bajaPagoReservado',id:p.id,cred:p.cred,fecha:p.fecha,monto:Number(p.monto),
+      referencia:String(p.referencia||''),razon:audit.eliminadoRazon})});
+  const datos=await resp.json();
+  if(!resp.ok || !datos.ok || !datos.baja || !datos.baja.eliminado || !datos.cambios)
+    _impedirBajaPago(datos.error || 'No se pudo confirmar la eliminación. Recarga y revisa el pago.');
+  return datos;
+}
+
 // Un cobro que ya tiene N° de factura correlativo no se elimina así nomás (el contador, 2-dic-2026: "cuando ya hay
 // numeración, la corrección sería solo con nota de crédito"; "no deberían existir saltos"). El 19-nov-2026 se
 // eliminaron y volvieron a registrar 9 cobros ya numerados y quedaron 9 números sin cobro. Ahora: quien no es
@@ -870,8 +916,15 @@ function confirmarRecuperacion(credId){
 // (PAGASI 26); en PAGASI 18 no cambia nada.
 function confirmarDelPago(id){
   if(typeof qbCorrelativoActivo==='function' && qbCorrelativoActivo() && typeof DB!=='undefined' && typeof DB.getNrosFactura==='function'){
-    DB.getNrosFactura().then(function(nros){
+    return DB.getNrosFactura().then(async function(nros){
+      const p=S.pagos.find(p=>p.id===id);
+      const estado=await _estadoImprentaPago(p);
+      if(estado.aviso){ toast(estado.aviso,'error'); return; }
       var nro=parseInt((nros||{})[id],10);
+      if(estado.pendiente){
+        if(nro>0){ toast('Este cobro también tiene un número de factura. Revisa Imprenta.','error'); return; }
+        return _confirmarBajaReservada(p);
+      }
       if(!(nro>0)){ _confirmarDelPagoAbrir(id); return; }
       var txt=(typeof _qbNroTxt==='function')?_qbNroTxt(nro):String(nro);
       var seguir=function(){
@@ -883,19 +936,17 @@ function confirmarDelPago(id){
       };
       // Ya emitida de verdad en la imprenta (producción): nadie la elimina, ni el administrador; va con nota de crédito
       if(typeof imprentaEmitida!=='function'){ seguir(); return; }
-      imprentaEmitida(nro).then(function(reg){
+      return imprentaEmitida(nro).then(function(reg){
         if(reg){ toast('Este cobro está en la factura N° '+txt+', ya emitida en la imprenta (control '+(reg.c||'')+'): no se puede eliminar. Se corrige con nota de crédito.','error'); return; }
         seguir();
       }).catch(function(){ toast('No se pudo comprobar si la factura ya se emitió en la imprenta. Intenta de nuevo.','error'); });
     }).catch(function(){ toast('No se pudo comprobar si este cobro ya tiene número de factura. Intenta de nuevo.','error'); });
-    return;
   }
   _confirmarDelPagoAbrir(id);
 }
 function _confirmarDelPagoAbrir(id){
   var p=S.pagos.find(function(x){return x.id===id;});if(!p)return;
   window._delPagoId=id;
-  window._delPagoRazon='';
   window._delPagoModo=(p.mantenerEnAmortizacion===true)?'mantener':'completo';
   setMicon('eliminar');$('mtt').textContent='Eliminar Pago';$('msb').textContent='El registro quedará auditado';
   $('modal-box').className='modal';
@@ -923,54 +974,112 @@ function _confirmarDelPagoAbrir(id){
 
 function auditarYEliminarPago(){
   if(!requireDeletePermission()) return;
-  var id=window._delPagoId; var p=S.pagos.find(function(x){return x.id===id;});if(!p)return;
+  const id=window._delPagoId, modo=window._delPagoModo==='mantener'?'mantener':'completo';
+  const p=S.pagos.find(x=>x.id===id);
+  if(!p || p.eliminado) return;
+  const original=Object.assign({},p);
   closeM();
   confirmarEliminacion({
     titulo:'Eliminar Pago',
     descripcion:'Pago '+p.id+' · '+p.cli+' · '+fmt(p.monto),
-    onConfirm:function(audit){
-      window._delPagoRazon=audit.eliminadoRazon;
-      ejecutarDelPago();
-    }
+    onConfirm:audit=>ejecutarDelPago(original,modo,audit)
   });
 }
 
-function ejecutarDelPago(){
-  var id=window._delPagoId; if(!id)return;
-  var pi=S.pagos.findIndex(function(x){return x.id===id;});
-  if(pi<0){closeM();return;}
-  var p=S.pagos[pi];
-  var modo=(window._delPagoModo==='mantener')?'mantener':'completo';
-  // Soft delete con auditoría
-  S.pagos[pi].eliminadoPor=(S.currentUser&&S.currentUser.nombre)||'Admin';
-  S.pagos[pi].eliminadoPorUid=(S.currentUser&&S.currentUser.uid)||'';
-  S.pagos[pi].eliminadoEn=new Date().toISOString();
-  S.pagos[pi].eliminadoRazon=window._delPagoRazon||'Sin especificar';
-  S.pagos[pi].eliminado=true;
-  S.pagos[pi].eliminadoModo=modo;
-  S.pagos[pi].mantenerEnAmortizacion=(modo==='mantener');
-  DB.savePago(S.pagos[pi]);
+function _impedirBajaPago(mensaje){
+  throw Object.assign(new Error(mensaje),{avisoPago:mensaje});
+}
 
-  // Si es eliminación completa, recalcular el crédito y eliminar el movimiento asociado.
-  if(modo==='completo'){
-    recalcularCreditoDesdePagos(p.cred);
-    var mi=S.movimientos.findIndex(function(m){
-      return !m.eliminado && (m.conceptoPago===p.id || (m.concepto&&m.concepto.includes(p.cred)&&m.monto===p.monto&&m.fecha===p.fecha));
-    });
-    if(mi>=0){
-      S.movimientos[mi].eliminado=true;
-      S.movimientos[mi].eliminadoPor=(S.currentUser&&S.currentUser.nombre)||'Admin';
-      S.movimientos[mi].eliminadoEn=new Date().toISOString();
-      DB.saveMovimiento(S.movimientos[mi]);
-    }
-  } else {
-    // Mantener en amortización: preservar el efecto financiero en el crédito.
-    recalcularCreditoDesdePagos(p.cred);
+// Consultar por enlace, nunca por coincidencia de importes. Un depósito antiguo
+// sin enlace requiere conciliación si puede corresponder al pago.
+async function _depositoParaBaja(p){
+  const movs=db.collection('movimientos');
+  const vinculados=await movs.where('conceptoPago','==',p.id).get({source:'server'});
+  const activos=vinculados.docs.filter(d=>!d.data().eliminado);
+  if(activos.length>1) _impedirBajaPago('Hay varios movimientos vinculados. Revisa el pago en Cuentas.');
+  if(!vinculados.size && p.fecha){
+    const dia=await movs.where('fecha','==',p.fecha).get({source:'server'});
+    if(dia.docs.some(d=>{
+      const m=d.data();
+      return !m.eliminado && !m.conceptoPago && m.tipo==='deposito' && Number(m.monto)===Number(p.monto) &&
+        (m.creditoId===p.cred || m.conceptoCredito===p.cred || String(m.concepto||'').split(/\s+/).includes(p.cred));
+    })) _impedirBajaPago('Hay un depósito sin vincular. Revisa el pago en Cuentas antes de eliminarlo.');
   }
+  return activos[0] || null;
+}
 
+async function _guardarBajaPago(original,modo,audit){
+  if(!db || !original.cred) _impedirBajaPago('No se pudo verificar el crédito en el servidor.');
+  const id=original.id, cred=original.cred;
+  const baja=Object.assign({},audit,{eliminado:true,eliminadoModo:modo,mantenerEnAmortizacion:modo==='mantener'});
+  const cambio='El pago o su movimiento cambió. Recarga y revisa los datos antes de eliminarlo.';
+  return db.runTransaction(async tx=>{
+    const ref=db.collection('creditos').doc(cred);
+    const credito=await tx.get(ref);
+    if(!credito.exists) _impedirBajaPago('No se encontró el crédito del pago.');
+    // El SDK web solo permite leer documentos individuales dentro de la
+    // transacción. Listar de nuevo en cada intento y validar cada documento.
+    const [lista,mov]=await Promise.all([
+      db.collection('pagos').where('cred','==',cred).get({source:'server'}),
+      modo==='completo'?_depositoParaBaja(original):null
+    ]);
+    const docs=await Promise.all(lista.docs.map(d=>tx.get(d.ref)));
+    const deposito=mov && await tx.get(mov.ref);
+    if(docs.some(d=>!d.exists || d.data().cred!==cred)) _impedirBajaPago(cambio);
+    const actual=docs.find(d=>d.id===id);
+    if(!actual || actual.data().eliminado || ['id','monto','fecha','estado','referencia','cuenta','montoBs','metodo','tipo','esInicial']
+      .some(k=>actual.data()[k]!==original[k])) _impedirBajaPago(cambio);
+    if(deposito){
+      const m=deposito.data();
+      if(!m || m.eliminado || m.conceptoPago!==id || m.tipo!=='deposito' ||
+        Number(m.monto)!==Number(original.monto) || m.fecha!==original.fecha ||
+        (m.creditoId && m.creditoId!==cred) || (m.conceptoCredito && m.conceptoCredito!==cred)) _impedirBajaPago(cambio);
+    }
+    const pagos=docs.map(d=>Object.assign({},d.data(),{id:d.id},d.id===id?baja:{}));
+    const cambios=_cambiosCreditoDesdePagos(Object.assign({},credito.data(),{id:cred}),pagos);
+    tx.update(actual.ref,baja);
+    tx.update(ref,cambios);
+    if(deposito) tx.update(deposito.ref,baja);
+    return {baja,cambios,movId:deposito && deposito.id};
+  });
+}
+
+async function ejecutarDelPago(p,modo,audit,reservado){
+  if(!requireDeletePermission() || !p || !audit || !audit.eliminadoRazon) return;
   window._delPagoId=null;
   window._delPagoModo=null;
-  closeM(); nav('pagos');
+  let resultado;
+  try{
+    if(reservado){
+      resultado=await _retirarPagoReservado(p,audit);
+    }else{
+      const sello=await relojPagasi.paraVenta();
+      if(!sello) return;
+      resultado=await _guardarBajaPago(p,modo,Object.assign({},audit,{eliminado:true,eliminadoEn:sello.iso}));
+    }
+  }catch(e){
+    let aviso=e.avisoPago;
+    if(e.code==='permission-denied'){
+      // Puede haberse reservado entre la apertura del diálogo y el guardado.
+      try{
+        const estado=await _estadoImprentaPago(p);
+        aviso=estado.aviso || (estado.pendiente && 'El pago acaba de quedar reservado. Vuelve a pulsar Eliminar para revisar la facturación pendiente.');
+      }catch(_){}
+      if(!aviso) aviso='Firebase rechazó la eliminación. Revisa los permisos y la facturación del pago.';
+    }
+    toast(aviso || 'No se pudo confirmar la eliminación. Recarga y verifica el pago antes de volver a intentarlo.','error');
+    return;
+  }
+  // Reflejar la operación solo después de que Firebase confirme todos los cambios.
+  const pago=S.pagos.find(x=>x.id===p.id), credito=S.creds.find(c=>c.id===p.cred);
+  const mov=resultado.movId && S.movimientos.find(m=>m.id===resultado.movId);
+  if(pago) Object.assign(pago,resultado.baja);
+  if(mov) Object.assign(mov,resultado.baja);
+  if(credito){
+    Object.assign(credito,resultado.cambios);
+    syncEstadoClientePorCredito(p.cred);
+  }
+  nav('pagos');
   toast(modo==='mantener' ? 'Pago eliminado del flujo, pero sigue contando en amortización' : 'Pago eliminado por completo y crédito recalculado','info');
 }
 
@@ -1360,14 +1469,24 @@ function _notaCobranzaSeLimpia(c, cuotasPagadas, totalCuotas, estado){
 }
 
 function recalcularCreditoDesdePagos(credId){
-  var ci=S.creds.findIndex(function(x){return x.id===credId;});
-  if(ci<0) return null;
-  var c=S.creds[ci];
-  var cuotaVal=parseFloat(c.cuotaQ||c.cuota||0);
+  const c=S.creds.find(x=>x.id===credId);
+  if(!c) return null;
+  const cambios=_cambiosCreditoDesdePagos(c,S.pagos);
+  Object.assign(c,cambios);
+  DB.updateCred(credId,cambios);
+  syncEstadoClientePorCredito(credId);
+  syncTodosEstadosClientes();
+  return cambios;
+}
+
+// Mismo cálculo para los guardados ordinarios y la baja transaccional.
+// No escribe en Firebase ni modifica los objetos de la pantalla.
+function _cambiosCreditoDesdePagos(c,pagos){
+  var credId=c.id;
   var totalCuotas=c.totalCuotas||((parseInt(c.plazo,10)||0)*2);
   if(totalCuotas<0) totalCuotas=0;
 
-  var pagosAplicables=S.pagos
+  var pagosAplicables=pagos
     .filter(function(p){
       return p.cred===credId
         && (p.estado||'confirmado')==='confirmado'
@@ -1403,7 +1522,7 @@ function recalcularCreditoDesdePagos(credId){
 
   if(c.tipoCierre==='liquidacion_anticipada' && (parseFloat(c.descuentoLiquidacion)||0)>0){
     // Solo aplicar el descuento si aún existe el pago de liquidación activo (no eliminado)
-    var liquidacionActiva=S.pagos.some(function(p){
+    var liquidacionActiva=pagos.some(function(p){
       return p.cred===credId && (p.tipo==='liquidacion'||p.referencia==='LIQ-ANT') && !p.eliminado;
     });
     if(liquidacionActiva){
@@ -1432,53 +1551,15 @@ function recalcularCreditoDesdePagos(credId){
   if(nuevoEstado==='completado' && cuotasPagadas<totalCuotas) nuevoEstado='activo';
   if(cuotasPagadas>=totalCuotas && totalCuotas>0) nuevoEstado='completado';
 
-  S.creds[ci].pagado=cuotasPagadas;
-  S.creds[ci].pagosRegistrados=historial;
-  S.creds[ci].saldoProxCuota=saldoProxCuota;
-  S.creds[ci].estado=nuevoEstado;
-  if(nuevoEstado==='completado' && !S.creds[ci].fechaCompletado) S.creds[ci].fechaCompletado=hoyLocalISO();
-  if(nuevoEstado!=='completado' && S.creds[ci].fechaCompletado) S.creds[ci].fechaCompletado=null;
-
-  // Si el crédito era liquidación anticipada pero ya no hay pago de liquidación activo,
-  // limpiar los metadatos de liquidación para que el saldo vuelva al real original
-  var extraClear={};
-  if(c.tipoCierre==='liquidacion_anticipada'){
-    var liquidacionSigueActiva=S.pagos.some(function(p){
-      return p.cred===credId && (p.tipo==='liquidacion'||p.referencia==='LIQ-ANT') && !p.eliminado;
-    });
-    if(!liquidacionSigueActiva){
-      S.creds[ci].tipoCierre=null;
-      S.creds[ci].descuentoLiquidacion=0;
-      S.creds[ci].montoLiquidado=0;
-      S.creds[ci].saldoOriginalLiquidacion=0;
-      S.creds[ci].fechaCompletado=null;
-      extraClear={tipoCierre:null,descuentoLiquidacion:0,montoLiquidado:0,saldoOriginalLiquidacion:0,fechaCompletado:null};
-    }
+  var cambios={pagado:cuotasPagadas,pagosRegistrados:historial,saldoProxCuota:saldoProxCuota,
+    estado:nuevoEstado,fechaCompletado:nuevoEstado==='completado'?(c.fechaCompletado||hoyLocalISO()):null};
+  if(c.tipoCierre==='liquidacion_anticipada' && !pagos.some(function(p){
+    return p.cred===credId && (p.tipo==='liquidacion'||p.referencia==='LIQ-ANT') && !p.eliminado;
+  })){
+    Object.assign(cambios,{tipoCierre:null,descuentoLiquidacion:0,montoLiquidado:0,saldoOriginalLiquidacion:0,fechaCompletado:null});
   }
-
-  // Si el pago dejo al cliente al dia, la nota de cobranza ya no aplica: se
-  // limpia en este mismo guardado, sin una escritura extra.
-  if(_notaCobranzaSeLimpia(S.creds[ci], cuotasPagadas, totalCuotas, nuevoEstado)){
-    S.creds[ci].cobranzaStatus='';
-    extraClear.cobranzaStatus='';
-  }
-
-  DB.updateCred(credId,Object.assign({
-    pagado:cuotasPagadas,
-    pagosRegistrados:historial,
-    saldoProxCuota:saldoProxCuota,
-    estado:nuevoEstado,
-    fechaCompletado:S.creds[ci].fechaCompletado||null
-  },extraClear));
-  syncEstadoClientePorCredito(credId);
-  syncTodosEstadosClientes();
-
-  return {
-    pagado:cuotasPagadas,
-    pagosRegistrados:historial,
-    saldoProxCuota:saldoProxCuota,
-    estado:nuevoEstado
-  };
+  if(_notaCobranzaSeLimpia(c, cuotasPagadas, totalCuotas, nuevoEstado)) cambios.cobranzaStatus='';
+  return cambios;
 }
 
 

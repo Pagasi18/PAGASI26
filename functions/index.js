@@ -257,6 +257,19 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: ['webhook-gat
         return res.status(200).json(Object.assign({ ok: true }, r));
       } catch (e) { logger.error('grupo', e); return res.status(500).json({ error: 'No se pudo calcular: ' + String(e && e.message || e).slice(0, 160) }); }
     }
+    if (req.body?.accion === 'bajaPagoReservado') {
+      res.set('Cache-Control', 'private, no-store');
+      if (quien.empresa !== '26' || !quien.admin) return res.status(403).json({ error:'Se requiere un administrador de PAGASI 26.' });
+      if (!topeEquipo(quien.uid)) return res.status(429).json({ error:'Espera un minuto antes de intentar otra baja.' });
+      try {
+        const resultado = await imprentaAutomatica().eliminarReservado(quien, req.body);
+        return res.status(200).json({ ok:true, ...resultado });
+      } catch (e) {
+        if ([400,403,409].includes(e.status)) return res.status(e.status).json({ error:e.message });
+        logger.error('Error al retirar un pago reservado', { codigo:e.code || 'transaccion' });
+        return res.status(503).json({ error:'No se pudo confirmar la eliminación. Recarga la pantalla y revisa el pago.' });
+      }
+    }
     // Cliente registrado en otra sede. Solo la sesión verificada determina la empresa y el rol.
     if (['clientePorCedula','historialPorCedula'].includes((req.body || {}).accion)) {
       res.set('Cache-Control', 'private, no-store');

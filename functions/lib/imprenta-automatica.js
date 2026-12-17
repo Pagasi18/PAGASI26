@@ -4,6 +4,8 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { cargarMotor, prepararFactura } = require('./imprenta-fiscal');
 
+const { exigir, solicitudBaja, revisarBaja } = require('./baja-pago-reservado');
+
 const AJUSTES = 'imprentaAutomatica/ajustes';
 const ESTADO = 'imprentaAutomatica/estado';
 const SOLICITUD = 'imprentaAutomatica/solicitud';
@@ -44,13 +46,20 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
     return Object.assign({}, ...snaps.map(s => valor(s).nros || {}));
   }
 
-  async function preparar(creditoId, entrada) {
+  async function eliminarReservado(quien, datos) {
+    const solicitud = solicitudBaja(quien, datos);
+    return preparar(solicitud.cred, null, solicitud);
+  }
+
+  async function preparar(creditoId, entrada, baja) {
     const ahora = reloj();
     const hoy = diaCaracas(ahora);
     const hora = horaCaracas(ahora);
     const corte = fechaCorte(ahora);
     const listos = await db.runTransaction(async tx => {
       const config = valor(await tx.get(db.doc(AJUSTES)));
+      if (baja) exigir(config.modo === 'produccion' && habilitado(config, creditoId) && config.desde <= hoy,
+        'La emisión automática no está activa para este crédito. Revisa Imprenta.');
       if (!habilitado(config, creditoId) || config.desde > hoy) return;
       const real = config.modo === 'produccion';
       const ref = db.collection(CREDITOS).doc(`${config.modo}-${creditoId}`);
@@ -63,9 +72,11 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
       ]);
       const credito = Object.assign({}, valor(snapCredito), { id: creditoId });
       const guardado = valor(estado);
-      const consumidas = guardado.consumidas || {};
       const snaps = Array.from(new Map([...porCred.docs, ...porCreditoId.docs].map(s => [s.id, s])).values());
       const pagos = snaps.map(s => ({ ...s.data(), id: s.id, cred: creditoId }));
+      if (baja) exigir(valor(imprentaSnap).ambiente === 'produccion', 'Revisa la configuración de Imprenta.');
+      const retiro = baja && await revisarBaja({ db, tx, solicitud:baja, ahora, credito, estado, guardado, snaps, pagos, numerados, huellaPago });
+      const consumidas = retiro ? retiro.restantes : guardado.consumidas || {};
       const vigentes = new Map(pagos.map(p => [p.id, p]));
       const admitidos = { ...guardado.admitidos };
       const nuevosAdmitidos = {};
@@ -87,6 +98,7 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
         for (const id of ids) tx.set(db.collection('imprentaAutoPagos').doc(id), { creditoId, admitido: ahora }, { merge: true });
       }
       const registrarRevision = (mensaje, reintentar = false) => {
+        if (retiro) exigir(false, 'No se puede retirar el cobro sin afectar otra reserva. Revisa el crédito en Imprenta.');
         guardarAdmisiones();
         tx.set(ref, { creditoId, admitidos, estado: 'requiere_revision', mensaje, actualizado: ahora,
           siguienteCorte: null, revisarEn: reintentar ? new Date(ahora.getTime() + minutos(30)) : null }, { merge: true });
@@ -100,9 +112,9 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
         return;
       }
 
-      let plan;
+      let plan, ledger;
       try {
-        const ledger = motor.CreditoLedger.generarEstadoCredito(credito, pagos, { today: hoy });
+        ledger = motor.CreditoLedger.generarEstadoCredito(credito, pagos, { today: hoy, diasGracia: retiro?.diasGracia });
         plan = planearFacturas({ credito, pagos, ledger, desde: config.desde, hoy, corte, consumidas, numerados, admitidos: real ? admitidos : undefined });
         if (real) {
           const cuotas = new Set(plan.facturas.filter(g => g.motivo === 'cuota').flatMap(g => g.partes.map(p => p.cuota)));
@@ -117,9 +129,10 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
 
       const siguienteCorte = plan.siguienteCorte ? new Date(`${plan.siguienteCorte}T23:59:59.999-04:00`) : null;
       if (!plan.facturas.length) {
+        const resultado = retiro && retiro.guardar(ledger, hoy);
         guardarAdmisiones();
         tx.set(ref, { creditoId, admitidos, estado: plan.siguienteCorte ? 'abono_en_espera' : 'al_dia', actualizado: ahora, siguienteCorte, revisarEn: null, mensaje: '' }, { merge: true });
-        return;
+        return resultado;
       }
 
       const clienteId = credito.clienteId == null ? credito.cliId : credito.clienteId;
@@ -169,6 +182,7 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
         }
       } catch (err) { registrarRevision(mensajeError(err), /tasa verificada/.test(mensajeError(err))); return; }
 
+      const resultado = retiro && retiro.guardar(ledger, hoy);
       guardarAdmisiones();
       for (const d of docs) {
         tx.create(db.collection(FACTURAS).doc(d.id), d);
@@ -183,8 +197,11 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
       if (ultimo > inicio && config.modo === 'demo') tx.set(secuencia.ref, { ultimo });
       tx.set(ref, { creditoId, consumidas: nuevos, admitidos, estado: siguienteCorte ? 'abono_en_espera' : 'al_dia', mensaje: '', actualizado: ahora,
         ultimo, siguienteCorte, revisarEn: null }, { merge: true });
+      if (retiro) return resultado;
       return docs.filter(d => d.estado === 'pendiente').map(d => db.collection(FACTURAS).doc(d.id));
     });
+    // La baja solo deja listos los borradores. El proceso habitual se ocupa del envío.
+    if (baja) return listos;
     for (const ref of listos || []) await procesar(ref);
   }
 
@@ -375,7 +392,7 @@ function crearImprentaAutomatica({ db, proveedor, reloj = () => new Date(), carg
     }
   }
 
-  return { preparar, pagoCambiado, revisarPendientes, cambiarModo, atenderSolicitud };
+  return { preparar, eliminarReservado, pagoCambiado, revisarPendientes, cambiarModo, atenderSolicitud };
 }
 
 module.exports = { crearImprentaAutomatica };
