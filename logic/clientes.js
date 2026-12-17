@@ -104,7 +104,8 @@ function renderClienteList(q=''){
     });
   })();
 
-  if(!filtered.length) return `<div class="empty"><span class="e-ic">◆</span><div class="e-tt">Sin resultados</div></div>`;
+  const vinculados=typeof tarjetasCreditosSede==='function'?tarjetasCreditosSede('clientes',q):'';
+  if(!filtered.length) return vinculados || `<div class="empty"><span class="e-ic">◆</span><div class="e-tt">Sin resultados</div></div>`;
 
   const PER=50; const pg=pgGet('clientes'); const start=(pg-1)*PER;
   const page=filtered.slice(start,start+PER);
@@ -195,7 +196,7 @@ function renderClienteList(q=''){
         </div>`).join('')}
       </div>`:'';
 
-  return `<div class="card" style="margin-bottom:14px">
+  return vinculados + `<div class="card" style="margin-bottom:14px">
     <div class="ch">
       <div><div class="ct">Listado de clientes</div><div class="cs">${filtered.length} resultado${filtered.length!==1?'s':''} · ${estadoFiltro==='todos'?'todos los estados':'filtrado por '+estadoFiltro}</div></div>
     </div>

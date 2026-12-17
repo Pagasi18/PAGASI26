@@ -78,6 +78,7 @@ PG.motos = function(){
   var ocupacion = total ? Math.round(finN/total*100) : 0;
 
   return`<div class="page">
+  ${typeof tarjetasCreditosSede==='function'?tarjetasCreditosSede('motos'): ''}
 
   ${pageBanner(
     'Inventario · Centro de distribución',

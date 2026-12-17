@@ -9,10 +9,11 @@ function pgSalesHome(page){
   var clients=typeof _concFiltrarClientes==='function'?_concFiltrarClientes(S.clientes||[]):(S.clientes||[]);
   var motos=typeof _concFiltrar==='function'?_concFiltrar(S.motos||[]):(S.motos||[]);
   var credits=typeof _concFiltrar==='function'?_concFiltrar(S.creds||[]):(S.creds||[]);
+  var deSede=typeof isVendedorConcesionarioRole==='function' && isVendedorConcesionarioRole();
   var shortcuts=[
-    {key:'clientes',label:'Clientes',value:clients.filter(function(c){return !c.eliminado;}).length},
+    {key:'clientes',label:'Clientes',value:clients.filter(function(c){return !c.eliminado;}).length+(deSede && typeof totalClientesVinculados==='function'?totalClientesVinculados():0)},
     {key:'motos',label:'Disponibles',value:motos.filter(function(m){return !m.eliminado&&m.estado==='disponible';}).length},
-    {key:'creditos',label:'Solicitudes',value:credits.filter(function(c){return !c.eliminado&&c.estado==='pendiente_revision';}).length},
+    {key:'creditos',label:deSede?'Créditos':'Solicitudes',value:deSede && typeof creditosDelVendedor==='function'?creditosDelVendedor().length:credits.filter(function(c){return !c.eliminado&&c.estado==='pendiente_revision';}).length},
     {key:'pagos',label:'Cobranza',value:credits.filter(function(c){return !c.eliminado&&c.mora>0;}).length}
   ].filter(function(s){return hasModuleAccess(s.key)&&s.key!==S.page;});
   var signature=JSON.stringify([S.currentUser.uid,S.currentUser.nombre,S.page,shortcuts]);
@@ -32,7 +33,7 @@ function pgSalesHome(page){
     var button=pgSalesElement('button','pg-sales-shortcut');button.type='button';
     var icon=pgSalesElement('span','pg-sales-icon');icon.setAttribute('aria-hidden','true');icon.innerHTML=pgNavIcon(s.key);
     button.appendChild(icon);button.appendChild(pgSalesElement('strong','',s.value));button.appendChild(pgSalesElement('span','',s.label));
-    if(s.key==='creditos')button.appendChild(pgSalesElement('small','','en revisión'));
+    if(s.key==='creditos' && !deSede)button.appendChild(pgSalesElement('small','','en revisión'));
     button.addEventListener('click',function(){nav(s.key);});grid.appendChild(button);
   });
   box.appendChild(grid);if(old)old.replaceWith(box);else page.insertBefore(box,page.firstChild);

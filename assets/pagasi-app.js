@@ -1861,6 +1861,9 @@ window.nextEgresoIdsAsync = nextEgresoIdsAsync; window.nextEgresoIdAsync = nextE
 
 function nextMotoIdAsync(){
   if(!db) return Promise.resolve((S&&S.motos&&S.motos.length)?Math.max.apply(null,S.motos.map(function(x){return parseInt(x.id,10)||0;}))+1:1);
+  // El vendedor solo puede leer motos de su sede. El contador global y
+  // la transacción de crearMoto evitan sobrescribir un número ocupado.
+  if(_sedesDeVendConc()) return reservarNumero('motos', 0);
   return _maxNumeroDe('motos', null)
     .then(function(max){ return reservarNumero('motos', max); });
 }
@@ -4509,6 +4512,7 @@ function init() {
     // Evitar repetir la animación de entrada al vencer el primer temporizador.
     if(isVendedorConcesionarioRole()) _rtRenderPending = false;
     nav(paginaInicial);
+    if(typeof abrirEnlaceCreditoSede==='function') abrirEnlaceCreditoSede();
     updateBadge();
     startRealtime();
     iniciarListenerSolicitudes();

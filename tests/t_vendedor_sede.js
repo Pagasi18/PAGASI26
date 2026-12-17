@@ -68,6 +68,9 @@ const limpiar = () => { pedidos.length = 0; ctx._rtStarted = false; if (typeof c
   const id = await ctx.nextCredIdAsync();
   ok('numera con el contador (CRED-641) sin leer todos los creditos', id === ctx.credNum(641) && !pedidos.some(p => p.col === 'creditos') && pedidos.some(p => p.tipo === 'tx'));
   limpiar();
+  const mid = await ctx.nextMotoIdAsync();
+  ok('reserva la moto sin leer el inventario global', mid===1 && !quien('motos').length && quien('contadores').some(p=>p.tipo==='tx'));
+  limpiar();
   const cid = await ctx.nextClienteIdAsync();
   ok('el numero de cliente tambien sale del contador (1013)', cid === 1013 && !pedidos.some(p => p.col === 'clientes'));
   ctx.window._wzCatPedido = true;
@@ -95,6 +98,21 @@ const limpiar = () => { pedidos.length = 0; ctx._rtStarted = false; if (typeof c
   S.currentUser.concesionarios = ['A'];
   S.creds[0].clientePorCedula=true;
   S.creds[0].wizardDraft={ci:'V-00000012',tel:'tel de esta venta',dir_det:'dirección de esta venta'};
+  const tarjeta=ctx.renderClienteList('M-1');
+  ok('Clientes muestra la venta local de un titular externo, con su contrato', tarjeta.includes('M-1') && tarjeta.includes('Ver contrato') && !/M-[2-6]/.test(tarjeta));
+  ok('Motos incluye ventas de su sede y excluye ajenas y anuladas', ctx.tarjetasCreditosSede('motos').includes('M-1') && !/M-[2456]/.test(ctx.tarjetasCreditosSede('motos')));
+  S.creds[2].clientePorCedula=true;
+  ok('dos ventas del mismo titular cuentan como un cliente', ctx.totalClientesVinculados()===1);
+  S.clientes=[{id:'CLI1',concesionarioId:'A'}];
+  ok('si la ficha ya es local no duplica al titular',ctx.totalClientesVinculados()===0);
+  S.clientes=[];
+  ctx.URLSearchParams=URLSearchParams;
+  ctx.location.search='?credito=M-1';
+  await ctx.abrirEnlaceCreditoSede();
+  ok('el enlace muestra el crédito asignado',S.credTab==='todos' && S.credFiltro==='M-1');
+  await ctx.abrirCreditoSede('M-2');
+  ok('el enlace no selecciona el crédito de otra sede',S.credFiltro==='M-1');
+  S.credFiltro='';
   const deEstaVenta=ctx._ctrClienteParaContrato(S.creds[0],{id:'otro',nombre:'Demo',tel:'otro teléfono',notas:'privado'});
   ok('el contrato vinculado toma la identificación y el contacto de esta venta sin copiar otra ficha',
     deEstaVenta.cedula==='V-00000012' && deEstaVenta.tel==='tel de esta venta' && !deEstaVenta.notas);
@@ -121,6 +139,7 @@ const limpiar = () => { pedidos.length = 0; ctx._rtStarted = false; if (typeof c
   ok('respeta la sede elegida entre varias asignadas', ctx._contratosDeSede().map(c=>c.id).join() === 'M-2');
   S.currentUser.permisos = ['creditos']; ctx.verContratoById('M-2');
   ctx.imprimirContratoSede('M-2');
+  ok('al retirar el permiso desaparece Ver contrato', !ctx.tarjetasCreditosSede('motos').includes('Ver contrato'));
   ok('si se retiró el permiso no imprime desde una ventana anterior',impresos.length===1);
   ok('al retirar el acceso ya no abre el documento', abiertos.length===1 && !movil() && !menu().includes('data-nav="contratos"'));
   S.creds = []; S.concesionarioActivo = null;

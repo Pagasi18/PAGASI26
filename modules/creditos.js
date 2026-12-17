@@ -171,6 +171,7 @@ PG.creditos = function(){
   // HTML
   // ══════════════════════════════════════════════════════════════════════
   return`<div class="page">
+  ${typeof tarjetasCreditosSede==='function'?tarjetasCreditosSede('creditos',_credQ): ''}
 
   ${pageBanner(
     'Cartera · Análisis de créditos',

@@ -846,7 +846,8 @@ function resyncMotosConFirebase(){
   // Limpiar el caché local
   try{ localStorage.removeItem(MOTOS_CACHE_KEY); }catch(e){}
   toast('Resincronizando motos...','info');
-  db.collection('motos').get().then(function(snap){
+  const sedes=_sedesDeVendConc();
+  (sedes?_consultaSede('motos',sedes):db.collection('motos')).get().then(function(snap){
     var motosRemotas = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
     S.motos = motosRemotas.map(mapMoto);
     saveMotosCache(S.motos);

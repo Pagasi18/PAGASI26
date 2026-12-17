@@ -11,6 +11,7 @@ PG.clientes = function(){
 
   // Métricas para el banner — filtradas por concesionario activo
   var _CLIS = _concFiltrarClientes(S.clientes||[]);
+  const vinculados = typeof totalClientesVinculados==='function'?totalClientesVinculados():0;
   const nTot = _CLIS.filter(c=>!c.eliminado).length;
   const nAct = _CLIS.filter(function(c){
     if(c.eliminado) return false;
@@ -21,6 +22,7 @@ PG.clientes = function(){
   ${pageBanner(
     'Base de datos · Clientes',
     'Gestión de Clientes',
+    vinculados ? '<b>'+nTot+'</b> fichas locales · <b>'+vinculados+'</b> '+(vinculados===1?'cliente vinculado':'clientes vinculados')+' por crédito' :
     '<b>'+nTot+'</b> clientes registrados · <b>'+nAct+'</b> con crédito activo',
     [
       {label:'↻ Scores', onclick:'recalcularScoresYRecargar()'},
