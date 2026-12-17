@@ -34,10 +34,14 @@ const movs=[{id:'MOV-ANT-1',tipoOperacion:'anticipo_concesionario',monto:1500,cu
   {id:'MOV-7',tipoOperacion:'compra_moto',monto:300,cuentaOrigen:'Inicial en concesionario',fecha:'2026-10-12'}];
 {
   const anticipo = n=>({id:'ANT-'+n, movimientoId:'MOV-ANT-ANT-'+n, fecha:'2026-11-09', monto:7000, cuenta:'Binance 26'});
-  const mov = n=>({...movs[0],id:anticipo(n).movimientoId,anticipoId:anticipo(n).id,concesionarioId:'sede',fecha:'2026-11-09',monto:7000});
+  const mov = n=>({...movs[0],referencia:'0001',id:anticipo(n).movimientoId,anticipoId:anticipo(n).id,concesionarioId:'sede',fecha:'2026-11-09',monto:7000});
   const conciliar = (as,ms)=>Q.qbControlConciliarAnticipos(ms,[{id:'sede',anticipos:as}],'2026-11');
   const ms=[mov(1),mov(2),{...mov(3),monto:5000},{...mov(4),cuentaOrigen:'Otro'},{...mov(5),concesionarioId:'otra'},{...mov(6),tipoOperacion:'compra_moto'}];
   const cruce=conciliar([anticipo(2)],ms);
+  const diferente=conciliar([anticipo(2)],[mov(2),{...mov(1),referencia:'0002'}]);
+  ok('07 no descarta otra referencia ni adivina si falta',diferente.movimientos.length===2 && diferente.revisar.length===1 && conciliar([anticipo(2)],[mov(2),{...mov(1),referencia:''}]).movimientos.length===2);
+  const nuevo={tipo:'concesionario',nro:'CO-2',numerosAnteriores:['CO-1'],monto:7000};
+  ok('solo lo nuevo recuerda el número anterior si coincide el importe',Q.qbControlNuevos([nuevo],{'CO-1':7000}).length===0 && Q.qbControlNuevos([nuevo],{'CO-1':6000}).length===1);
   ok('07 aparta solo el movimiento sin vínculo y conserva el segundo con su comprobante',cruce.movimientos.length===5 && cruce.movimientos[0]===ms[1] && cruce.separados.length===1 && cruce.separados[0].movimiento===ms[0] && cruce.separados[0].vinculado===ms[1]);
   ok('07 preserva dos anticipos reales de igual importe y fecha y no infiere duplicados sin sede cargada',conciliar([anticipo(1),anticipo(2)],ms).movimientos.length===6 && conciliar([],ms).movimientos.length===6 && ms.length===6);
 }

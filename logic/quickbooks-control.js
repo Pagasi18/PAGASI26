@@ -81,7 +81,7 @@ function qbControlVincularFacturas(asientos, documentos){
 // su vínculo. Separa solo el movimiento sin anticipo que coincide con otro
 // respaldado en la misma sede, fecha, dirección, cuenta e importe.
 function qbControlConciliarAnticipos(movs, sedes, periodo){
-  var enlaces = new Map(), respaldados = new Map(), candidatos = [], separados = [];
+  var enlaces = new Map(), respaldados = new Map(), candidatos = [], separados = [], revisar = [];
   (sedes || []).forEach(function(c){
     if(!c || !c.id || c.eliminado || !Array.isArray(c.anticipos)) return;
     var activos = new Map();
@@ -102,17 +102,28 @@ function qbControlConciliarAnticipos(movs, sedes, periodo){
     if(a){
       var cuenta = a.monto < 0 ? m.cuentaDestino : m.cuentaOrigen;
       if(String(a.id)===String(m.anticipoId) && a.fecha===m.fecha && _qbcR2(Math.abs(a.monto))===_qbcR2(m.monto)
-          && _qbcNorm(a.cuenta || a.metodo)===_qbcNorm(cuenta)) respaldados.set(clave,m);
+          && _qbcNorm(a.cuenta || a.metodo)===_qbcNorm(cuenta)) {
+        var grupo = respaldados.get(clave) || [];
+        grupo.push(m);
+        respaldados.set(clave,grupo);
+      }
     }else if(String(m.id)==='MOV-ANT-'+m.anticipoId) candidatos.push({mov:m, clave:clave});
   });
   var fuera = new Set();
   candidatos.forEach(function(x){
-    var otro = respaldados.get(x.clave);
-    if(!otro) return;
+    var grupo = respaldados.get(x.clave);
+    if(!grupo) return;
+    var ref = _qbcNorm(x.mov.referencia);
+    var pares = grupo.filter(function(v){ return ref && ref===_qbcNorm(v.referencia); });
+    if(pares.length!==1){
+      revisar.push({movimiento:x.mov, vinculado:grupo[0]});
+      return;
+    }
+    var otro = pares[0];
     fuera.add(x.mov);
     separados.push({movimiento:x.mov, vinculado:otro});
   });
-  return { movimientos:(movs || []).filter(function(m){ return !fuera.has(m); }), separados:separados };
+  return { movimientos:(movs || []).filter(function(m){ return !fuera.has(m); }), separados:separados, revisar:revisar };
 }
 function _qbcNumeroTransferencia(id){ return 'CO-' + String(id || '').replace(/^MOV-(ANT-)?/, '').slice(-14); }
 
@@ -203,6 +214,8 @@ function _qbcYa(periodo, cual){ var b = _qbcBajados[periodo]; return (b && b !==
 function _qbcClaveDescargada(a, ya){
   if(!ya) return '';
   if(ya[a.nro] != null) return a.nro;
+  if(a.tipo === 'concesionario' && a.numerosAnteriores)
+    return a.numerosAnteriores.find(function(n){ return ya[n]!=null && _qbcR2(ya[n])===a.monto; }) || '';
   if(a.tipo!=='amortizacion' || !a.pagoId) return '';
   var previos = [_qbcNroAbono(a.pagoId), 'AM-' + a.pagoId];
   return previos.find(function(nro){ return ya[nro] != null; }) || '';
@@ -315,8 +328,14 @@ function _qbcDatos(D){
   var am = _qbcAmortizacion(D.facturas);
   var cruce = qbControlConciliarAnticipos(typeof S !== 'undefined' && S.movimientos, typeof S !== 'undefined' && S.concesionarios, D.st.periodo);
   var co = qbControlConcesionarios(cruce.movimientos, D.st.periodo, _qbcConcDe, (typeof CUENTA_ANTICIPOS !== 'undefined') ? CUENTA_ANTICIPOS : '');
+  // La ficha puede haberse vuelto a crear después de la primera descarga.
+  // Evitar que solo lo nuevo duplique el asiento previo con otra numeración.
+  cruce.separados.forEach(function(par){
+    var asiento = co.find(function(a){ return a.nro === _qbcNumeroTransferencia(par.vinculado.id); });
+    if(asiento) (asiento.numerosAnteriores ||= []).push(_qbcNumeroTransferencia(par.movimiento.id));
+  });
   var todos = am.concat(co);
-  return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, separados:cruce.separados, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };
+  return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, separados:cruce.separados, revisar:cruce.revisar, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };
 }
 function qbControlHtml(D){
   if(!qbControlActivo()) return '';
@@ -324,11 +343,18 @@ function qbControlHtml(D){
   var t = X.tot, f = (typeof fmt === 'function') ? fmt : function(n){ return n; }, esc = (typeof _lbEsc === 'function') ? _lbEsc : function(x){ return String(x); };
   var td = 'padding:5px 8px;border:1px solid var(--rim2)', th = 'padding:7px 8px;border:1px solid var(--rim);background:var(--gs);font-size:10px;text-align:left';
   var avisos = [];
+  X.revisar.forEach(function(par){
+    var m = par.movimiento;
+    avisos.push('Revisar antes de importar · ' + _qbcConcDe(m) + ' · ' + _qbcDMY(m.fecha) + ' · ' + f(m.monto) +
+      ' · ' + _qbcNumeroTransferencia(m.id) + ' sin vínculo, ref. ' + (m.referencia || 'faltante') +
+      ' y ' + _qbcNumeroTransferencia(par.vinculado.id) + ' vinculado, ref. ' + (par.vinculado.referencia || 'faltante') +
+      '. No hay coincidencia única de referencia. Ambos siguen en el reporte.');
+  });
   X.separados.forEach(function(par){
     var m = par.movimiento;
     avisos.push('Fuera del CSV por posible duplicado · ' + _qbcConcDe(m) + ' · ' + _qbcDMY(m.fecha) + ' · ' + f(m.monto) +
-      ' · ' + _qbcNumeroTransferencia(m.id) + ' sin anticipo vinculado. Se incluye ' + _qbcNumeroTransferencia(par.vinculado.id) +
-      '. Revisa Cuentas y cualquier importación anterior en QuickBooks.');
+      ' · ' + _qbcNumeroTransferencia(m.id) + ' sin anticipo vinculado. Coincide en referencia ' + m.referencia + ' con ' + _qbcNumeroTransferencia(par.vinculado.id) +
+      '. Si ya descargaste uno, «Solo lo nuevo» no lo repite. Revisa las importaciones anteriores en QuickBooks.');
   });
   if(t.sinNumero) avisos.push(t.sinNumero + ' cobro(s) todavía sin N° de factura: su asiento sale con el número del cobro. Numéralos antes de bajar el archivo.');
   if(t.sinCuenta) avisos.push(t.sinCuenta + ' asiento(s) con una cuenta de banco que no está en la plantilla del contador: salen con el nombre de la cuenta del sistema.');
