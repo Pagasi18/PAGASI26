@@ -56,12 +56,13 @@ var ClienteCedula = (function(){
     if(v===false || v==='no') return 'No';
     return _perfilEtiqueta(k,v) || _casheaEtiqueta(k,v) || String(v).replace(/_/g,' ');
   }
-  function mostrarPerfil(zona,c){
+  function mostrarPerfil(zona,c,solicitud=false){
     // Solo texto, incluso para campos libres que provienen del formulario web.
     const detalle=document.createElement('details');
     detalle.style.cssText='margin-top:8px;border:1px solid var(--rim);border-radius:10px;background:var(--surf2);padding:0 12px';
     const titulo=document.createElement('summary');
-    titulo.textContent='Ver ficha completa';
+    titulo.textContent=solicitud?'Perfil del cliente en esta solicitud':'Ver ficha completa';
+    detalle.open=solicitud;
     titulo.style.cssText='padding:11px 0;cursor:pointer;font-weight:700;color:var(--p1)';
     detalle.appendChild(titulo);
     function seccion(nombre,campos,datos){
@@ -87,7 +88,7 @@ var ClienteCedula = (function(){
     seccion('Referencia 1',camposRef,c.ref1);
     seccion('Referencia 2',camposRef,c.ref2);
     zona.appendChild(detalle);
-    if(typeof HistorialCedula!=='undefined') HistorialCedula.agregar(zona,c);
+    if(!solicitud && typeof HistorialCedula!=='undefined') HistorialCedula.agregar(zona,c);
   }
   function limpiar(){
     seleccion.delete(WZ);
@@ -242,5 +243,6 @@ var ClienteCedula = (function(){
       return c;
     }finally{ guardando.delete(form); }
   }
-  return {disponible,texto,ayuda,limpiar,invalidar,elegido,pintar,buscar,verificar,normalizar};
+  return {disponible,texto,ayuda,limpiar,invalidar,elegido,pintar,buscar,verificar,normalizar,
+    mostrarSolicitud:(zona,c)=>mostrarPerfil(zona,c,true)};
 })();

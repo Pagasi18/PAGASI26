@@ -955,7 +955,7 @@ function descargarAmortPDF(){
   if(!credId){ toast('Abre primero la tabla de amortización','error'); return; }
   var c = S.creds.find(function(x){return x.id===credId;});
   if(!c){ toast('Crédito no encontrado','error'); return; }
-  var cl = S.clientes.find(function(x){return x.nombre===c.cli;}) || {};
+  var cl = titularDetalleCredito(c).cliente || {};
   var emp = (typeof getEmpresa==='function') ? getEmpresa() : {nombre:'Pagasi',rif:'',ciudad:'Caracas',tel:'',email:'',direccion:''};
 
   // Datos canónicos
@@ -1037,7 +1037,7 @@ function descargarAmortPDF(){
   function infoChip(label, value, color){
     return '<div style="background:#fafafa;border:1px solid #e8e8e8;border-radius:6px;padding:8px 10px;min-width:0">'
       + '<div style="font-size:9px;color:#999;font-weight:700;text-transform:uppercase;letter-spacing:.4px;margin-bottom:2px">'+label+'</div>'
-      + '<div style="font-size:12.5px;font-weight:700;color:'+(color||'#111')+';word-break:break-word">'+(value||'—')+'</div>'
+      + '<div style="font-size:12.5px;font-weight:700;color:'+(color||'#111')+';word-break:break-word">'+pgEsc(value||'—')+'</div>'
     + '</div>';
   }
 

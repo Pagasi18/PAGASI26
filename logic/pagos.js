@@ -375,6 +375,20 @@ function saldosPorCuota(c){
   return {cuota:cuota, montos:montos, n:n, saldos:saldos, abonos:abonos, estados:estados, pagadas:pagadas, aviso:aviso};
 }
 
+// El detalle, el contacto y el PDF deben identificar al mismo titular.
+// Una ficha vinculada por cédula puede estar fuera del listado de esta sede.
+function titularDetalleCredito(c){
+  const deSede=isVendedorConcesionarioRole();
+  if(deSede && (!hasModuleAccess('creditos') || !_concPasaFiltro(c) ||
+      !(S.currentUser.concesionarios||[]).includes(c.concesionarioId) || c.eliminado)) return {};
+  const vinculada=c.clientePorCedula && c.clienteId && c.wizardDraft;
+  if(vinculada && deSede) return {cliente:_ctrClienteParaContrato(c,null), solicitud:true};
+  const fichas=(S.clientes||[]).filter(x=>x && !x.eliminado && _credEsDeCliente(c,x));
+  if(fichas.length===1) return {cliente:fichas[0]};
+  if(vinculada) return {cliente:_ctrClienteParaContrato(c,null), solicitud:true};
+  return {};
+}
+
 // AMORTIZACIÓN
 function openAmort(id){
   const c=S.creds.find(x=>x.id===id);if(!c)return;
@@ -446,7 +460,9 @@ function openAmort(id){
   var proxMonto=saldoProxCuota>0&&saldoProxCuota<montoProx ? saldoProxCuota : montoProx;
 
   // ─────────────── DATOS ADICIONALES DEL CRÉDITO ───────────────
-  var cliente = S.clientes.find(function(x){return x.nombre===c.cli || (c.cliId && String(x.id)===String(c.cliId));}) || {};
+  const titular=titularDetalleCredito(c);
+  const cliente=titular.cliente||{};
+  const accionPerfil='data-id="'+pgEsc(c.id)+'" onclick="verClienteDeCred(this.dataset.id)"';
   var totalCredito = parseFloat(c.total||0);
   var precioBase = parseFloat(c.precioBaseReal||c.precio||0);
   var inicial = parseFloat(c.ini||0);
@@ -456,7 +472,11 @@ function openAmort(id){
   // Inicial REALMENTE pagada = suma de pagos iniciales confirmados (no el plan c.ini),
   // para que el KPI no oculte un descuadre entre lo pactado y lo recibido.
   var inicialPagada = (S.pagos||[]).filter(function(p){ return p && !p.eliminado && p.cred===c.id && p.estado==='confirmado' && (p.esInicial||p.tipoOperacion==='inicial_credito'||(p.concepto&&String(p.concepto).indexOf('Inicial · ')===0)); }).reduce(function(s,p){ return s+(parseFloat(p.monto)||0); },0);
-  var inicialDiff = Math.round((inicial - inicialPagada)*100)/100;
+  // El vendedor de concesionario no recibe la colección de pagos.
+  // El monto pactado sí consta en su solicitud, el abono no se puede inferir.
+  const soloPactada=isVendedorConcesionarioRole();
+  const inicialDiff=soloPactada ? null : Math.round((inicial - inicialPagada)*100)/100;
+  const mostrarDiferencia=inicialDiff!==null && Math.abs(inicialDiff)>0.01;
   var saldoPendiente = getCreditoSaldoPendiente(c);
   var pctAvance = totalCredito>0 ? Math.round((cobradoReal/totalCredito)*100) : 0;
   var pctCuotas = n>0 ? Math.round((pagado/n)*100) : 0;
@@ -501,7 +521,7 @@ function openAmort(id){
   var _vendNom = (typeof _credVendedorNombre==='function') ? _credVendedorNombre(c) : '';
   var _chipCred = function(t, v){ return '<span data-chip="'+t.toLowerCase()+'" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);padding:3px 10px;border-radius:20px;font-size:10.5px;font-weight:800;letter-spacing:.2px">'+t+' · '+pgEsc(String(v).toUpperCase())+'</span>'; };
   // Misma foto de perfil que la ficha del cliente
-  var _credFoto = (typeof cliFotoUrl==='function') ? cliFotoUrl(c.clienteId || c.cli) : '';
+  var _credFoto = pgEsc(cliente.foto||'');
   setMicon('detalle');$('mtt').textContent='Detalle del Crédito';$('msb').textContent=`${c.id} — ${c.cli}`;
   $('modal-box').className='modal modal-lg';
   $('mbd').innerHTML=`
@@ -543,7 +563,7 @@ function openAmort(id){
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px;padding-top:10px;border-top:1px solid var(--rim2)">
         <div><div style="font-size:9.5px;color:var(--ink3);font-weight:700;text-transform:uppercase">Cobrado</div><div style="font-size:14px;font-weight:900;color:var(--green);margin-top:2px">${fmt(cobradoReal)}</div></div>
-        <div><div style="font-size:9.5px;color:var(--ink3);font-weight:700;text-transform:uppercase">Inicial pagada</div><div style="font-size:14px;font-weight:900;margin-top:2px;color:${Math.abs(inicialDiff)>0.01?'var(--red)':'inherit'}">${fmt(inicialPagada)}${Math.abs(inicialDiff)>0.01?`<span style="font-size:8.5px;font-weight:800;display:block;color:var(--red);line-height:1.2;margin-top:1px">plan ${fmt(inicial)} · ${inicialDiff>0?'falta '+fmt(inicialDiff):'sobra '+fmt(-inicialDiff)}</span>`:''}</div></div>
+        <div><div style="font-size:9.5px;color:var(--ink3);font-weight:700;text-transform:uppercase">${soloPactada?'Inicial pactada':'Inicial pagada'}</div><div style="font-size:14px;font-weight:900;margin-top:2px;color:${mostrarDiferencia?'var(--red)':'inherit'}">${fmt(soloPactada?inicial:inicialPagada)}${mostrarDiferencia?`<span style="font-size:8.5px;font-weight:800;display:block;color:var(--red);line-height:1.2;margin-top:1px">plan ${fmt(inicial)} · ${inicialDiff>0?'falta '+fmt(inicialDiff):'sobra '+fmt(-inicialDiff)}</span>`:''}</div></div>
         <div><div style="font-size:9.5px;color:var(--ink3);font-weight:700;text-transform:uppercase">Cuotas restantes</div><div style="font-size:14px;font-weight:900;color:var(--p1);margin-top:2px">${n-pagado}</div></div>
         <div><div style="font-size:9.5px;color:var(--ink3);font-weight:700;text-transform:uppercase">Días restantes</div><div style="font-size:14px;font-weight:900;color:var(--amber);margin-top:2px">${diasRestantes}d</div></div>
       </div>
@@ -559,17 +579,18 @@ function openAmort(id){
           ${scoreCli>0?`<span style="background:${scoreColor};color:#fff;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:900;letter-spacing:.3px">SCORE ${scoreCli}</span>`:''}
         </div>
         <div style="display:flex;flex-direction:column;gap:7px;font-size:12px">
-          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Cédula</span><span style="font-weight:700;font-family:var(--fd)">${cliente.cedula||'—'}</span></div>
-          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Teléfono</span><span style="font-weight:700;font-family:var(--fd)">${cliente.tel||'—'}</span></div>
-          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Ciudad</span><span style="font-weight:700">${cliente.ciudad||'—'}</span></div>
-          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Empleo</span><span style="font-weight:700;text-align:right;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${cliente.trabajo||'—'}</span></div>
+          ${titular.solicitud?'<div style="font-size:11px;color:var(--ink2)">Datos de la solicitud '+pgEsc(c.id)+'</div>':''}
+          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Cédula</span><span style="font-weight:700;font-family:var(--fd)">${pgEsc(cliente.cedula||'—')}</span></div>
+          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Teléfono</span><span style="font-weight:700;font-family:var(--fd)">${pgEsc(cliente.tel||'—')}</span></div>
+          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Ciudad</span><span style="font-weight:700">${pgEsc(cliente.ciudad||'—')}</span></div>
+          <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Empleo</span><span style="font-weight:700;text-align:right;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${pgEsc(cliente.trabajo||'—')}</span></div>
           <div style="display:flex;justify-content:space-between;gap:10px"><span style="color:var(--ink3);font-weight:600">Ingreso mensual</span><span style="font-weight:800;color:var(--green)">${cliente.ingreso?fmt(cliente.ingreso):'—'}</span></div>
           ${cliente.ingreso && cuotaMensual ? `<div style="display:flex;justify-content:space-between;gap:10px;padding-top:6px;border-top:1px dashed var(--rim2)"><span style="color:var(--ink3);font-weight:600">Ratio cuota/ingreso</span><span style="font-weight:800;color:${(cuotaMensual/cliente.ingreso)>0.4?'var(--red)':(cuotaMensual/cliente.ingreso)>0.25?'var(--amber)':'var(--green)'}">${Math.round(cuotaMensual/cliente.ingreso*100)}%</span></div>`:''}
         </div>
         <div style="display:flex;gap:5px;margin-top:10px;padding-top:10px;border-top:1px solid var(--rim2)">
-          <button class="btn btn-g btn-xs" style="flex:1" onclick="verCliente('${cliente.id||''}')" ${!cliente.id?'disabled':''}>Ver perfil</button>
-          <button class="btn btn-g btn-xs" style="flex:1" onclick="whatsappCliente('${c.id}')">WhatsApp</button>
-          <button class="btn btn-g btn-xs" style="flex:1" onclick="llamarCliente('${c.id}')">Llamar</button>
+          <button class="btn btn-g btn-xs" style="flex:1" ${accionPerfil} ${!cliente.id?'disabled':''}>Ver perfil</button>
+          <button class="btn btn-g btn-xs" style="flex:1" data-id="${pgEsc(c.id)}" onclick="whatsappCliente(this.dataset.id)">WhatsApp</button>
+          <button class="btn btn-g btn-xs" style="flex:1" data-id="${pgEsc(c.id)}" onclick="llamarCliente(this.dataset.id)">Llamar</button>
         </div>
       </div>
 
@@ -592,6 +613,7 @@ function openAmort(id){
       </div>
     </div>
 
+    ${titular.solicitud?'<div id="perfil-solicitud" style="margin-bottom:12px" hidden></div>':''}
     <!-- ═══════ FECHAS CLAVE + PRÓX PAGO ═══════ -->
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-bottom:12px">
       <div style="background:var(--surf2);border-radius:10px;padding:11px 13px;border:1px solid var(--rim)">
@@ -635,10 +657,8 @@ function openAmort(id){
       <div>#</div><div>Fecha</div><div>Estado</div><div>Abonos</div><div>Monto</div><div>Interés</div><div>Capital</div><div>Saldo</div>
     </div>
     <div style="max-height:280px;overflow-y:auto;margin-top:3px;border:1px solid var(--rim);border-radius:8px;padding:2px">${rows}</div>`;
-  var _cliIdAmort = c.clienteId || c.cliId || '';
-  var _cliAmort = S.clientes.find(function(x){return (c.clienteId&&String(x.id)===String(c.clienteId))||(c.cliId&&String(x.id)===String(c.cliId))||x.nombre===c.cli;});
-  if(_cliAmort) _cliIdAmort = _cliAmort.id;
-  $('mft').innerHTML='<button class="btn btn-g" onclick="closeM()">Cerrar</button>'+(_cliIdAmort?'<button class="btn btn-g" onclick="closeM();verCliente(\''+_cliIdAmort+'\')" >Ver perfil</button>':'')+(estadoCred==='activo'?'<button class="btn btn-g" onclick="closeM();openPagoRapido(\''+c.id+'\')" >Registrar pago</button>':'')+(((estadoCred==='activo'||estadoCred==='mora')&&typeof _cobPuedeAcordar==='function'&&_cobPuedeAcordar())?'<button class="btn btn-g" onclick="acuerdoAcordar(\''+c.id+'\')" title="Acordar pago mensual con fecha de compromiso">\ud83d\uddd3\ufe0f '+(c.fechaCompromiso?('Acuerdo: '+c.fechaCompromiso):'Acordar mensual')+'</button>':'')+(((estadoCred==='activo'||estadoCred==='mora')&&typeof isAdminUser==='function'&&isAdminUser())?'<button class="btn btn-g" onclick="cargoExtraAbrir(\''+c.id+'\')" title="Algo que se financia después de la moto (aceite, cauchos, casco…): se suma a las próximas cuotas">＋ Cargo extra</button>':'')+'<button class="btn btn-g" onclick="descargarEstadoPDF()">↓ Descargar estado</button><button class="btn btn-p" onclick="descargarAmortPDF()">↓ Descargar PDF</button>';
+  const botonPerfil=cliente.id?'<button class="btn btn-g" '+accionPerfil+'>Ver perfil</button>':'';
+  $('mft').innerHTML='<button class="btn btn-g" onclick="closeM()">Cerrar</button>'+botonPerfil+(estadoCred==='activo'?'<button class="btn btn-g" onclick="closeM();openPagoRapido(\''+c.id+'\')" >Registrar pago</button>':'')+(((estadoCred==='activo'||estadoCred==='mora')&&typeof _cobPuedeAcordar==='function'&&_cobPuedeAcordar())?'<button class="btn btn-g" onclick="acuerdoAcordar(\''+c.id+'\')" title="Acordar pago mensual con fecha de compromiso">\ud83d\uddd3\ufe0f '+(c.fechaCompromiso?('Acuerdo: '+c.fechaCompromiso):'Acordar mensual')+'</button>':'')+(((estadoCred==='activo'||estadoCred==='mora')&&typeof isAdminUser==='function'&&isAdminUser())?'<button class="btn btn-g" onclick="cargoExtraAbrir(\''+c.id+'\')" title="Algo que se financia después de la moto (aceite, cauchos, casco…): se suma a las próximas cuotas">＋ Cargo extra</button>':'')+'<button class="btn btn-g" onclick="descargarEstadoPDF()">↓ Descargar estado</button><button class="btn btn-p" onclick="descargarAmortPDF()">↓ Descargar PDF</button>';
   // (2-dic-2026, Luis Márquez) Abierto desde el listado de Contratos, el detalle trae abajo a la izquierda las flechas
   // para pasar al crédito anterior o al siguiente sin cerrar la ventana (modules/contratos.js).
   if(typeof detNavPintar==='function') detNavPintar(id);
@@ -752,32 +772,45 @@ function cargoExtraGuardar(credId){
 }
 
 // ── COBRANZA: LLAMADA, WHATSAPP, RECUPERACION ──
-function llamarCliente(credId){
-  var c=S.creds.find(function(x){return x.id===credId;});
-  if(!c){toast('Crédito no encontrado','error');return;}
-  var cl=S.clientes.find(function(x){return x.nombre===c.cli;})||{};
-  var tel=(cl.tel||'').replace(/\D/g,'');
-  if(!tel){toast('Este cliente no tiene teléfono registrado','error');return;}
-  window.open('tel:+58'+tel.replace(/^0/,''));
+function telefonoDetalleCredito(valor){
+  const digitos=String(valor||'').replace(/\D/g,'').replace(/^58(?=\d{10}$)/,'').replace(/^0/,'');
+  return /^\d{10}$/.test(digitos) ? '58'+digitos : '';
 }
 
-// Abre la ficha del cliente (modal de Clientes) desde una fila de Cobranza,
-// que solo conoce el crédito. Resuelve por clienteId y cae al nombre si falta.
-function verClienteDeCred(credId){
-  var c=S.creds.find(function(x){return String(x.id)===String(credId);});
+function llamarCliente(credId){
+  const c=S.creds.find(x=>x.id===credId);
   if(!c){toast('Crédito no encontrado','error');return;}
-  var cl=S.clientes.find(function(x){return c.clienteId && String(x.id)===String(c.clienteId);})
-       ||S.clientes.find(function(x){return x.nombre===c.cli && c.cli;});
-  if(!cl){toast('Este crédito no tiene cliente asociado en el sistema','error');return;}
-  verCliente(cl.id);
+  const cl=titularDetalleCredito(c).cliente||{};
+  const tel=telefonoDetalleCredito(cl.tel);
+  if(!tel){toast('Este cliente no tiene teléfono válido','error');return;}
+  window.open('tel:+'+tel);
+}
+
+function verClienteDeCred(credId){
+  const c=S.creds.find(x=>String(x.id)===String(credId));
+  if(!c){toast('Crédito no encontrado','error');return;}
+  const titular=titularDetalleCredito(c);
+  if(!titular.cliente){toast('No se pudo identificar al titular de este crédito','error');return;}
+  if(!titular.solicitud) return verCliente(titular.cliente.id);
+  if(window._currentAmortCredId!==c.id || !$('perfil-solicitud')) openAmort(c.id);
+  const zona=$('perfil-solicitud');
+  if(!zona) return;
+  zona.textContent='';
+  ClienteCedula.mostrarSolicitud(zona,titular.cliente);
+  zona.hidden=false;
+  zona.scrollIntoView({block:'nearest'});
 }
 
 function whatsappCliente(credId){
-  var c=S.creds.find(function(x){return x.id===credId;});
+  const c=S.creds.find(x=>x.id===credId);
   if(!c){toast('Crédito no encontrado','error');return;}
-  var cl=S.clientes.find(function(x){return x.nombre===c.cli;})||{};
-  var tel=(cl.tel||'').replace(/\D/g,'').replace(/^0/,'');
-  if(!tel){toast('Este cliente no tiene teléfono registrado','error');return;}
+  const titular=titularDetalleCredito(c);
+  const cl=titular.cliente||{};
+  const contactoSolicitud=titular.solicitud && isVendedorConcesionarioRole();
+  const tel=(contactoSolicitud && telefonoDetalleCredito(cl.wa)) || telefonoDetalleCredito(cl.tel);
+  if(!tel){toast('Este cliente no tiene teléfono válido','error');return;}
+  // El concesionario no carga la cobranza completa para preparar un estado de cuenta.
+  if(contactoSolicitud){window.open('https://wa.me/'+tel);return;}
   var empresa=($('cfg_empresa')&&$('cfg_empresa').value)||'Pagasi';
   // Usar helpers canónicos para que los números coincidan con el resto del app
   var totalCuotas2 = getCreditoTotalCuotas(c);
@@ -830,7 +863,7 @@ function whatsappCliente(credId){
     empresa.toUpperCase()
   ].filter(Boolean).join('\n');
   var msg=encodeURIComponent(lineas);
-  window.open('https://wa.me/58'+tel+'?text='+msg);
+  window.open('https://wa.me/'+tel+'?text='+msg);
 }
 
 function confirmarRecuperacion(credId){
