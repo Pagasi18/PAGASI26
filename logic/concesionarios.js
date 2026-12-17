@@ -455,7 +455,10 @@ function _concOpenEdit(id){
     } else {
       newConc.updatedAt = new Date().toISOString();
       var idx = S.concesionarios.findIndex(function(x){return x.id===existing.id;});
-      if(idx>=0) S.concesionarios[idx] = newConc;
+      if(idx>=0){
+        newConc.anticipos = S.concesionarios[idx].anticipos || [];
+        S.concesionarios[idx] = newConc;
+      }
     }
     if(DB && DB.saveConcesionario) DB.saveConcesionario(newConc);
     closeM();
@@ -563,8 +566,8 @@ function _concAbrirDetalle(id){
       + '<td class="tds">'+(a.comprobante
           ? '<a href="'+esc(a.comprobante)+'" target="_blank" rel="noopener" style="color:var(--p1);font-weight:700;text-decoration:none">Ver</a>'
           : '<span style="color:var(--ink3)">—</span>')+'</td>'
-      + '<td>' + (isAdminUser() ? '<button class="btn btn-g btn-xs" data-sede="'+_concEscH(duena)+'" data-anticipo="'+_concEscH(a.id)+'" onclick="_concMostrarCorreccionCuenta(this)">Corregir cuenta</button> ' : '')
-      + '<button class="btn btn-d btn-xs" onclick="_concDelAnticipo(\''+duena+'\',\''+a.id+'\')" title="Eliminar anticipo">✕</button></td>'
+      + '<td>' + (isAdminUser() ? '<button class="btn btn-g btn-xs" data-sede="'+_concEscH(duena)+'" data-anticipo="'+_concEscH(a.id)+'" onclick="_concOpenAnticipo(this.dataset.sede,this.dataset.anticipo)">Editar</button> ' : '')
+      + (canDeleteAction() ? '<button class="btn btn-d btn-xs" onclick="_concDelAnticipo(\''+duena+'\',\''+a.id+'\')" title="Anular anticipo y movimiento">Anular</button>' : '')+'</td>'
       + '</tr>';
   }).join('');
   // ── Kardex: TODAS las entradas (anticipos) y salidas (motos) con saldo acumulado ──
@@ -1155,12 +1158,16 @@ function _concAbrirDetalleTotal(keep){
 }
 
 // Modal: registrar anticipo (dinero enviado a la sede)
-function _concOpenAnticipo(cid){
+function _concOpenAnticipo(cid, editarId){
   var c = _concGetById(cid);
   if(!c){ toast('Concesionario no encontrado','error'); return; }
+  var anterior = editarId && (c.anticipos || []).find(function(a){return a && a.id === editarId && !a.eliminado && !a.anulado;});
+  if(editarId && (!anterior || !isAdminUser())){ toast('Anticipo no disponible para corrección','error'); return; }
+  var id = editarId || 'ANT-'+Date.now();
+  var detalle = window._concDetId || cid;
   var fin = _concFinanzasDe(cid);
   setMicon('conces');
-  $('mtt').textContent = '＋ Anticipo — ' + c.nombre;
+  $('mtt').textContent = (anterior ? 'Editar anticipo — ' : '＋ Anticipo — ') + c.nombre;
   $('msb').textContent = 'Saldo actual: ' + fmt(fin.saldo) + (fin.compartido ? ' · compartido del grupo ' + fin.grupo : '');
   $('modal-box').className = 'modal';
   $('mbd').innerHTML = ''
@@ -1171,7 +1178,7 @@ function _concOpenAnticipo(cid){
       : '')
     + '<div class="fgr" style="gap:10px">'
     + '<div class="fg"><label>Fecha</label><input class="fi" id="cant_fecha" type="date" value="'+hoyLocalISO()+'"></div>'
-    + '<div class="fg"><label>Monto (USD) <span style="color:var(--red)">*</span></label><input class="fi" id="cant_monto" type="number" step="0.01" placeholder="10000"></div>'
+    + '<div class="fg"><label>Monto (USD) <span style="color:var(--red)">*</span></label><input class="fi" id="cant_monto" type="number" step="any" placeholder="10000"></div>'
     + '</div>'
     + '<div class="fgr" style="gap:10px">'
     + '<div class="fg"><label>¿De qué cuenta sale? <span style="color:var(--red)">*</span></label><select class="fs" id="cant_metodo">'
@@ -1191,42 +1198,70 @@ function _concOpenAnticipo(cid){
     +   '<div id="cant_comp_msg" style="font-size:11px;color:var(--ink3);margin-top:4px">Foto o PDF. Queda guardado con el anticipo.</div></div>'
     + '<div style="font-size:11px;color:var(--ink3);margin-top:8px;line-height:1.5">El anticipo <b>sale de la cuenta que elijas</b>: queda registrado como una salida y el saldo de esa cuenta baja. '
     + 'También puedes registrar un <b>monto negativo</b> como ajuste (ej: la sede nos devolvió dinero): en ese caso el dinero <b>entra</b>.</div>';
-  S.saveFn = function(){
-    var monto = parseFloat(($('cant_monto')&&$('cant_monto').value)||'');
-    if(!monto || isNaN(monto)){ toast('Indica el monto del anticipo','error'); return false; }
-    // 23-sep-2026, Adam: "LOS ANTICIPOS NO SE ESTAN REGISTRANDO COMO SALIDA EN LAS
-    // CUENTAS.. ESO ES GRAVISIMO". Tenia razon: el dinero salia del banco de verdad y
-    // el sistema no lo veia, asi que el saldo de las cuentas decia mas plata de la que
-    // hay. Ahora el anticipo sale de una cuenta concreta y queda su movimiento.
-    var cuentaAnt = ($('cant_metodo')&&$('cant_metodo').value) || '';
+  $('mbd').insertAdjacentHTML('beforeend',
+    (anterior ? '<div class="fg"><label>Motivo de la corrección *</label><input class="fi" id="cant_motivo" maxlength="300"></div>' +
+      '<p class="cs">Se actualizará el mismo movimiento. Si ya se importó en QuickBooks, avisa a Contabilidad para conciliarlo.</p>' +
+      '<details><summary>Historial de este anticipo</summary>' + (anterior.historialAnticipo || []).map(function(h){
+        var info = function(d){ return d ? [fmt(d.monto),d.cuenta,d.ref || 'sin referencia'].join(' · ') : ''; };
+        return '<p>'+_concEscH([new Date(h.fecha).toLocaleString('es-VE',{timeZone:'America/Caracas'}),
+          h.usuario,h.operacion,info(h.anterior),info(h.posterior),h.motivo,h.justificacion].filter(Boolean).join(' · '))+'</p>';
+      }).join('') + '</details>' : '') +
+    '<div id="cant_aviso" role="alert" style="white-space:pre-line"></div>');
+  if(anterior){
+    $('cant_fecha').value = anterior.fecha;
+    $('cant_fecha').disabled = true;
+    $('cant_monto').value = anterior.monto;
+    $('cant_metodo').value = anterior.cuenta || anterior.metodo;
+    $('cant_ref').value = anterior.ref || '';
+    $('cant_nota').value = anterior.nota || '';
+  }
+  var clave, aviso = $('cant_aviso');
+  S.saveFn = async function(){
+    var monto = Number($('cant_monto').value), cuentaAnt = $('cant_metodo').value;
+    if(!Number.isFinite(monto) || !monto){ toast('Indica el monto del anticipo','error'); return false; }
     if(!cuentaAnt){ toast('Elige de qué cuenta sale el anticipo','error'); return false; }
-    var ant = {
-      id: 'ANT-'+Date.now(),
-      fecha: ($('cant_fecha')&&$('cant_fecha').value) || hoyLocalISO(),
-      monto: monto,
-      metodo: cuentaAnt,
-      cuenta: cuentaAnt,
-      ref: (($('cant_ref')&&$('cant_ref').value)||'').trim(),
-      nota: (($('cant_nota')&&$('cant_nota').value)||'').trim(),
-      creadoPor: (S.currentUser&&S.currentUser.nombre)||'Admin',
-      creadoEn: new Date().toISOString()
-    };
-    if(!Array.isArray(c.anticipos)) c.anticipos = [];
-    ant.movimientoId = _concAnticipoMovimiento(c, ant);
-    c.anticipos.push(ant);
-    c.updatedAt = new Date().toISOString();
-    if(DB && DB.saveConcesionario) DB.saveConcesionario(c);
-    // El comprobante viaja despues, y si falla la subida el anticipo NO se pierde:
-    // vale mas el registro del dinero que la foto.
-    _concAnticipoSubirComprobante(c, ant, ($('cant_comp') && $('cant_comp').files && $('cant_comp').files[0]) || null);
-    if(typeof logActividad==='function') logActividad('Anticipo a concesionario','concesionarios',c.id,fmt(monto)+' · '+ant.metodo);
-    closeM();
-    toast('Anticipo de '+fmt(monto)+' registrado en '+c.nombre+(fin.compartido ? ' · suma al saldo del grupo '+fin.grupo : ''),'success');
-    nav('concesionarios');
+    var datos = {monto:monto, cuenta:cuentaAnt, fecha:$('cant_fecha').value, ref:$('cant_ref').value.trim(), nota:$('cant_nota').value.trim()};
+    var motivo = anterior ? $('cant_motivo').value.trim() : '';
+    if(anterior && !motivo){ toast('Indica el motivo de la corrección','error'); return false; }
+    var archivo = ($('cant_comp').files || [])[0];
+    var justificacion = $('cant_justificacion') ? $('cant_justificacion').value.trim() : '';
+    var ant;
+    try{
+      ant = await DB.operarAnticipo(cid,{id:id,operacion:anterior ? 'editar' : 'alta',datos:datos,anterior:anterior,
+        motivo:motivo,confirmacion:clave,justificacion:justificacion});
+    }catch(e){
+      if(!e.coincidencias || aviso !== $('cant_aviso')){ _concErrorAnticipo(e); return false; }
+      clave = e.clave;
+      aviso.textContent = e.message;
+      e.coincidencias.forEach(function(x){
+        var a = x.anticipo, fila = document.createElement('p');
+        fila.textContent = [x.sede,a.fecha,fmt(Number(a.monto)),a.cuenta || a.metodo,'Ref. '+(a.ref || 'sin referencia'),
+          a.creadoPor || 'Sin autor',a.creadoEn ? new Date(a.creadoEn).toLocaleString('es-VE',{timeZone:'America/Caracas'}) : ''].join(' · ');
+        if(/^https:\/\//i.test(a.comprobante || '')){
+          var enlace = document.createElement('a');
+          enlace.href = a.comprobante; enlace.target = '_blank'; enlace.rel = 'noopener';
+          enlace.textContent = ' Ver comprobante';
+          fila.appendChild(enlace);
+        }
+        aviso.appendChild(fila);
+      });
+      if(clave && isAdminUser()){
+        aviso.insertAdjacentHTML('beforeend','<label>Si es otra operación, justifica la diferencia y vuelve a guardar.<input class="fi" id="cant_justificacion" maxlength="300"></label>');
+      }else if(clave) aviso.append(' Solicita la revisión de un administrador.');
+      aviso.scrollIntoView({block:'nearest'});
+      return false;
+    }
+    if(archivo) _concAnticipoSubirComprobante(c, ant, archivo);
+    if(typeof logActividad==='function') logActividad(anterior ? 'Corrección de anticipo' : 'Anticipo a concesionario','concesionarios',c.id,fmt(monto)+' · '+ant.metodo);
+    toast('Anticipo y movimiento '+(anterior ? 'actualizados' : 'registrados')+' en '+c.nombre,'success');
+    if(aviso === $('cant_aviso') && $('ov').style.display === 'flex'){
+      if(anterior) _concAbrirDetalle(detalle);
+      else { closeM(); nav('concesionarios'); }
+    }
     return true;
   };
   $('mft').innerHTML = '<button class="btn btn-g" onclick="closeM()">Cancelar</button>'
-    + '<button class="btn btn-p" onclick="saveM()">Registrar anticipo</button>';
+    + '<button class="btn btn-p" onclick="saveM()">'+(anterior ? 'Guardar corrección' : 'Registrar anticipo')+'</button>';
   $('ov').style.display='flex';
 }
 
@@ -1246,17 +1281,15 @@ function _concAnticipoSubirComprobante(c, ant, file){
     return;
   }
   var limpio = String(file.name||'comprobante').replace(/[^A-Za-z0-9._-]/g,'_').slice(-60);
-  var ruta = 'concesionarios/'+c.id+'/anticipos/'+ant.id+'_'+limpio;
+  var ruta = 'concesionarios/'+c.id+'/anticipos/'+ant.id+'_'+ant.revision+'_'+Date.now()+'_'+limpio;
   if(typeof toast==='function') toast('Subiendo el comprobante...','info');
   try{
     storage.ref().child(ruta).put(file)
       .then(function(snap){ return snap.ref.getDownloadURL(); })
       .then(function(url){
-        ant.comprobante = url;
-        ant.comprobanteNombre = file.name || '';
-        ant.comprobanteSubidoEn = new Date().toISOString();
-        c.updatedAt = new Date().toISOString();
-        if(DB && DB.saveConcesionario) DB.saveConcesionario(c);
+        return DB.adjuntarComprobanteAnticipo(c.id,ant,{comprobante:url,
+          comprobanteNombre:file.name || '',comprobanteSubidoEn:new Date().toISOString()});
+      }).then(function(){
         if(typeof toast==='function') toast('✓ Comprobante guardado','success');
         if(typeof nav==='function' && S.page==='concesionarios') nav('concesionarios');
       })
@@ -1282,9 +1315,9 @@ function _concAnticiposSinMovimiento(){
   (S.concesionarios||[]).forEach(function(c){
     if(!c || c.eliminado || !Array.isArray(c.anticipos)) return;
     c.anticipos.forEach(function(a){
-      if(!a || a.eliminado) return;
+      if(!a || a.eliminado || a.anulado) return;
       var id = a.movimientoId || ('MOV-ANT-'+a.id);
-      var mov = (S.movimientos||[]).find(function(m){ return m && m.id === id && !m.eliminado; });
+      var mov = (S.movimientos||[]).find(function(m){ return m && m.id === id && !m.eliminado && !m.anulado; });
       if(!mov) fuera.push({ sede: c.nombre||c.id, monto: parseFloat(a.monto)||0, fecha: a.fecha||'' });
     });
   });
@@ -1388,108 +1421,128 @@ function _concAvisoAnticiposSueltos(){
     + '<div style="font-weight:800;font-size:13px;color:var(--red);margin-bottom:3px">'
     +   f.length + ' anticipo' + (f.length===1?'':'s') + ' por ' + fmt(tot) + ' no está' + (f.length===1?'':'n') + ' descontado' + (f.length===1?'':'s') + ' de ninguna cuenta</div>'
     + '<div style="font-size:11.5px;color:var(--ink2);line-height:1.5">Ese dinero salió del banco pero el saldo de las cuentas no lo refleja, así que dice tener más plata de la que hay. '
-    + 'Se registraron antes de que el sistema los descontara solo. Para arreglarlo: elimina el anticipo y vuelve a registrarlo eligiendo la cuenta.</div></div>';
+    + 'Revisa el comprobante y concilia el movimiento con Contabilidad antes de volver a registrarlo.</div></div>';
 }
 
+// Preparación sin escrituras ni cambios en S. Firestore puede repetir el cálculo.
 function _concAnticipoMovimiento(c, ant){
-  try{
-    var monto = parseFloat(ant.monto)||0;
-    if(!monto) return '';
-    var entra = monto < 0;                       // devolucion de la sede
-    var abs = Math.abs(monto);
-    // El dinero no desaparece: se MUEVE del banco a la cuenta donde espera mientras
-    // esta en poder del concesionario. Sale de Binance, entra a "Anticipos en
-    // concesionarios", y el total de Pagasi no cambia (23-sep-2026).
-    var destinoAnticipos = (typeof CUENTA_ANTICIPOS!=='undefined') ? CUENTA_ANTICIPOS : 'Anticipos en concesionarios';
-    var mov = {
-      id: 'MOV-ANT-'+ant.id,
-      tipo: 'transferencia',
-      tipoOperacion: 'anticipo_concesionario',
-      concepto: (entra ? 'Devolución de anticipo · ' : 'Anticipo a ') + (c.nombre||c.id),
-      monto: abs,
-      // Devolucion: el dinero vuelve del concesionario al banco. Anticipo: al reves.
-      cuentaOrigen: entra ? destinoAnticipos : ant.cuenta,
-      cuentaDestino: entra ? ant.cuenta : destinoAnticipos,
-      fecha: ant.fecha || hoyLocalISO(),
-      referencia: ant.ref || '',
-      realizadoPor: (S.currentUser&&S.currentUser.nombre)||'Admin',
-      tasaBs: window._tasaBsGlobal||1,
-      hora: new Date().toTimeString().slice(0,5),
-      concesionarioId: c.id,
-      anticipoId: ant.id
-    };
-    if(S.movimientos) S.movimientos.push(mov);
-    if(DB && DB.saveMovimiento) DB.saveMovimiento(mov);
-    return mov.id;
-  }catch(e){ console.warn('anticipo/movimiento:', e); return ''; }
-}
-// Al anular el anticipo, la plata vuelve a la cuenta: el movimiento se marca eliminado
-// para que el saldo lo deje de contar, pero no se borra (el rastro se queda).
-function _concAnticipoMovimientoAnular(ant){
-  try{
-    var id = ant && (ant.movimientoId || ('MOV-ANT-'+ant.id));
-    if(!id) return;
-    var mov = (S.movimientos||[]).find(function(m){ return m && m.id === id; });
-    if(!mov) return;
-    mov.eliminado = true;
-    mov.eliminadoEn = new Date().toISOString();
-    mov.eliminadoPor = (S.currentUser&&S.currentUser.nombre)||'Admin';
-    if(DB && DB.saveMovimiento) DB.saveMovimiento(mov);
-  }catch(e){ console.warn('anticipo/anular:', e); }
-}
-
-function _concMostrarCorreccionCuenta(btn){
-  if(!isAdminUser()) return;
-  var sede = _concGetById(btn.dataset.sede);
-  var a = sede && (sede.anticipos || []).find(function(item){ return item && item.id === btn.dataset.anticipo; });
-  if(!a || a.eliminado || a.anulado){ toast('Anticipo no encontrado','error'); return; }
-  var actual = a.cuenta || a.metodo;
-  var opciones = _cuentasBanc.filter(function(c){ return c.nombre && c.nombre !== actual && c.nombre !== CUENTA_ANTICIPOS; });
-  var editor = document.createElement('div');
-  editor.innerHTML = '<label>Cuenta correcta <select><option value="">Elige una cuenta</option>'
-    + opciones.map(function(c){ return '<option>'+_concEscH(c.nombre)+'</option>'; }).join('')
-    + '</select></label> <button type="button" class="btn btn-p btn-xs">Guardar</button>';
-  var select = editor.querySelector('select');
-  var guardar = editor.querySelector('button');
-  guardar.onclick = async function(){
-    var nueva = select.value;
-    if(!nueva){ select.focus(); return; }
-    if(!confirm('¿Corregir la cuenta del anticipo de '+fmt(Number(a.monto))+' del '+a.fecha
-        +(a.ref ? ' (ref. '+a.ref+')' : '')+' de '+actual+' a '+nueva+'?')) return;
-    guardar.disabled = true;
-    try {
-      var cambio = await DB.corregirCuentaAnticipo(btn.dataset.sede, a.id, actual, nueva);
-      var sedeActual = _concGetById(btn.dataset.sede);
-      var registro = sedeActual && (sedeActual.anticipos || []).find(function(item){ return item && item.id === a.id; });
-      if(registro){ registro.cuenta = nueva; registro.metodo = nueva; }
-      var mov = (S.movimientos || []).find(function(item){ return item && item.id === cambio.movimientoId; });
-      if(mov) mov[cambio.campo] = nueva;
-      toast('Cuenta corregida a '+nueva,'success');
-      if(editor.isConnected) _concAbrirDetalle(window._concDetId || btn.dataset.sede);
-    } catch(e){
-      toast(e.message || 'No se pudo corregir la cuenta','error');
-      guardar.disabled = false;
-    }
+  var monto = Number(ant.monto);
+  if(!Number.isFinite(monto) || !monto) return null;
+  var entra = monto < 0;
+  var puente = typeof CUENTA_ANTICIPOS !== 'undefined' ? CUENTA_ANTICIPOS : 'Anticipos en concesionarios';
+  return {
+    id: 'MOV-ANT-'+ant.id, tipo:'transferencia', tipoOperacion: 'anticipo_concesionario',
+    concepto:(entra ? 'Devolución de anticipo · ' : 'Anticipo a ') + (c.nombre || c.id),
+    monto:Math.abs(monto), cuentaOrigen:entra ? puente : ant.cuenta, cuentaDestino:entra ? ant.cuenta : puente,
+    fecha:ant.fecha, referencia:ant.ref || '', realizadoPor:ant.creadoPor || '',
+    tasaBs:window._tasaBsGlobal || 1, hora:new Date().toTimeString().slice(0,5),
+    concesionarioId:c.id, anticipoId:ant.id
   };
-  btn.replaceWith(editor);
-  select.focus();
 }
 
-function _concDelAnticipo(cid, antId){
+function _concDatosAnticipo(a){
+  return {monto:Number(a.monto), cuenta:a.cuenta || a.metodo, fecha:a.fecha, ref:a.ref || '', nota:a.nota || ''};
+}
+
+function _concValidarRepetido(sede, otras, ant, solicitud){
+  var normal = function(v){ return String(v || '').trim().toUpperCase().replace(/\s+/g,''); };
+  var ref = normal(ant.ref), alertas = [], exacto = false;
+  [sede].concat(otras).forEach(function(c){
+    if(!c || c.eliminado) return;
+    (c.anticipos || []).forEach(function(a){
+      if(!a || a.eliminado || a.anulado || (c.id === sede.id && a.id === ant.id)) return;
+      var mismaRef = ref && ref === normal(a.ref);
+      var mismaCuenta = normal(a.cuenta || a.metodo) === normal(ant.cuenta);
+      var mismoImporte = Math.round(Number(a.monto)*100) === Math.round(ant.monto*100);
+      if(!(mismaRef && mismaCuenta) && !(c.id === sede.id && a.fecha === ant.fecha && mismoImporte)) return;
+      if(mismaRef && mismaCuenta && mismoImporte && a.fecha === ant.fecha) exacto = true;
+      alertas.push({sede:c.nombre || c.id, anticipo:a});
+    });
+  });
+  if(!alertas.length) return;
+  var clave = JSON.stringify([_concDatosAnticipo(ant), alertas.map(function(x){
+    return [x.sede,x.anticipo.id,x.anticipo.revision || 0];
+  })]);
+  if(!exacto && isAdminUser() && solicitud.confirmacion === clave && solicitud.justificacion) return;
+  var error = new Error(exacto ? 'La transferencia ya está registrada.' : 'Revisa estas coincidencias antes de guardar.');
+  error.coincidencias = alertas;
+  error.clave = exacto ? null : clave;
+  throw error;
+}
+
+function _concPlanAnticipo(sede, mov, solicitud, otras, usuario, ahora){
+  var op = solicitud.operacion, id = solicitud.id, anterior = solicitud.anterior;
+  var lista = (sede.anticipos || []).slice();
+  var hallados = lista.filter(function(a){ return a && a.id === id; });
+  var actual = hallados[0], datos = solicitud.datos, cambio, ant;
+  var motivo = String(solicitud.motivo || '').trim();
+  if(!id || !['alta','editar','anular'].includes(op)) throw new Error('Operación inválida.');
+  if(op === 'alta'){
+    if(mov || actual || anterior) throw new Error('El identificador ya existe. Revisa el detalle antes de repetir.');
+  }else{
+    if(!motivo) throw new Error('Indica el motivo del cambio.');
+    if(!anterior || anterior.id !== id || hallados.length !== 1 || actual.eliminado || actual.anulado ||
+       (actual.revision || 0) !== (anterior.revision || 0) || actual.movimientoId !== anterior.movimientoId ||
+       JSON.stringify(_concDatosAnticipo(actual)) !== JSON.stringify(_concDatosAnticipo(anterior))){
+      throw new Error('El anticipo cambió. Vuelve a abrir el detalle.');
+    }
+    var esperado = _concAnticipoMovimiento(sede,Object.assign({},actual,_concDatosAnticipo(actual)));
+    if(!esperado || !mov || mov.eliminado || mov.anulado || mov.id !== (actual.movimientoId || esperado.id) ||
+       ['tipo','tipoOperacion','cuentaOrigen','cuentaDestino','fecha','anticipoId','concesionarioId'].some(function(k){
+         return mov[k] !== esperado[k];
+       }) || Number(mov.monto) !== esperado.monto || (mov.referencia || '') !== esperado.referencia){
+      throw new Error('El movimiento de Cuentas falta o no coincide. Requiere conciliación.');
+    }
+  }
+  if(op === 'anular'){
+    cambio = {eliminado:true, eliminadoEn:ahora, eliminadoPor:usuario.nombre, eliminadoUid:usuario.uid, eliminadoRazon:motivo};
+    ant = Object.assign({},actual,cambio);
+  }else{
+    if(!datos || !Number.isFinite(datos.monto) || !datos.monto || !datos.fecha || datos.cuenta === CUENTA_ANTICIPOS ||
+       !_cuentasBanc.some(function(c){return c.nombre === datos.cuenta;})) throw new Error('Revisa el monto, fecha y cuenta.');
+    if(actual && (datos.fecha !== actual.fecha || Math.sign(datos.monto) !== Math.sign(Number(actual.monto)))){
+      throw new Error('La corrección debe mantener la fecha y el sentido del movimiento.');
+    }
+    ant = Object.assign({},actual || {id:id, creadoPor:usuario.nombre, creadoUid:usuario.uid, creadoEn:ahora,
+      movimientoId:'MOV-ANT-'+id}, _concDatosAnticipo(datos), {metodo:datos.cuenta});
+    _concValidarRepetido(sede,otras,ant,solicitud);
+    var nuevo = _concAnticipoMovimiento(sede,ant);
+    cambio = actual ? {monto:nuevo.monto,cuentaOrigen:nuevo.cuentaOrigen,cuentaDestino:nuevo.cuentaDestino,
+      referencia:nuevo.referencia} : nuevo;
+    if(actual && datos.cuenta !== (actual.cuenta || actual.metodo)){
+      cambio.historialCorreccionesCuenta = (mov.historialCorreccionesCuenta || []).concat({
+        anterior:actual.cuenta || actual.metodo,nueva:datos.cuenta,uid:usuario.uid,fecha:ahora});
+    }
+  }
+  ant.revision = (ant.revision || 0) + 1;
+  var evento = {operacion:op,fecha:ahora,uid:usuario.uid,usuario:usuario.nombre,motivo:motivo,
+    anterior:actual ? _concDatosAnticipo(actual) : null, posterior:op === 'anular' ? null : _concDatosAnticipo(ant),
+    justificacion:solicitud.justificacion || ''};
+  ant.historialAnticipo = (ant.historialAnticipo || []).concat(evento);
+  cambio.historialAnticipo = ((mov && mov.historialAnticipo) || []).concat(evento);
+  if(actual) lista[lista.indexOf(actual)] = ant;
+  else lista.push(ant);
+  return {anticipos:lista, anticipo:ant, movimiento:cambio};
+}
+
+function _concErrorAnticipo(e){
+  toast(e.code === 'permission-denied' ? 'Sin permiso para completar la operación. No se guardó ningún cambio.' :
+    (e.message || 'No se pudo confirmar el cambio. Revisa el detalle antes de repetir.'),'error',7500);
+}
+
+async function _concDelAnticipo(cid, antId){
+  if(!canDeleteAction()){ toast('Se necesita permiso para anular movimientos.','error'); return; }
   var c = _concGetById(cid);
-  if(!c || !Array.isArray(c.anticipos)) return;
-  var a = c.anticipos.find(function(x){ return x && x.id === antId; });
-  if(!a){ toast('Anticipo no encontrado','error'); return; }
-  if(!confirm('¿Eliminar el anticipo de '+fmt(parseFloat(a.monto)||0)+' del '+(a.fecha||'')+'?')) return;
-  a.eliminado = true;
-  a.eliminadoEn = new Date().toISOString();
-  a.eliminadoPor = (S.currentUser&&S.currentUser.nombre)||'Admin';
-  _concAnticipoMovimientoAnular(a);
-  c.updatedAt = new Date().toISOString();
-  if(DB && DB.saveConcesionario) DB.saveConcesionario(c);
-  toast('Anticipo eliminado','info');
-  // En un grupo el anticipo puede ser de otra sede que la que se estaba mirando
-  _concAbrirDetalle((window._concDetId && _concSedesDeSaldo(cid).indexOf(String(window._concDetId)) > -1) ? window._concDetId : cid);
+  var a = c && (c.anticipos || []).find(function(x){ return x && x.id === antId; });
+  if(!a || a.eliminado || a.anulado){ toast('Anticipo no disponible','error'); return; }
+  var motivo = prompt('Se anularán el anticipo de '+fmt(Number(a.monto))+' del '+a.fecha+' y su movimiento en Cuentas. Indica el motivo.');
+  if(!motivo || !motivo.trim()) return;
+  var detalle = window._concDetId, contenido = $('mbd').firstChild;
+  try{
+    await DB.operarAnticipo(cid,{operacion:'anular',id:a.id,anterior:a,motivo:motivo.trim()});
+  }catch(e){ _concErrorAnticipo(e); return; }
+  toast('Anticipo y movimiento anulados','success');
+  if(window._concDetId === detalle && contenido === $('mbd').firstChild && $('ov').style.display === 'flex') _concAbrirDetalle(detalle || cid);
 }
 
 // ╔══════════════════════════════════════════════════════════╗

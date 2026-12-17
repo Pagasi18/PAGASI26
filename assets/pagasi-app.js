@@ -2724,7 +2724,13 @@ var DB = {
   saveEgreso: function(o){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('egresos').doc(String(o.id)).set(clean(o)); }); },
   delEgreso: function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('egresos').doc(String(id)).delete(); }); },
   saveFactura: function(o){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('facturas').doc(String(o.id)).set(clean(o)); }); },
-  saveConcesionario: function(o){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('concesionarios').doc(String(o.id)).set(clean(o)); }); },
+  // Editar la ficha o el grupo nunca reescribe anticipos de una pestaña anterior.
+  saveConcesionario: function(o){
+    if(!db)return Promise.resolve(false);
+    var ficha = clean(o);
+    delete ficha.anticipos;
+    return _dbSilent(function(){ return db.collection('concesionarios').doc(String(o.id)).set(ficha,{merge:true}); });
+  },
   saveGps: function(o){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('gps').doc(String(o.id)).set(clean(o)); }); },
   delGps: function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('gps').doc(String(id)).delete(); }); },
   delConcesionario: function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('concesionarios').doc(String(id)).delete(); }); },
@@ -2742,51 +2748,52 @@ DB.saveCuenta = function(o){ if(!db)return Promise.resolve(false); return _dbSil
 DB.delCuenta = function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('cuentas').doc(String(id)).delete(); }); };
 DB.updateCuenta = function(id,u){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('cuentas').doc(String(id)).update(u); }); };
 DB.saveMovimiento = function(o){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('movimientos').doc(o.id).set(clean(o)); }); };
-DB.corregirCuentaAnticipo = async function(sedeId, anticipoId, cuentaActual, cuentaNueva){
-  if(!db || !isAdminUser()) throw new Error('Se requiere acceso de administrador.');
-  if(!cuentaActual || cuentaNueva === cuentaActual || cuentaNueva === CUENTA_ANTICIPOS
-      || !_cuentasBanc.some(function(c){ return c.nombre === cuentaNueva; })){
-    throw new Error('Elige otra cuenta registrada.');
+// El documento de la sede serializa las altas concurrentes. Las dos escrituras
+// quedan sujetas a los permisos actuales de Firestore, incluso al anular.
+DB.operarAnticipo = async function(sedeId, solicitud){
+  if(!db || !S.currentUser) throw new Error('Se necesita una sesión con conexión.');
+  var op = solicitud.operacion;
+  if(op === 'anular' && !canDeleteAction()) throw new Error('Sin permiso para anular movimientos.');
+  if(op === 'editar' && !isAdminUser()) throw new Error('La corrección requiere un administrador.');
+  var sedes = db.collection('concesionarios');
+  var sedeRef = sedes.doc(sedeId);
+  var usuario = {uid:S.currentUser.uid || '', nombre:S.currentUser.nombre || 'Usuario'};
+  var ahora = new Date().toISOString();
+  // Una referencia bancaria también puede haberse cargado en la sede equivocada.
+  var otras = new Set();
+  if(solicitud.datos && solicitud.datos.ref){
+    (S.concesionarios || []).forEach(function(c){
+      if(c && c.id && c.id !== sedeId && !c.eliminado) otras.add(c.id);
+    });
   }
-  var sedeRef = db.collection('concesionarios').doc(sedeId);
-  var correccion = {
-    anterior: cuentaActual,
-    nueva: cuentaNueva,
-    uid: S.currentUser.uid || '',
-    fecha: new Date().toISOString()
-  };
   return db.runTransaction(async function(tx){
-    var sede = await tx.get(sedeRef);
-    var anticipos = sede.exists ? (sede.data().anticipos || []) : [];
-    var coincidencias = anticipos.filter(function(a){ return a && a.id === anticipoId && !a.eliminado && !a.anulado; });
-    var anticipo = coincidencias[0];
-    if(coincidencias.length !== 1 || (anticipo.cuenta || anticipo.metodo) !== cuentaActual){
-      throw new Error('El anticipo cambió. Actualiza el detalle antes de corregirlo.');
+    var sede = (await tx.get(sedeRef)).data();
+    if(!sede || sede.eliminado || sede.id !== sedeId) throw new Error('La sede ya no está disponible.');
+    var anterior = solicitud.anterior;
+    var movRef = db.collection('movimientos').doc((anterior && anterior.movimientoId) || 'MOV-ANT-'+solicitud.id);
+    var movimiento = (await tx.get(movRef)).data();
+    var fotos = await Promise.all(Array.from(otras, function(id){ return tx.get(sedes.doc(id)); }));
+    var plan = _concPlanAnticipo(sede, movimiento, solicitud, fotos.map(function(d){return d.data();}), usuario, ahora);
+    if(op === 'alta') tx.set(movRef, plan.movimiento);
+    else tx.update(movRef, plan.movimiento);
+    tx.update(sedeRef, {anticipos:plan.anticipos, updatedAt:ahora});
+    return plan.anticipo;
+  });
+};
+
+// La foto puede terminar de subir después de otra corrección o anulación.
+DB.adjuntarComprobanteAnticipo = async function(sedeId, ant, adjunto){
+  var ref = db.collection('concesionarios').doc(sedeId);
+  return db.runTransaction(async function(tx){
+    var sede = (await tx.get(ref)).data();
+    var lista = sede && sede.anticipos || [];
+    var actual = lista.find(function(a){ return a && a.id === ant.id; });
+    if(!actual || actual.eliminado || actual.anulado || sede.eliminado ||
+       (actual.revision || 0) !== (ant.revision || 0) || actual.comprobante !== ant.comprobante){
+      throw new Error('Cambió el anticipo durante la carga.');
     }
-    var movimientoId = anticipo.movimientoId || ('MOV-ANT-' + anticipoId);
-    var movRef = db.collection('movimientos').doc(movimientoId);
-    var movDoc = await tx.get(movRef);
-    var mov = movDoc.data();
-    var monto = Number(anticipo.monto);
-    var campo = monto < 0 ? 'cuentaDestino' : 'cuentaOrigen';
-    var contrapartida = monto < 0 ? 'cuentaOrigen' : 'cuentaDestino';
-    if(!mov || mov.eliminado || mov.anulado || mov.tipo !== 'transferencia'
-        || mov.tipoOperacion !== 'anticipo_concesionario' || mov[campo] !== cuentaActual
-        || mov[contrapartida] !== CUENTA_ANTICIPOS
-        || (mov.anticipoId && mov.anticipoId !== anticipoId)
-        || (mov.concesionarioId && mov.concesionarioId !== sedeId)
-        || !Number.isFinite(monto) || !monto
-        || Math.round(Number(mov.monto) * 100) !== Math.round(Math.abs(monto) * 100)
-        || mov.fecha !== anticipo.fecha || (mov.referencia || '') !== (anticipo.ref || '')){
-      throw new Error('El movimiento de Cuentas no coincide con el anticipo.');
-    }
-    tx.update(sedeRef, { anticipos: anticipos.map(function(a){
-      return a === anticipo ? Object.assign({}, a, { cuenta: cuentaNueva, metodo: cuentaNueva }) : a;
-    }) });
-    var cambioMov = { historialCorreccionesCuenta: firebase.firestore.FieldValue.arrayUnion(correccion) };
-    cambioMov[campo] = cuentaNueva;
-    tx.update(movRef, cambioMov);
-    return { movimientoId: movimientoId, campo: campo };
+    Object.assign(actual, adjunto);
+    tx.update(ref,{anticipos:lista,updatedAt:adjunto.comprobanteSubidoEn});
   });
 };
 DB.delMovimiento = function(id){ if(!db)return Promise.resolve(false); return _dbSilent(function(){ return db.collection('movimientos').doc(id).delete(); }); };

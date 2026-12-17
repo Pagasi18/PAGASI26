@@ -33,9 +33,9 @@ function anticipo(id, cid, nombre, monto, cuenta){
     S:{movimientos:[], currentUser:{nombre:'Adam'}}, CUENTA_ANTICIPOS:'Anticipos en concesionarios',
     hoyLocalISO:()=>'2026-09-23', DB:{saveMovimiento(){}}, window:{} };
   G2.window=G2; vm.createContext(G2);
-  vm.runInContext(cs.slice(cs.indexOf('function _concAnticipoMovimiento'), cs.indexOf('function _concAnticipoMovimientoAnular')), G2);
-  G2._concAnticipoMovimiento({id:cid, nombre:nombre}, {id:id, monto:monto, cuenta:cuenta, fecha:'2026-09-23'});
-  return G2.S.movimientos[0];
+  vm.runInContext(cs.slice(cs.indexOf('function _concAnticipoMovimiento'), cs.indexOf('function _concDatosAnticipo')), G2);
+  return G2._concAnticipoMovimiento({id:cid, nombre:nombre}, {id:id, monto:monto, cuenta:cuenta, fecha:'2026-09-23'});
+
 }
 
 // ── El dinero cambia de sitio, no desaparece ────────────────────────────────

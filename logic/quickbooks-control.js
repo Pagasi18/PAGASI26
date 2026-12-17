@@ -78,12 +78,18 @@ function qbControlVincularFacturas(asientos, documentos){
 }
 
 // Una sede puede tener dos anticipos idénticos. Se conservan ambos si tienen
-// su vínculo. Separa solo el movimiento sin anticipo que coincide con otro
-// respaldado en la misma sede, fecha, dirección, cuenta e importe.
+// su vínculo. Un anticipo anulado siempre se aparta, incluso si se corrigió
+// el monto. Cuando falta la ficha, solo se infiere una coincidencia con respaldo.
 function qbControlConciliarAnticipos(movs, sedes, periodo){
+  var bajas = new Map(), anulados = [];
   var enlaces = new Map(), respaldados = new Map(), candidatos = [], separados = [], revisar = [];
   (sedes || []).forEach(function(c){
-    if(!c || !c.id || c.eliminado || !Array.isArray(c.anticipos)) return;
+    if(!c || !c.id || !Array.isArray(c.anticipos)) return;
+    c.anticipos.forEach(function(a){
+      if(!a || !a.id || !(a.eliminado || a.anulado)) return;
+      bajas.set(String(a.movimientoId || 'MOV-ANT-'+a.id), {sede:c.id, anticipo:a});
+    });
+    if(c.eliminado) return;
     var activos = new Map();
     c.anticipos.forEach(function(a){
       if(!a || !a.id || a.eliminado || a.anulado) return;
@@ -110,6 +116,7 @@ function qbControlConciliarAnticipos(movs, sedes, periodo){
     }else if(String(m.id)==='MOV-ANT-'+m.anticipoId) candidatos.push({mov:m, clave:clave});
   });
   var fuera = new Set();
+  // Mantener la comparación por pares para recordar números ya descargados.
   candidatos.forEach(function(x){
     var grupo = respaldados.get(x.clave);
     if(!grupo) return;
@@ -126,7 +133,16 @@ function qbControlConciliarAnticipos(movs, sedes, periodo){
     fuera.add(x.mov);
     separados.push({movimiento:x.mov, vinculado:otro});
   });
-  return { movimientos:(movs || []).filter(function(m){ return !fuera.has(m); }), separados:separados, revisar:revisar };
+  (movs || []).forEach(function(m){
+    if(!m || fuera.has(m) || m.eliminado || m.anulado || m.tipoOperacion !== 'anticipo_concesionario' ||
+        String(m.fecha || '').slice(0,7) !== periodo) return;
+    var baja = bajas.get(String(m.id));
+    if(!baja || (m.concesionarioId && m.concesionarioId !== baja.sede) ||
+       (m.anticipoId && m.anticipoId !== baja.anticipo.id)) return;
+    fuera.add(m);
+    anulados.push({movimiento:m, anticipo:baja.anticipo});
+  });
+  return { anulados:anulados, movimientos:(movs || []).filter(function(m){ return !fuera.has(m); }), separados:separados, revisar:revisar };
 }
 function _qbcNumeroTransferencia(id){ return 'CO-' + String(id || '').replace(/^MOV-(ANT-)?/, '').slice(-14); }
 
@@ -338,7 +354,7 @@ function _qbcDatos(D){
     if(asiento) (asiento.numerosAnteriores ||= []).push(_qbcNumeroTransferencia(par.movimiento.id));
   });
   var todos = am.concat(co);
-  return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, separados:cruce.separados, revisar:cruce.revisar, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };
+  return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, separados:cruce.separados, revisar:cruce.revisar, anulados:cruce.anulados, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };
 }
 function qbControlHtml(D){
   if(!qbControlActivo()) return '';
@@ -360,8 +376,14 @@ function qbControlHtml(D){
       ' · ' + _qbcNumeroTransferencia(m.id) + ' sin anticipo vinculado. Coincide en referencia ' + m.referencia + ' con ' + _qbcNumeroTransferencia(par.vinculado.id) +
       '. Si ya descargaste uno, «Solo lo nuevo» no lo repite. Revisa las importaciones anteriores en QuickBooks.');
   });
-  if(X.revisar.length || X.separados.length){
-    var porRevisar = X.revisar.concat(X.separados);
+  X.anulados.forEach(function(par){
+    var m = par.movimiento;
+    avisos.push('Anticipo anulado con movimiento activo fuera del CSV · '+_qbcConcDe(m)+' · '+_qbcDMY(m.fecha)+
+      ' · '+f(m.monto)+' · '+_qbcNumeroTransferencia(m.id)+' · ref. '+(m.referencia || 'faltante')+
+      ' · '+m.cuentaOrigen+' → '+m.cuentaDestino+'. Revisa el comprobante y el diario importado.');
+  });
+  if(X.revisar.length || X.separados.length || X.anulados.length){
+    var porRevisar = X.revisar.concat(X.separados,X.anulados);
     avisos.unshift('Se separaron ' + porRevisar.length + ' movimiento(s) sin anticipo vinculado por ' +
       f(_qbcR2(porRevisar.reduce(function(total,par){ return total + _qbcR2(par.movimiento.monto); },0))) +
       '. Permanecen en Cuentas. No se modificó QuickBooks.');

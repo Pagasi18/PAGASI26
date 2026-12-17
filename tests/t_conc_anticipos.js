@@ -16,18 +16,19 @@ function entorno(movs){
   const G={ console:{log(){},warn(){}}, Math, parseFloat, String, Number, Array, Object, Date, isNaN,
     S:{ movimientos: movs||[], concesionarios:[], currentUser:{nombre:'Adam'} },
     hoyLocalISO:()=>'2026-09-23', fmt:n=>'$'+(parseFloat(n)||0).toFixed(2),
-    DB:{ guardados:[], saveMovimiento(m){ this.guardados.push(m); } }, window:{} };
+    CUENTA_ANTICIPOS:'Anticipos en concesionarios', _cuentasBanc:[{nombre:'Binance 26'}],DB:{ guardados:[], saveMovimiento(m){ this.guardados.push(m); } }, window:{} };
   G.window=G; vm.createContext(G);
-  vm.runInContext(cs.slice(cs.indexOf('function _concAnticiposSinMovimiento'), cs.indexOf('function _concDelAnticipo')), G);
+  vm.runInContext(cs.slice(cs.indexOf('function _concAnticiposSinMovimiento'), cs.indexOf('async function _concDelAnticipo')), G);
   return G;
 }
 
 // ── El anticipo sale de la cuenta ───────────────────────────────────────────
 let G=entorno([]);
-let id=G._concAnticipoMovimiento({id:'C1',nombre:'EMPIRE Bello Monte'},
-  {id:'ANT-1', monto:4012, cuenta:'Binance 26', fecha:'2026-09-23', ref:'2020'});
-let mov=G.S.movimientos[0];
-ok('registrar un anticipo crea su movimiento', G.S.movimientos.length===1 && id==='MOV-ANT-ANT-1');
+const alta=G._concPlanAnticipo({id:'C1',nombre:'EMPIRE Bello Monte'},null,
+  {operacion:'alta',id:'ANT-1',datos:{monto:4012, cuenta:'Binance 26', fecha:'2026-09-23', ref:'2020'}},
+  [],{uid:'u',nombre:'Adam'},new Date().toISOString());
+let mov=alta.movimiento;
+ok('registrar un anticipo crea su movimiento', alta.anticipo.movimientoId===mov.id && mov.id==='MOV-ANT-ANT-1');
 // 23-sep-2026, Adam otra vez, y tenía razón: "los anticipos aparecen como un egreso de
 // la cuenta, pero en realidad siguen siendo un activo de pagasi". El dinero sale del
 // banco —eso es cierto— pero no se pierde: queda en poder del concesionario y sigue
@@ -37,7 +38,7 @@ ok('...sale del banco', mov.cuentaOrigen==='Binance 26');
 ok('...pero no se pierde: entra a la cuenta donde el dinero espera',
   mov.tipo==='transferencia' && mov.cuentaDestino==='Anticipos en concesionarios');
 ok('...por el monto del anticipo', mov.monto===4012);
-ok('...y se guarda en la base', G.DB.guardados.length===1);
+ok('...sin adelantar el saldo ni escribir fuera de la transacción', G.S.movimientos.length===0 && G.DB.guardados.length===0);
 ok('...dice a qué sede fue', /EMPIRE Bello Monte/.test(mov.concepto) && mov.concesionarioId==='C1');
 ok('...y queda atado al anticipo, para poder deshacerlo', mov.anticipoId==='ANT-1');
 ok('no es un gasto, es plata adelantada: no infla los egresos del mes',
@@ -45,8 +46,7 @@ ok('no es un gasto, es plata adelantada: no infla los egresos del mes',
 
 // Un anticipo negativo es una devolución de la sede: el dinero ENTRA
 G=entorno([]);
-G._concAnticipoMovimiento({id:'C1',nombre:'TORO'}, {id:'ANT-2', monto:-500, cuenta:'Binance 26', fecha:'2026-09-23'});
-mov=G.S.movimientos[0];
+mov=G._concAnticipoMovimiento({id:'C1',nombre:'TORO'}, {id:'ANT-2', monto:-500, cuenta:'Binance 26', fecha:'2026-09-23'});
 ok('una devolución de la sede vuelve al banco',
   mov.tipo==='transferencia' && mov.cuentaDestino==='Binance 26' && mov.cuentaOrigen==='Anticipos en concesionarios');
 ok('...por el monto en positivo', mov.monto===500);
@@ -55,18 +55,19 @@ ok('...y se llama por su nombre', /Devolución de anticipo/.test(mov.concepto));
 // Cero no mueve nada
 G=entorno([]);
 ok('un anticipo de cero no crea movimiento',
-  G._concAnticipoMovimiento({id:'C1'}, {id:'ANT-3', monto:0, cuenta:'Binance 26'})==='' && G.S.movimientos.length===0);
+  G._concAnticipoMovimiento({id:'C1'}, {id:'ANT-3', monto:0, cuenta:'Binance 26'})===null && G.S.movimientos.length===0);
 
 // ── Anular el anticipo devuelve la plata ────────────────────────────────────
-G=entorno([{id:'MOV-ANT-ANT-9', tipo:'retiro', monto:1000, cuentaOrigen:'Binance 26'}]);
-G._concAnticipoMovimientoAnular({id:'ANT-9', movimientoId:'MOV-ANT-ANT-9'});
-ok('al eliminar el anticipo, su movimiento deja de contar', G.S.movimientos[0].eliminado===true);
+const solicitud={operacion:'anular',id:alta.anticipo.id,anterior:alta.anticipo,motivo:'Corrección'};
+const cancelar=m=>G._concPlanAnticipo({id:'C1',anticipos:alta.anticipos},m,solicitud,[],
+  {uid:'u',nombre:'Adam'},new Date().toISOString());
+const baja=cancelar(alta.movimiento);
+ok('al eliminar el anticipo, se anulan ambos', baja.movimiento.eliminado && baja.anticipo.eliminado);
 ok('...pero no se borra: queda el rastro de quién y cuándo',
-  !!G.S.movimientos[0].eliminadoEn && G.S.movimientos[0].eliminadoPor==='Adam');
-ok('...y se guarda el cambio', G.DB.guardados.length===1);
-G=entorno([]);
-ok('anular un anticipo sin movimiento no revienta',
-  (function(){ try{ G._concAnticipoMovimientoAnular({id:'ANT-X'}); return true; }catch(e){ return false; } })());
+  !!baja.movimiento.eliminadoEn && baja.movimiento.eliminadoPor==='Adam' && baja.anticipo.eliminadoRazon==='Corrección');
+ok('...los originales siguen intactos hasta confirmar', !alta.anticipo.eliminado && !alta.movimiento.eliminado);
+require('node:assert').throws(()=>cancelar(null),/conciliación/);
+require('node:assert').throws(()=>cancelar({...alta.movimiento,monto:1}),/conciliación/);
 
 // ── Los que quedaron sueltos se avisan, no se callan ───────────────────────
 G=entorno([{id:'MOV-ANT-ANT-1', tipo:'retiro', monto:4012}]);

@@ -38,6 +38,15 @@ const movs=[{id:'MOV-ANT-1',tipoOperacion:'anticipo_concesionario',monto:1500,cu
   const conciliar = (as,ms)=>Q.qbControlConciliarAnticipos(ms,[{id:'sede',anticipos:as}],'2026-11');
   const ms=[mov(1),mov(2),{...mov(3),monto:5000},{...mov(4),cuentaOrigen:'Otro'},{...mov(5),concesionarioId:'otra'},{...mov(6),tipoOperacion:'compra_moto'}];
   const cruce=conciliar([anticipo(2)],ms);
+  const historico = [{...anticipo(1),eliminado:true},anticipo(2),{...anticipo(3),anulado:true}];
+  const cruceBajas = conciliar(historico,[mov(1),mov(2),{...mov(3),monto:1},ms[5]]);
+  ok('07 aparta la baja sin reemplazo y la baja con reemplazo una sola vez, conserva compra directa y anticipo real',
+    cruceBajas.movimientos.length===2 && cruceBajas.movimientos[0].id===mov(2).id && cruceBajas.movimientos[1]===ms[5] &&
+    cruceBajas.anulados.length===1 && cruceBajas.anulados[0].movimiento.id===mov(3).id && cruceBajas.separados.length===1);
+  const casos = Array.from({length:19},(_,i)=>({...anticipo(i),eliminado:true}));
+  const corte = conciliar(casos,casos.map((a,i)=>({...mov(i),monto:100+i})));
+  ok('07 aparta las 19 salidas de bajas sin tocar movimientos históricos',corte.movimientos.length===0 &&
+    corte.anulados.length===19 && corte.anulados.every(x=>!x.movimiento.eliminado));
   const diferente=conciliar([anticipo(2)],[mov(2),{...mov(1),referencia:'0002'}]);
   ok('07 mantiene aparte para conciliación los movimientos sin vínculo de otra referencia o sin referencia',diferente.movimientos.length===1 && diferente.revisar.length===1 && diferente.separados.length===0 && diferente.revisar[0].movimiento.referencia==='0002' && conciliar([anticipo(2)],[mov(2),{...mov(1),referencia:''}]).revisar.length===1);
   const noviembre=conciliar([anticipo(2)],[{...mov(1),referencia:'3795'},{...mov(2),referencia:'00352'}]);

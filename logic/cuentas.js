@@ -529,6 +529,10 @@ function anularMovimiento(id, cuenta){
   }
   var idx = (S.movimientos||[]).findIndex(function(m){return m.id===id;});
   if(idx<0) return;
+  if(S.movimientos[idx].tipoOperacion === 'anticipo_concesionario'){
+    toast('Anula el anticipo desde Concesionarios. Si ya figura anulado, concilia la salida con Contabilidad.','warn');
+    return;
+  }
   var m = S.movimientos[idx];
   if(m.eliminado){ toast('Este movimiento ya fue anulado','error'); return; }
 
@@ -555,6 +559,10 @@ function confirmarAnulacion(id, cuenta){
   if(!razon.trim()){ toast('La razón de anulación es obligatoria','error'); return; }
   var idx = (S.movimientos||[]).findIndex(function(m){return m.id===id;});
   if(idx<0){ closeM(); return; }
+  if(S.movimientos[idx].tipoOperacion === 'anticipo_concesionario'){
+    toast('Anula el anticipo desde Concesionarios. Si ya figura anulado, concilia la salida con Contabilidad.','warn');
+    return;
+  }
   Object.assign(S.movimientos[idx], {
     eliminado: true,
     eliminadoPor: (S.currentUser&&S.currentUser.nombre)||'Admin',
