@@ -77,6 +77,45 @@ function qbControlVincularFacturas(asientos, documentos){
   });
 }
 
+// Una sede puede tener dos anticipos idénticos. Se conservan ambos si tienen
+// su vínculo. Separa solo el movimiento sin anticipo que coincide con otro
+// respaldado en la misma sede, fecha, dirección, cuenta e importe.
+function qbControlConciliarAnticipos(movs, sedes, periodo){
+  var enlaces = new Map(), respaldados = new Map(), candidatos = [], separados = [];
+  (sedes || []).forEach(function(c){
+    if(!c || !c.id || c.eliminado || !Array.isArray(c.anticipos)) return;
+    var activos = new Map();
+    c.anticipos.forEach(function(a){
+      if(!a || !a.id || a.eliminado || a.anulado) return;
+      activos.set(String(a.movimientoId || 'MOV-ANT-' + a.id), a);
+    });
+    enlaces.set(String(c.id), activos);
+  });
+  (movs || []).forEach(function(m){
+    if(!m || m.eliminado || m.anulado || m.tipoOperacion !== 'anticipo_concesionario' ||
+       !m.id || !m.anticipoId || !m.concesionarioId || String(m.fecha || '').slice(0,7)!==periodo ||
+       !m.cuentaOrigen || !m.cuentaDestino || !(_qbcR2(m.monto)>0)) return;
+    var activos = enlaces.get(String(m.concesionarioId));
+    if(!activos) return;
+    var clave = JSON.stringify([m.concesionarioId,m.fecha,_qbcNorm(m.cuentaOrigen),_qbcNorm(m.cuentaDestino),_qbcR2(m.monto)]);
+    var a = activos.get(String(m.id));
+    if(a){
+      var cuenta = a.monto < 0 ? m.cuentaDestino : m.cuentaOrigen;
+      if(String(a.id)===String(m.anticipoId) && a.fecha===m.fecha && _qbcR2(Math.abs(a.monto))===_qbcR2(m.monto)
+          && _qbcNorm(a.cuenta || a.metodo)===_qbcNorm(cuenta)) respaldados.set(clave,m);
+    }else if(String(m.id)==='MOV-ANT-'+m.anticipoId) candidatos.push({mov:m, clave:clave});
+  });
+  var fuera = new Set();
+  candidatos.forEach(function(x){
+    var otro = respaldados.get(x.clave);
+    if(!otro) return;
+    fuera.add(x.mov);
+    separados.push({movimiento:x.mov, vinculado:otro});
+  });
+  return { movimientos:(movs || []).filter(function(m){ return !fuera.has(m); }), separados:separados };
+}
+function _qbcNumeroTransferencia(id){ return 'CO-' + String(id || '').replace(/^MOV-(ANT-)?/, '').slice(-14); }
+
 // Los asientos de las transferencias a concesionarios del mes. movs = movimientos de Cuentas.
 // concDe(mov) = nombre del concesionario de ese movimiento ('' si no se sabe). cuentaAnticipos = la cuenta puente.
 function qbControlConcesionarios(movs, periodo, concDe, cuentaAnticipos){
@@ -105,7 +144,7 @@ function _qbcAsientoConcesionario(datos, cartera){
   if(referencia) descBanco += ' REF. ' + referencia;
   var lCart = { cuenta: cartera, debe: devolucion ? '' : monto, haber: devolucion ? monto : '', desc: 'CARTERA DE FINANCIAMIENTO', nombre: nombre };
   var lBanco = { cuenta: banco.cuenta, debe: devolucion ? monto : '', haber: devolucion ? '' : monto, desc: descBanco, nombre: '' };
-  return { tipo: 'concesionario', fecha: String(fecha || '').slice(0, 10), nro: 'CO-' + String(id || '').replace(/^MOV-(ANT-)?/, '').slice(-14),
+  return { tipo: 'concesionario', fecha: String(fecha || '').slice(0, 10), nro: _qbcNumeroTransferencia(id),
     monto: monto, cuentaOk: banco.ok, nombre: nombre, devolucion: devolucion, lineas: devolucion ? [lBanco, lCart] : [lCart, lBanco] };
 }
 
@@ -274,9 +313,10 @@ function _qbcAmortizacion(F){
 function _qbcDatos(D){
   D = D || (typeof _qbCalcular === 'function' ? _qbCalcular() : null); if(!D) return null;
   var am = _qbcAmortizacion(D.facturas);
-  var co = qbControlConcesionarios((typeof S !== 'undefined' && S.movimientos) || [], D.st.periodo, _qbcConcDe, (typeof CUENTA_ANTICIPOS !== 'undefined') ? CUENTA_ANTICIPOS : '');
+  var cruce = qbControlConciliarAnticipos(typeof S !== 'undefined' && S.movimientos, typeof S !== 'undefined' && S.concesionarios, D.st.periodo);
+  var co = qbControlConcesionarios(cruce.movimientos, D.st.periodo, _qbcConcDe, (typeof CUENTA_ANTICIPOS !== 'undefined') ? CUENTA_ANTICIPOS : '');
   var todos = am.concat(co);
-  return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };
+  return { periodo: D.st.periodo, asientos: todos, amortizacion: am, concesionarios: co, separados:cruce.separados, tot: qbControlTotales(todos), filas: qbControlFilas(todos) };
 }
 function qbControlHtml(D){
   if(!qbControlActivo()) return '';
@@ -284,6 +324,12 @@ function qbControlHtml(D){
   var t = X.tot, f = (typeof fmt === 'function') ? fmt : function(n){ return n; }, esc = (typeof _lbEsc === 'function') ? _lbEsc : function(x){ return String(x); };
   var td = 'padding:5px 8px;border:1px solid var(--rim2)', th = 'padding:7px 8px;border:1px solid var(--rim);background:var(--gs);font-size:10px;text-align:left';
   var avisos = [];
+  X.separados.forEach(function(par){
+    var m = par.movimiento;
+    avisos.push('Fuera del CSV por posible duplicado · ' + _qbcConcDe(m) + ' · ' + _qbcDMY(m.fecha) + ' · ' + f(m.monto) +
+      ' · ' + _qbcNumeroTransferencia(m.id) + ' sin anticipo vinculado. Se incluye ' + _qbcNumeroTransferencia(par.vinculado.id) +
+      '. Revisa Cuentas y cualquier importación anterior en QuickBooks.');
+  });
   if(t.sinNumero) avisos.push(t.sinNumero + ' cobro(s) todavía sin N° de factura: su asiento sale con el número del cobro. Numéralos antes de bajar el archivo.');
   if(t.sinCuenta) avisos.push(t.sinCuenta + ' asiento(s) con una cuenta de banco que no está en la plantilla del contador: salen con el nombre de la cuenta del sistema.');
   if(t.sinNombre) avisos.push(t.sinNombre + ' asiento(s) sin nombre de cliente o de concesionario.');
@@ -441,4 +487,4 @@ function qbControlMarcar(){
   }).catch(function(e){ toast('No se pudo marcar: ' + (e && e.message), 'error'); });
 }
 
-if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlAmortizacion: qbControlAmortizacion, qbControlVincularFacturas:qbControlVincularFacturas, qbControlConcesionarios: qbControlConcesionarios, qbControlAnticiposReporte: qbControlAnticiposReporte, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias, qbControlReservarAmortizacion: qbControlReservarAmortizacion };
+if(typeof module !== 'undefined' && module.exports) module.exports = { qbControlConciliarAnticipos:qbControlConciliarAnticipos, qbControlAmortizacion: qbControlAmortizacion, qbControlVincularFacturas:qbControlVincularFacturas, qbControlConcesionarios: qbControlConcesionarios, qbControlAnticiposReporte: qbControlAnticiposReporte, qbControlFilas: qbControlFilas, qbControlTotales: qbControlTotales, qbcCuentaBanco: qbcCuentaBanco, QBC_ENC: QBC_ENC, QBC_ARCHIVOS: QBC_ARCHIVOS, QBC_CUENTA_CARTERA: QBC_CUENTA_CARTERA, qbControlNuevos: qbControlNuevos, qbControlCambiados: qbControlCambiados, qbControlNumerosInvalidos: qbControlNumerosInvalidos, qbControlReservarTransferencias: qbControlReservarTransferencias, qbControlReservarAmortizacion: qbControlReservarAmortizacion };

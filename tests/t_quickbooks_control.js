@@ -32,6 +32,15 @@ const movs=[{id:'MOV-ANT-1',tipoOperacion:'anticipo_concesionario',monto:1500,cu
   {id:'MOV-5',tipoOperacion:'anticipo_concesionario',monto:99,cuentaOrigen:'Binance 26',fecha:'2026-11-01'},
   {id:'MOV-6',tipoOperacion:'anticipo_concesionario',monto:50,cuentaOrigen:'Binance 26',fecha:'2026-10-02',eliminado:true},
   {id:'MOV-7',tipoOperacion:'compra_moto',monto:300,cuentaOrigen:'Inicial en concesionario',fecha:'2026-10-12'}];
+{
+  const anticipo = n=>({id:'ANT-'+n, movimientoId:'MOV-ANT-ANT-'+n, fecha:'2026-11-09', monto:7000, cuenta:'Binance 26'});
+  const mov = n=>({...movs[0],id:anticipo(n).movimientoId,anticipoId:anticipo(n).id,concesionarioId:'sede',fecha:'2026-11-09',monto:7000});
+  const conciliar = (as,ms)=>Q.qbControlConciliarAnticipos(ms,[{id:'sede',anticipos:as}],'2026-11');
+  const ms=[mov(1),mov(2),{...mov(3),monto:5000},{...mov(4),cuentaOrigen:'Otro'},{...mov(5),concesionarioId:'otra'},{...mov(6),tipoOperacion:'compra_moto'}];
+  const cruce=conciliar([anticipo(2)],ms);
+  ok('07 aparta solo el movimiento sin vínculo y conserva el segundo con su comprobante',cruce.movimientos.length===5 && cruce.movimientos[0]===ms[1] && cruce.separados.length===1 && cruce.separados[0].movimiento===ms[0] && cruce.separados[0].vinculado===ms[1]);
+  ok('07 preserva dos anticipos reales de igual importe y fecha y no infiere duplicados sin sede cargada',conciliar([anticipo(1),anticipo(2)],ms).movimientos.length===6 && conciliar([],ms).movimientos.length===6 && ms.length===6);
+}
 const co=Q.qbControlConcesionarios(movs,'2026-10',m=>({'MOV-ANT-1':'EMPIRE BELLO MONTE','MOV-ANT-2':'HAOJIN','MOV-3':'MOTOS TORO SABANA GRANDE'})[m.id]||'', 'Anticipos en concesionarios');
 ok('concesionarios: anticipos y compras pagadas desde un banco; no la compra pagada con anticipo (ya salió), ni la inicial que se quedó el concesionario, ni otro mes, ni lo eliminado', co.length===3 && co.map(a=>a.monto).join()==='1000,200,1500');
 const e1=co.find(a=>a.monto===1500);
