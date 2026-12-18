@@ -134,6 +134,7 @@ function _zipStore(files){
 }
 
 function xlsxEscribir(nombre, hojas){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','exportar')) return false;
   var blob = new Blob(_zipStore(xlsxArchivos(hojas)), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   var url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = /\.xlsx$/i.test(nombre) ? nombre : nombre + '.xlsx';

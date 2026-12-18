@@ -1,5 +1,6 @@
 // Pagasi module: dash
 PG.dash = function(){
+  if(typeof Acceso26!=='undefined' && Acceso26.restringido()) return Acceso26.dashboard(S.currentUser,S.concesionarioActivo);
   // Los empleados ven un dashboard especializado
   if(isEmpleadoRole()) return empleadoDashHTML();
 

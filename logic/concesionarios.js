@@ -38,7 +38,7 @@ function _concPasaFiltro(item){
 
   // 1) Si hay un concesionario activo en el switcher → filtrar por ese
   if(activo){
-    return item.concesionarioId === activo;
+    return (!asignados.length || asignados.includes(activo)) && item.concesionarioId === activo;
   }
   // 2) Sin activo y admin total → ve todo (incluyendo sin asignar)
   if(esAdminTotal){

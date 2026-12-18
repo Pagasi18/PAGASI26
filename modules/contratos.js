@@ -1,7 +1,7 @@
 // Pagasi module: contratos
 PG.contratos = function(){
   var soloSede = isVendedorConcesionarioRole();
-  var creditos = soloSede ? _contratosDeSede() : S.creds;
+  var creditos = soloSede ? _contratosDeSede() : (typeof Acceso26!=='undefined' && S.currentUser && !isAdminUser() ? Acceso26.datos(S.currentUser,S.creds,'contratos') : S.creds);
   var credsActivos = creditos.filter(function(c){return !c.eliminado && c.estado!=='cancelado' && c.estado!=='recuperado' && c.estado!=='recuperada';});
   var credsArchivados = creditos.filter(function(c){return !c.eliminado && (c.estado==='cancelado' || c.estado==='recuperado' || c.estado==='recuperada');});
 

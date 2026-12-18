@@ -263,7 +263,7 @@ service cloud.firestore {
     // == Usuarios ==
     // Campos de la ficha que dan acceso o dinero: solo los pone un admin.
     function camposDeAcceso() {
-      return ['rol','permisos','concesionarios','comisiones','suspendido','eliminado','isDemo','demoExpira','demoHoras'];
+      return ['rol','permisos','accesoPanel','concesionarios','comisiones','suspendido','eliminado','isDemo','demoExpira','demoHoras'];
     }
     // Crear la ficha propia SOLO al aceptar una invitacion valida (el email del
     // doc debe coincidir con el de la cuenta, y debe existir una invitacion
@@ -290,7 +290,8 @@ service cloud.firestore {
              && get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteToken)).data.get('usado', false) != true
              && request.resource.data.rol == get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteToken)).data.rol
              && request.resource.data.permisos == get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteToken)).data.get('permisos', [])
-             && !request.resource.data.keys().hasAny(camposDeAcceso().removeAll(['rol','permisos'])) );
+             && request.resource.data.get('concesionarios', []) == get(/databases/$(database)/documents/invitaciones/$(request.resource.data.inviteToken)).data.get('concesionarios', [])
+             && !request.resource.data.keys().hasAny(camposDeAcceso().removeAll(['rol','permisos','concesionarios'])) );
       // Editar la ficha propia (perfil, ultimo acceso), pero SIN tocar nada que dé
       // acceso: antes solo el rol estaba protegido y cada uno podia darse permisos,
       // sedes o comisiones, o quitarse la suspension (punto 2).
@@ -329,6 +330,25 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.get('permisos', []);
     }
     function permiso(p) { return esStaff() && permisos().hasAny([p]); }
+    // Las restricciones individuales se suman a las condiciones de cada operación.
+    // Solo administración escribe accesoPanel. Los permisos antiguos siguen vigentes por defecto.
+    function panelAccion(clave, anterior) {
+      return rolDe() in ['Administrador','admin']
+        || fichaUsuario().get('accesoPanel',{}).get('acciones',{}).get(clave,anterior) == true;
+    }
+    function panelCambio(modulo, anterior) {
+      return (cambiaAnulacion() || (modulo == 'creditos' && resource.data.get('estado','') != 'cancelado' && request.resource.data.get('estado','') == 'cancelado'))
+        ? panelAccion(modulo + '_eliminar', fichaUsuario().get('accesoPanel',{}).get('version',0) != 1 ? anterior : permisos().hasAny(['perm_delete']))
+        : panelAccion(modulo + '_editar', true);
+    }
+    function panelEspecial(clave) {
+      return rolDe() in ['Administrador','admin']
+        || fichaUsuario().get('accesoPanel',{}).get('especiales',{}).get(clave,true) == true;
+    }
+    function panelSeriales() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['vin','serialMotor','serialChasis'])
+        || panelEspecial('seriales');
+    }
     function puedeAnular() { return esAdmin() || permiso('perm_delete'); }
     // Editar el dinero de un pago ya registrado (monto, fecha, cuenta, a que credito va) es
     // cosa de administradores (Adam, 28-sep-2026). El resto del staff lo registra, lo
@@ -547,8 +567,8 @@ service cloud.firestore {
     match /clientes/{id} {
       allow get:    if esInterno() || (esVendConc() && (resource == null || deMiSede())) || esClienteDe(id);
       allow list:   if esInterno() || (esVendConc() && deMiSede());
-      allow create: if esInterno() || (esVendConc() && nuevoDeMiSede()) || esLeadWeb(id);
-      allow update: if esInterno() || (esVendConc() && deMiSede() && nuevoDeMiSede()) || esLeadWebEditando();
+      allow create: if ((esInterno() || (esVendConc() && nuevoDeMiSede())) && panelAccion('clientes_crear',true)) || esLeadWeb(id);
+      allow update: if ((esInterno() || (esVendConc() && deMiSede() && nuevoDeMiSede())) && panelCambio('clientes',true)) || esLeadWebEditando();
       allow delete: if esAdmin();
     }
     // Una solicitud web por sesion anonima (27-sep-2026). El marcador se crea en el MISMO
@@ -628,6 +648,32 @@ service cloud.firestore {
         && (!resource.data.get('motoCreadaEnSolicitud', false)
           || !campos.hasAny(['ini','fin','precioBaseReal','precio','concesionarioId']) || compraConcuerda(id, c, d));
     }
+    // Corrección individual desde la solicitud. Se comprueban ambos vínculos
+    // antes y después de la transacción, incluso si la pantalla quedó abierta.
+    function usaSerialesSede() {
+      let permisos = fichaUsuario().get('permisos', []);
+      return rolDe() == 'Empleado' && 'perm_seriales_sede' in permisos && !('motos' in permisos)
+        && request.resource.data.diff(resource.data).affectedKeys().hasAny(['vin','serialMotor','serialChasis']);
+    }
+    function serialesDeVenta(cid, mid) {
+      let rutaC = /databases/$(database)/documents/creditos/$(cid);
+      let rutaM = /databases/$(database)/documents/motos/$(mid);
+      let c = get(rutaC).data;
+      let m = get(rutaM).data;
+      let n = getAfter(rutaC).data;
+      let moto = getAfter(rutaM).data;
+      let sede = c.concesionarioId;
+      let campos = request.resource.data.diff(resource.data).affectedKeys();
+      return 'creditos' in fichaUsuario().get('permisos', []) && sede != '' && sede in misSedes()
+        && m.concesionarioId == sede && moto.concesionarioId == sede && n.concesionarioId == sede
+        && c.estado in ['activo','mora','pendiente_revision'] && n.estado == c.estado
+        && !c.get('eliminado', false) && !n.get('eliminado', false) && !m.get('eliminado', false) && !moto.get('eliminado', false)
+        && !c.get('contratoFirmado', false) && !n.get('contratoFirmado', false)
+        && string(c.motoId) == mid && string(n.motoId) == mid && m.creditoId == cid && moto.creditoId == cid
+        && (!campos.hasAny(['vin']) || (n.vin != '' && n.vin == moto.vin))
+        && (!campos.hasAny(['serialMotor']) || (n.serialMotor != '' && n.serialMotor == moto.serialMotor))
+        && (!campos.hasAny(['serialChasis']) || (n.serialChasis != '' && n.serialChasis == moto.serialChasis));
+    }
     function edicionDeVenta(id) {
       let c = request.resource.data;
       let campos = c.diff(resource.data).affectedKeys();
@@ -640,27 +686,33 @@ service cloud.firestore {
     }
     match /creditos/{id}          { allow get: if esInterno() || (esVendConc() && (resource == null || deMiSede())) || esClienteDe(resource.data.clienteId);
                                     allow list: if esInterno() || (esVendConc() && deMiSede()) || esClienteDe(resource.data.clienteId);
-                                    allow create: if esInterno() || (esVendConc() && nuevoDeMiSede() && request.resource.data.estado == 'pendiente_revision');
-                                    allow update: if esStaff() && (rolDe() == 'Vendedor Concesionario'
+                                    allow create: if (esInterno() || (esVendConc() && nuevoDeMiSede() && request.resource.data.estado == 'pendiente_revision'))
+                                      && panelAccion('creditos_crear',true);
+                                    allow update: if esStaff() && panelSeriales()
+                                      && (resource.data.get('estado','') == 'pendiente_revision' && request.resource.data.get('estado','') != 'pendiente_revision'
+                                        ? panelEspecial('aprobar') : panelCambio('creditos',true))
+                                      && (rolDe() == 'Vendedor Concesionario'
                                       ? (deMiSede() && nuevoDeMiSede() && resource.data.estado == 'pendiente_revision'
                                          && request.resource.data.estado == 'pendiente_revision')
-                                      : edicionDeVenta(id));
+                                      : (edicionDeVenta(id) && (!usaSerialesSede() || serialesDeVenta(id, string(resource.data.motoId)))));
                                     allow delete: if esAdmin(); }
     function pagoReservadoPorImprenta(id) {
       let p = /databases/$(database)/documents/imprentaAutoPagos/$(id);
       return exists(p) && get(p).data.get('reservado', false);
     }
-    match /pagos/{id}             { allow read: if esInterno() || esMiCredito(resource.data.cred); allow create: if esInterno() && !pagoReservadoPorImprenta(id);
+    match /pagos/{id}             { allow read: if esInterno() || esMiCredito(resource.data.cred); allow create: if esInterno() && panelAccion('pagos_crear',true) && !pagoReservadoPorImprenta(id);
                                     allow update: if esInterno() && (!cambiaAnulacion() || puedeAnular()) && (!cambiaDineroPago() || esAdmin())
                                       && (!pagoReservadoPorImprenta(id) || !request.resource.data.diff(resource.data).affectedKeys()
-                                            .hasAny(['monto', 'moneda', 'montoBs', 'tasaBs', 'tasaMoneda', 'fecha', 'estado', 'eliminado', 'cred', 'creditoId', 'metodo', 'cuenta', 'referencia']));
+                                            .hasAny(['monto', 'moneda', 'montoBs', 'tasaBs', 'tasaMoneda', 'fecha', 'estado', 'eliminado', 'cred', 'creditoId', 'metodo', 'cuenta', 'referencia']))
+                                      && panelCambio('pagos',true);
                                     allow delete: if esAdmin() && !pagoReservadoPorImprenta(id); }
     // Borrar o restaurar una moto mueve su compra: mismo permiso que anular un gasto
     match /motos/{id}             { allow get: if esInterno() || (esVendConc() && (resource == null || deMiSede()));
                                     allow list: if esInterno() || (esVendConc() && deMiSede());
-                                    allow create: if esInterno() || (esVendConc() && nuevoDeMiSede());
-                                    allow update: if (esInterno() && (!cambiaAnulacion() || puedeAnular()))
-                                                   || (esVendConc() && deMiSede() && nuevoDeMiSede() && !cambiaAnulacion());
+                                    allow create: if (esInterno() || (esVendConc() && nuevoDeMiSede())) && panelAccion('motos_crear',true);
+                                    allow update: if (esInterno() && panelSeriales() && (!cambiaAnulacion() || puedeAnular()) && panelCambio('motos',true)
+                                                     && (!usaSerialesSede() || serialesDeVenta(resource.data.creditoId, id)))
+                                                   || (esVendConc() && deMiSede() && nuevoDeMiSede() && !cambiaAnulacion() && panelSeriales() && panelAccion('motos_editar',true));
                                     allow delete: if esAdmin(); }
     match /facturas/{id}          { allow read, create, update: if esInterno(); allow delete: if esAdmin(); }
     match /cuentas/{id}           { allow read, create, update: if esInterno(); allow delete: if esAdmin(); }

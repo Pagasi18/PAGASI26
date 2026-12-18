@@ -88,8 +88,10 @@ function _aprRender(){
 // (quien tenga acceso). Una salvaguarda de sentido comun: nadie aprueba la suya, salvo
 // un administrador.
 function _aprPuedeDecidir(c){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','aprobar')) return false;
   var u = S.currentUser || {};
   if(typeof isAdminUser==='function' && isAdminUser()) return true;
+  if(typeof Acceso26==='object' && !Acceso26.deSede(u,c)){toast('Solicitud fuera de tus sedes.','error');return false;}
   var esSuya = (c.vendedorUid && u.uid && String(c.vendedorUid)===String(u.uid)) || (c.creadoPor && u.nombre && c.creadoPor===u.nombre);
   if(esSuya){ toast('Esta solicitud la hiciste tú: la tiene que aprobar otra persona','error'); return false; }
   return true;

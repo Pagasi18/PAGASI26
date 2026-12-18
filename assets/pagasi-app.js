@@ -3309,7 +3309,7 @@ const PGL={dash:'Dashboard',centro:'Centro de trabajo',clientes:'Clientes',motos
 // perm_condiciones (20-nov-2026, Adam: "necesito darle acceso a María Fernanda para que ella pueda
 // cambiar también"): deja cambiar las Condiciones del plan del Catálogo web (tasa, seguro e inicial)
 // sin ser administrador. Se marca en Usuarios → Editar permisos; las Reglas de Firestore piden lo mismo.
-const EXTRA_PERMS={perm_delete:'Permiso para eliminar', perm_condiciones:'Cambiar condiciones del plan (tasa, seguro e inicial)'};
+const EXTRA_PERMS={perm_seriales_sede:'Corregir seriales en créditos sin firmar de sus sedes', perm_delete:'Permiso para eliminar', perm_condiciones:'Cambiar condiciones del plan (tasa, seguro e inicial)'};
 function getCurrentPerms(){ return (S.currentUser&&Array.isArray(S.currentUser.permisos)) ? S.currentUser.permisos : []; }
 function isAdminUser(){ return !!(S.currentUser && S.currentUser.rol==='Administrador'); }
 // Permisos de Redes (1-nov-2026): se marcan 'redes' (Redes Ventas: Instagram y el WhatsApp de ventas) y
@@ -3422,6 +3422,10 @@ function moduloOcultoParaMi(key){
 }
 function hasModuleAccess(key){
   if(moduloOcultoParaMi(key)) return false;
+  if(typeof Acceso26!=='undefined' && Acceso26.config(S.currentUser) && !isAdminUser()){
+    if(key==='dash') return Acceso26.tablero(S.currentUser)!=='ninguno';
+    if(key==='aprobaciones') return Acceso26.especial(S.currentUser,'aprobar');
+  }
   if(isAdminUser()) return true;
   // Redes Ventas y Redes Cobranza (1-nov-2026). Un usuario de antes, sin los permisos nuevos, entra
   // como entraba: WhatsApp le abria las dos areas e Instagram solo ventas.
@@ -3488,8 +3492,9 @@ function _attachCurrentUserListener(uid){
       // Las consultas por sede se crean al entrar. Si su alcance cambia,
       // descartar también los datos y documentos abiertos de la sesión anterior.
       var eraVC = prevRol === 'Vendedor Concesionario', esVC = nuevoRol === 'Vendedor Concesionario';
-      var cambianSedes = esVC && JSON.stringify(S.currentUser.concesionarios || []) !== JSON.stringify(data.concesionarios || []);
-      if(eraVC !== esVC || cambianSedes){
+      var cambianSedes = JSON.stringify(S.currentUser.concesionarios || []) !== JSON.stringify(data.concesionarios || []);
+      var cambiaPanel=JSON.stringify(S.currentUser.accesoPanel||null)!==JSON.stringify(data.accesoPanel||null);
+      if(eraVC !== esVC || cambianSedes || cambiaPanel){
         _detachCurrentUserListener();
         location.reload();
         return;
@@ -3797,7 +3802,9 @@ function actualizarBadgeMora(soloNumero){
 function canDeleteAction(){ return isAdminUser() || getCurrentPerms().includes('perm_delete'); }
 
 // ── Pantalla de bienvenida para Vendedor ──
-function requireDeletePermission(){
+function requireDeletePermission(modulo){
+  if(modulo && typeof Acceso26!=='undefined' && Acceso26.config(S.currentUser))
+    return Acceso26.autorizado(modulo,'eliminar');
   if(canDeleteAction()) return true;
   toast('No tienes permiso para eliminar','error');
   return false;
@@ -4012,10 +4019,11 @@ function nav(p){
       if(!esRT) showSkeleton();
       setTimeout(function(){
         var _t0 = Date.now();
+        if(S.page!=='dash')return;
         $('cnt').innerHTML=fn();
         _perfAnotar('dash-html', esRT ? 'rt' : 'nav', Date.now() - _t0);
         updateBadge();
-        if(!isEmpleadoRole()){
+        if(!isEmpleadoRole() && !(typeof Acceso26!=='undefined' && Acceso26.restringido())){
           // Cada grafico se destruye y se vuelve a crear en cada redibujo. En
           // un redibujo por tiempo real: sin animacion, y sin las pasadas
           // repetidas de los 900 y 2500 ms (existen para el primer pintado,

@@ -354,11 +354,14 @@ PG.creditos = function(){
         <div style="display:flex;gap:3px;align-items:center">
         <button class="btn btn-g btn-xs" onclick="openAmort('${c.id}')" title="Ver">Ver</button>
         ${c.motoPendiente && !c.motoId && c.estado!=='cancelado' ? `<span class="bdg b-r" title="El crédito se guardó pero la moto no se creó: enlázala desde Inventario o con Reparar motos y registra su compra" style="font-size:9.5px">sin moto</span>` : ''}
-        ${!c.contratoFirmado && c.estado!=='cancelado' && c.estado!=='recuperado' && c.estado!=='recuperada' ? `<button class="btn btn-xs" onclick="confirmarContratoFirmado('${c.id}')" title="Confirmar contrato firmado" style="background:#d97706;color:#fff;border:1px solid #b45309;padding:4px 8px;font-weight:700;font-size:10.5px;border-radius:6px;cursor:pointer">Confirmar</button>` : ''}
+        ${isVendedorConcesionarioRole()
+          ? (c.estado==='pendiente_revision' && !c.contratoFirmado ? `<button class="btn btn-p btn-xs" data-id="${pgEsc(c.id)}" onclick="editarCredSinFirma(this.dataset.id)">Editar</button>` : '<span class="bdg b-b">Solo consulta</span>')
+          : `        ${!c.contratoFirmado && c.estado!=='cancelado' && c.estado!=='recuperado' && c.estado!=='recuperada' ? `<button class="btn btn-xs" onclick="confirmarContratoFirmado('${c.id}')" title="Confirmar contrato firmado" style="background:#d97706;color:#fff;border:1px solid #b45309;padding:4px 8px;font-weight:700;font-size:10.5px;border-radius:6px;cursor:pointer">Confirmar</button>` : ''}
         <button class="btn btn-p btn-xs" onclick="${!c.contratoFirmado ? `editarCredSinFirma('${c.id}')` : `openEditCred('${c.id}')`}" title="Editar">Editar</button>
         ${c.estado!=="completado"&&c.estado!=="cancelado"&&c.estado!=="recuperado"&&c.estado!=="recuperada"?`<button class="btn btn-s btn-xs" onclick="openLiquidarAnticipado('${c.id}')" title="Liquidar">Liq.</button><button class="btn btn-d btn-xs" onclick="cancelarCred('${c.id}')" title="Cancelar crédito" style="padding:4px 7px">✕</button>`:''}
         ${(c.estado==='cancelado'||c.estado==='recuperado'||c.estado==='recuperada')?`<button class="btn btn-p btn-xs" onclick="restaurarCred('${c.id}')" title="Restaurar crédito">↺</button>`:''}
         ${c.estado==='completado'?`<button class="btn btn-s btn-xs" onclick="abrirFiniquito('${c.id}')" title="Carta de finiquito y liberación de reserva de dominio (INTT)">Finiquito</button>`:''}
+`}
         </div>
       </td>
     </tr>`;}).join('')})()}

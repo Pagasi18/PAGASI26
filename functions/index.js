@@ -257,6 +257,18 @@ exports.whatsappWebhook = onRequest({ region: 'us-east1', invoker: ['webhook-gat
         return res.status(200).json(Object.assign({ ok: true }, r));
       } catch (e) { logger.error('grupo', e); return res.status(500).json({ error: 'No se pudo calcular: ' + String(e && e.message || e).slice(0, 160) }); }
     }
+    if (req.body?.accion === 'auditoriaAccesos') {
+      res.set('Cache-Control','private, no-store');
+      if (!quien.admin || quien.empresa!=='26') return res.status(403).json({error:'Solo Administración de PAGASI 26.'});
+      if (!topeEquipo(quien.uid)) return res.status(429).json({error:'Espera un minuto.'});
+      try {
+        const datos=await require('./lib/auditoria-accesos').revisarCuentas(quien,getAuth(app26),bases['26']);
+        return res.status(200).json({ok:true,...datos});
+      } catch(e) {
+        logger.warn('Revisión de cuentas no disponible',{codigo:e.code||'consulta'});
+        return res.status(503).json({error:'No fue posible contrastar las cuentas.'});
+      }
+    }
     if (req.body?.accion === 'bajaPagoReservado') {
       res.set('Cache-Control', 'private, no-store');
       if (quien.empresa !== '26' || !quien.admin) return res.status(403).json({ error:'Se requiere un administrador de PAGASI 26.' });

@@ -4,7 +4,7 @@
 // (un cargo solo suma: la cuota nunca vale menos que la pactada)
 function _montoCuotaDe(c, numero){ var base = parseFloat(c && (c.cuotaQ || c.cuota)) || 0, m = (typeof getCreditoMontoCuota === 'function') ? (parseFloat(getCreditoMontoCuota(c, numero)) || 0) : 0; return m > base ? m : base; }
 function restaurarPago(id){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('pagos')) return;
   var p=S.pagos.find(function(x){return x.id===id;});
   if(!p||!p.eliminado){toast('Pago no encontrado o no está archivado','error');return;}
   if(!confirm('¿Restaurar el pago '+p.id+' ('+p.cli+' · '+fmt(p.monto)+')?')) return;
@@ -68,6 +68,7 @@ window._seleccionarAlEntrar = _seleccionarAlEntrar;
 window._mantenerSeleccion = _mantenerSeleccion;
 
 function openAddPago(preCredId){
+  if(typeof Acceso26==='object' && !Acceso26.autorizado('pagos','crear')) return false;
   setMicon('pago');$('mtt').textContent='Registrar Pago';$('msb').textContent='Plan '+PLAN.plazo+' meses';
   $('modal-box').className='modal';
   $('mbd').innerHTML=`
@@ -391,6 +392,9 @@ function titularDetalleCredito(c){
 
 // AMORTIZACIÓN
 function openAmort(id){
+  if(typeof Acceso26==='object' && S.currentUser && !isAdminUser() && !Acceso26.deSede(S.currentUser,S.creds.find(x=>x.id===id))){
+    toast('Crédito fuera de tu alcance.','error');return;
+  }
   const c=S.creds.find(x=>x.id===id);if(!c)return;
   window._currentAmortCredId = id; // para que descargarAmortPDF sepa qué crédito exportar
   const tasaMensualAmort = parseFloat((c&&((c.plan&&c.plan.tasaMensual)||c.tasaMensual))||PLAN.tasaMensual)||0;
@@ -915,7 +919,7 @@ async function _estadoImprentaPago(p){
 }
 
 function _confirmarBajaReservada(p){
-  if(!requireDeletePermission() || !p || p.eliminado) return;
+  if(!requireDeletePermission('pagos') || !p || p.eliminado) return;
   const original=Object.assign({},p);
   const otros=(S.pagos||[]).filter(x=>x.id!==p.id && !x.eliminado && x.cred===p.cred && p.referencia &&
     x.referencia===p.referencia && x.cuenta===p.cuenta && x.fecha===p.fecha);
@@ -1006,7 +1010,7 @@ function _confirmarDelPagoAbrir(id){
 
 
 function auditarYEliminarPago(){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('pagos')) return;
   const id=window._delPagoId, modo=window._delPagoModo==='mantener'?'mantener':'completo';
   const p=S.pagos.find(x=>x.id===id);
   if(!p || p.eliminado) return;
@@ -1078,7 +1082,7 @@ async function _guardarBajaPago(original,modo,audit){
 }
 
 async function ejecutarDelPago(p,modo,audit,reservado){
-  if(!requireDeletePermission() || !p || !audit || !audit.eliminadoRazon) return;
+  if(!requireDeletePermission('pagos') || !p || !audit || !audit.eliminadoRazon) return;
   window._delPagoId=null;
   window._delPagoModo=null;
   let resultado;
@@ -1597,6 +1601,7 @@ function _cambiosCreditoDesdePagos(c,pagos){
 
 
 function openPagoRapido(credId){
+  if(typeof Acceso26==='object' && !Acceso26.autorizado('pagos','crear')) return false;
   openAddPago();
   setTimeout(function(){
     var sel=$('p_cred');
@@ -1611,6 +1616,7 @@ function openPagoRapido(credId){
 
 
 function openEditPago(pagoId){
+  if(typeof Acceso26==='object' && !Acceso26.autorizado('pagos','editar')) return false;
   // Editar el dinero de un pago (monto, fecha, cuenta) es cosa de administradores
   // (Adam, 28-sep-2026). Los demas registran y confirman; lo que este mal lo corrige un admin.
   if(typeof isAdminUser==='function' && !isAdminUser()){ toast('Solo un administrador puede editar un pago. Pídele la corrección a un administrador.','error'); return; }

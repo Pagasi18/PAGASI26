@@ -1,5 +1,6 @@
 // Pagasi module: users
 PG.users = function(){
+  if(typeof Usuarios26!=='undefined' && isAdminUser() && !Usuarios26.clasico()) return Usuarios26.inicio();
   // Estado inicial de tab (defaults a 'usuarios')
   if(!S.usersTab) S.usersTab = 'usuarios';
 
@@ -7,6 +8,7 @@ PG.users = function(){
   setTimeout(function(){ usersReload(); }, 80);
 
   return`<div class="page">
+  ${typeof Usuarios26!=='undefined' && isAdminUser()?'<button class="btn btn-g" onclick="Usuarios26.regresar()">← Usuarios y accesos</button>':''}
 
   ${pageBanner(
     'Administración · Equipo',

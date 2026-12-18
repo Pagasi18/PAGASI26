@@ -42,6 +42,43 @@ var EdicionCredito = (function(){
     return elegido;
   }
 
+  const seriales=['vin','serialMotor','serialChasis'];
+  function permisoSede(user,c,n,moto){
+    const sede=c.concesionarioId;
+    return user && user.rol==='Empleado' && !user.eliminado && !user.suspendido &&
+      Array.isArray(user.permisos) && user.permisos.includes('perm_seriales_sede') && user.permisos.includes('creditos') &&
+      sede && Array.isArray(user.concesionarios) && user.concesionarios.includes(sede) &&
+      (!S.concesionarioActivo || S.concesionarioActivo===sede) && sede===n.concesionarioId &&
+      vigente(c) && !c.contratoFirmado && !n.contratoFirmado &&
+      ['activo','mora','pendiente_revision'].includes(c.estado) && c.estado===n.estado &&
+      vigente(moto) && moto.creditoId===c.id && moto.concesionarioId===sede &&
+      id(moto.id)===id(c.motoId) && id(n.motoId)===id(c.motoId);
+  }
+  function revisarSeriales(c,n,moto,user){
+    const cambios=seriales.filter(k=>clave(n[k])!==clave(c[k]));
+    if(!cambios.length) return [];
+    if(typeof Acceso26!=='undefined' && Acceso26.config(user))
+      exigir(Acceso26.especial(user,'seriales'),'Tu perfil no permite corregir seriales.');
+    if(user.rol==='Vendedor Concesionario' && c.estado!=='pendiente_revision')
+      exigir(false,'La solicitud ya se aprobó. Pide la corrección a Administración.');
+    for(const k of cambios){
+      exigir(clave(n[k]) || !clave(c[k]) || id(n.motoId)!==id(c.motoId),
+        etiquetas[k]+': no se puede sustituir un serial por un valor vacío.');
+      if(moto && !hasModuleAccess('motos')){
+        exigir(permisoSede(user,c,n,moto),etiquetas[k]+' de '+c.id+': solo puedes corregirlo con permiso de Motocicletas o de seriales para un crédito sin firmar de tu sede.');
+      }
+    }
+    return cambios;
+  }
+  function validarPasoMoto(c,form){
+    if(!c) return;
+    const n=Object.assign({},c,{motoId:form.motoInvId||c.motoId,concesionarioId:form.concesionarioId||c.concesionarioId});
+    if(!n.motoId) return;
+    const m=local('motos',n.motoId);
+    for(const k of seriales) n[k]=form[k] || (id(n.motoId)===id(c.motoId)?c[k]:m && m[k]);
+    revisarSeriales(c,n,m,S.currentUser);
+  }
+
   // Un pago dividido conserva sus cuentas y referencias. La persona que
   // verificó los soportes elige los importes, sin prorrateos automáticos.
   function repartir(pagos, objetivo, pedir){
@@ -156,6 +193,12 @@ var EdicionCredito = (function(){
     if(!moto && f.caja) exigir(!c.motoCreadaEnSolicitud && !c.motoPendiente,'Falta la moto de la venta. Verifica el vínculo en Inventario.');
     const modeloCambia=moto && n.modelo!==moto.modelo;
     if(moto && !o.corta){
+      const nuevosSeriales=revisarSeriales(c,n,moto,user);
+      if(nuevosSeriales.length){
+        evento('seriales_corregidos','creditos',c.id,{motoId:moto.id,campos:nuevosSeriales,
+          antes:Object.fromEntries(nuevosSeriales.map(k=>[k,c[k]||''])),
+          ahora:Object.fromEntries(nuevosSeriales.map(k=>[k,n[k]||'']))});
+      }
       exigir(!moto.creditoId || id(moto.creditoId)===c.id,'La moto ya está vinculada a otro crédito.');
       if(f.unidad) exigir(moto.estado==='disponible' && !moto.creditoId,'La moto seleccionada ya no está disponible.');
       const otros=(S.creds||[]).filter(x=>x.id!==c.id && id(x.motoId)===id(moto.id) && esCreditoVigenteParaInventario(x));
@@ -183,7 +226,6 @@ var EdicionCredito = (function(){
             if(placaClave(moto.placa)) Object.assign(m,placaRastro(moto.placa,'crédito '+c.id),{placaCorregidaEn:sello.iso});
             evento('placa_corregida','motos',moto.id,{credito:c.id,antes:moto.placa||'',ahora:n.placa,desde:'solicitud'});
           } else {
-            exigir(hasModuleAccess('motos'),'Necesitas permiso de Inventario para modificar los seriales.');
             avisos.push(etiquetas[k]+' en Inventario: '+(moto[k]||'sin dato')+' → '+n[k]+'. Verifica el acta.');
           }
         }
@@ -294,6 +336,9 @@ var EdicionCredito = (function(){
     if(n.wizardDraft && !o.corta){
       n.wizardDraft=Object.assign({},n.wizardDraft,{motoModelo:n.modelo,motoInvId:n.motoId,
         ini:n.ini,precio:n.precio,precioBaseReal:n.precioBaseReal,cuota:n.cuotaQ,plazo:n.plazo});
+      for(const [campo,alias] of [['vin','wz_vin'],['serialMotor','wz_serial_motor'],['serialChasis','wz_serial_chasis']]){
+        n.wizardDraft[campo]=n.wizardDraft[alias]=n[campo]||'';
+      }
       if(n.inicialPartes && n.inicialPartes.length>1) n.wizardDraft.iniExtras=n.inicialPartes.slice(1);
     }
     const resumen=doc=>({ini:doc.ini,fin:doc.fin,precioBaseReal:doc.precioBaseReal,cuotaQ:doc.cuotaQ,
@@ -328,6 +373,7 @@ var EdicionCredito = (function(){
     };
     const copiaMoto=k=>k && local('motos',k) && Object.assign({},local('motos',k));
     const moto=copiaMoto(n.motoId);
+    if(!o.corta && moto) revisarSeriales(c,n,moto,o.user);
     const previa=f.unidad && copiaMoto(c.motoId);
     if(f.unidad && c.motoId) exigir(previa,choque);
     const propia=moto && (moto.creadaEnCredito===c.id || (!f.unidad && c.motoCreadaEnSolicitud));
@@ -376,6 +422,10 @@ var EdicionCredito = (function(){
         if(l.campos) comprobar(actual,l.doc,l.campos);
         else exigir(igual(actual,l.doc),choque);
       }));
+      if(plan.eventos.some(e=>e.accion==='seriales_corregidos') && !hasModuleAccess('motos')){
+        const actual=(await tx.get(ref('usuarios',user.uid))).data();
+        exigir(permisoSede(actual,c,plan.n,d.moto),'Cambió el permiso de seriales o la sede. Vuelve a abrir el crédito.');
+      }
       if(cliente){
         const snap=await tx.get(ref('clientes',cliente.id));
         if(clienteAntes) comprobar(snap.data(),clienteAntes,Object.keys(clienteDelta).filter(k=>k!=='score_indexa'));
@@ -424,6 +474,12 @@ var EdicionCredito = (function(){
     const user=S.currentUser||{};
     const o=Object.assign({user,pedir:(txt,def)=>window.prompt(txt,def)},opts);
     exigir(db || (!FIREBASE_READY && !auth),'No hay conexión para confirmar la operación.');
+    if(user.rol==='Vendedor Concesionario'){
+      exigir(o.c.estado==='pendiente_revision','La solicitud ya se aprobó. Pide la corrección a Administración.');
+    }
+    if(!o.corta && o.c.motoId && !hasModuleAccess('motos')){
+      exigir(id(o.c.motoId)===id(o.u.motoId===undefined?o.c.motoId:o.u.motoId),'Para cambiar de unidad pide ayuda a Motocicletas.');
+    }
     const datos=await cargar(o);
     if(!o.vigente()) return false;
     const plan=preparar(o,datos);
@@ -438,10 +494,13 @@ var EdicionCredito = (function(){
     catch(e){ console.error('Refrescar edición',e); toast('Se guardó en el servidor. Recarga la página para ver todos los cambios.','info'); }
     return true;
   }
-  function error(e){
+  function error(e,credito){
+    // Solo el motivo y la referencia. Nunca enviar formularios ni datos del cliente.
+    if(credito && typeof logActividad==='function') logActividad('edicion_no_confirmada','creditos',credito,
+      {motivo:e.edicion?String(e.message).split(':')[0].slice(0,150):(e.code||'sin_codigo')});
     const texto=e.edicion?e.message:e.code==='permission-denied'?
       'Revisa los permisos o si hay un pago reservado para facturación.':'Revisa tu conexión y vuelve a abrir el crédito antes de reintentar.';
     alert('No se pudo confirmar la edición completa. '+texto);
   }
-  return {guardar,preparar,validarModelo,error};
+  return {guardar,preparar,validarModelo,validarPasoMoto,error};
 })();

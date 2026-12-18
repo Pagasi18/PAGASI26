@@ -224,6 +224,7 @@ var _usersCache = [];
 
 // Recargar datos de Firestore y actualizar UI
 function usersReload(){
+  if(typeof Usuarios26!=='undefined' && Usuarios26.activo()){ Usuarios26.cargar(); return; }
   if(typeof DB==='undefined' || !DB.getUsuarios){
     var ul=$('users-list'); if(ul) ul.innerHTML='<div style="padding:24px;text-align:center;color:var(--red);font-size:12px">Sin conexión a Firebase</div>';
     return;
@@ -1015,6 +1016,13 @@ function openInviteUser(){
     + '<input type="hidden" id="invu_rol" value="Empleado">'
     +'</div>'
 
+    +'<div class="au" id="invu_sedes"><h3>Sedes del usuario</h3>'
+    + '<label><input type="checkbox" id="invu_todas" onchange="document.getElementById(&quot;invu_lista&quot;).hidden=this.checked"> Todas las sedes actuales y futuras</label>'
+    + '<div id="invu_lista" style="max-height:170px;overflow:auto;margin:8px 0">'
+    + (S.concesionarios||[]).filter(function(x){return !x.eliminado;}).map(function(x){
+      return '<label style="display:block;padding:4px"><input type="checkbox" name="invu_sede" value="'+pgEsc(x.id)+'"> '+pgEsc(x.nombre)+'</label>';
+    }).join('')+'</div></div>'
+
     // Sección 3: Permisos (personalizables)
     +'<div>'
     + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
@@ -1041,6 +1049,12 @@ function openInviteUser(){
     var cumple=(($('invu_cumple')&&$('invu_cumple').value)||'').trim();
     if(!email||!email.includes('@')){ toast('Ingresa un email válido','error'); return false; }
     var rol=($('invu_rol')&&$('invu_rol').value)||'Empleado';
+    var todasSedes=$('invu_todas').checked;
+    var sedesInv=todasSedes?[]:Array.from(document.querySelectorAll('input[name=invu_sede]:checked'),function(x){return x.value;});
+    if(rol==='Administrador'||rol==='admin'){sedesInv=[];}
+    else if((rol==='Vendedor Concesionario'||rol==='Aliado')&&(!sedesInv.length||sedesInv.length>30)){
+      toast('Elige entre 1 y 30 sedes para este perfil.','error');return false;
+    }else if(!todasSedes&&!sedesInv.length){toast('Selecciona una sede o marca Todas las sedes.','error');return false;}
     var permisos=[];
     // Si el panel de personalización está abierto, leer checkboxes; sino usar preset del rol
     var detailOpen = $('invu_perms_detail') && $('invu_perms_detail').style.display !== 'none';
@@ -1062,6 +1076,7 @@ function openInviteUser(){
       cumpleanos: cumple || '',
       idioma: (typeof pgIdiomaValido==='function' && $('invu_idioma')) ? pgIdiomaValido($('invu_idioma').value) : 'es',
       rol: rol,
+      concesionarios: sedesInv,
       permisos: permisos,
       creadoPor: (S.currentUser&&S.currentUser.nombre)||'Admin',
       creadoEn: new Date().toISOString(),
@@ -1086,6 +1101,12 @@ function openInviteUser(){
 
 // Seleccionar rol en el modal de invitar (tarjeta activa)
 function _invSelectRol(rol){
+  var todas=$('invu_todas');
+  if(todas){
+    todas.disabled=['Administrador','Vendedor Concesionario','Aliado'].includes(rol);
+    if(todas.disabled)todas.checked=rol==='Administrador';
+    $('invu_lista').hidden=todas.checked;
+  }
   var hidden = $('invu_rol');
   if(hidden) hidden.value = rol;
   // Marcar radio
@@ -1285,6 +1306,7 @@ function editarUsuario(uid){
       return '<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer">'
         +'<input type="checkbox" value="'+key+'" '+(checked?'checked':'')+' style="accent-color:var(--p1)"> '+PGL[key]+'</label>';
     }).join('') + '<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer"><input type="checkbox" value="perm_delete" '+(((u.permisos||[]).includes('perm_delete'))?'checked':'')+' style="accent-color:var(--p1)"> '+EXTRA_PERMS.perm_delete+'</label>'
+      + (u.rol==='Empleado'?'<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer;grid-column:1/-1"><input type="checkbox" value="perm_seriales_sede" '+((u.permisos||[]).includes('perm_seriales_sede')?'checked':'')+' style="accent-color:var(--p1)"> '+EXTRA_PERMS.perm_seriales_sede+'</label>':'')
       // 20-nov-2026: cambiar las Condiciones del plan sin ser administrador. Al marcarla se marca
       // tambien Catalogo web, que es la pantalla donde estan.
       + '<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer;grid-column:1/-1"><input type="checkbox" id="eu_perm_condiciones" value="perm_condiciones" '+(((u.permisos||[]).includes('perm_condiciones'))?'checked':'')+' onchange="_euCondicionesToggle(this)" style="accent-color:var(--p1)"> '+EXTRA_PERMS.perm_condiciones+'</label>';
@@ -1389,6 +1411,7 @@ function editarUsuario(uid){
         if(cb.classList && cb.classList.contains('eu-conc-cb')) return; // saltar concesionarios
         if(cb.checked) permisos.push(cb.value);
       });
+      if(rol!=='Empleado') permisos=permisos.filter(function(p){return p!=='perm_seriales_sede';});
       permisos = permisosConCanales(permisos);   // los canales de las Reglas salen de Redes Ventas / Redes Cobranza
       permisos = _permisosConCatalogo(permisos); // quien cambia las condiciones entra al Catalogo web
       // Recoger concesionarios asignados
@@ -1525,6 +1548,7 @@ function copiarInvitacionUsuario(uid){
     var permisos = (Array.isArray(data.permisos) && data.permisos.length) ? data.permisos
       : ((typeof ROL_PERMISOS!=='undefined' && ROL_PERMISOS[rol]) || ['dash']);
     var payload = { token: nuevoToken, email: data.email, nombre: data.nombre||data.email,
+      concesionarios: data.concesionarios||[],
       rol: rol, permisos: permisos, creadoPor: (S.currentUser&&S.currentUser.nombre)||'Admin',
       creadoEn: new Date().toISOString(), usado: false, inviteLink: nuevoLink };
     DB.saveInvitacion(nuevoToken, payload).then(function(){
@@ -1771,6 +1795,7 @@ function aceptarInvitacion() {
           inviteAcceptedAt: new Date().toISOString(),
           debeActualizar: false
         };
+        if(!isLegacy && Array.isArray(pending.concesionarios)) updateData.concesionarios=pending.concesionarios.slice();
         if(pending.idioma === 'en') updateData.idioma = 'en';   // idioma elegido por el admin al invitar
         // Limpiar campos temporales del flujo legacy. Solo cuando el doc YA existe:
         // si fuese una creación, borrar inviteToken viola la regla de Firestore
@@ -1951,7 +1976,12 @@ if (auth) {
           var needsUpdate = {};
           if (!data.email) needsUpdate.email = user.email;
           if (!data.nombre) needsUpdate.nombre = user.displayName || (user.email||'').split('@')[0] || 'Usuario';
-          if (!data.rol || data.rol === 'admin') needsUpdate.rol = 'Administrador'; // normalizar minúscula legacy
+          if (!data.rol) {
+            auth.signOut(); S.currentUser=null;
+            if($('login-err')) $('login-err').textContent='La cuenta no tiene perfil. Contacta a Administración.';
+            return;
+          }
+          if (data.rol === 'admin') needsUpdate.rol = 'Administrador'; // normalizar minúscula legacy
           // SEGURIDAD: solo rellenar si el campo FALTA por completo, y con los
           // permisos del ROL — nunca con el set total de administrador. Antes, una
           // ficha con permisos:[] (p. ej. creada por una invitación sin permisos)

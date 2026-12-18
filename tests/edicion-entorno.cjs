@@ -25,7 +25,7 @@ function entorno(db){
   const context={S,db,DB:new Proxy({},{get:(_,name)=>(...args)=>escrituras.push([name,...args])}),auth:null,FIREBASE_READY:!!db,
     window:{confirm:txt=>{preguntas.push(txt);return context.respuesta!==false;},prompt:()=>null},PLAN:{diasGracia:5},
     _mpagoNombreCuenta:v=>'Anticipo '+v.slice(4),_datoReal:v=>String(v||''),placaClave:v=>v||'',
-    hasModuleAccess:()=>true,esCreditoVigenteParaInventario:r=>!r.eliminado,upsertMotoCache:()=>{},motoNum:m=>'#'+m.id,
+    hasModuleAccess:k=>S.currentUser.rol==="Administrador" || (S.currentUser.permisos||[]).includes(k),esCreditoVigenteParaInventario:r=>!r.eliminado,upsertMotoCache:()=>{},motoNum:m=>'#'+m.id,
     logActividad:(...args)=>eventos.push(args),CreditoLedger:require('../logic/credito-ledger.js')};
   const confirmacion=credito.slice(credito.indexOf('var _WZ_CAMPOS_SENSIBLES'),credito.indexOf('// La inicial la recibe el concesionario'));
   const api=new Function(...Object.keys(context),confirmacion+'\n'+leer('edicion-credito')+'\nreturn EdicionCredito;')(...Object.values(context));

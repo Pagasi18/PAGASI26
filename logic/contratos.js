@@ -1273,7 +1273,8 @@ function _renderAmbosContratos(){
 // originado ese dia, separados por salto de pagina, listo para imprimir de una.
 function _creditosDeLaFecha(fecha){
   var f = fecha || (typeof hoyLocalISO==='function' ? hoyLocalISO() : '');
-  return (S.creds||[]).filter(function(c){
+  var lista=typeof Acceso26==='object' && S.currentUser && !isAdminUser()?Acceso26.datos(S.currentUser,S.creds||[],'contratos'):(S.creds||[]);
+  return lista.filter(function(c){
     return !c.eliminado && String(c.fecha||'') === f;
   }).sort(function(a,b){ return String(a.id||'').localeCompare(String(b.id||'')); });
 }
@@ -1298,6 +1299,7 @@ function _htmlContratosDelDia(fecha){
 }
 
 function imprimirContratosDelDia(fecha){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','imprimir')) return false;
   var f = fecha || ($('ctr-fecha-lote') && $('ctr-fecha-lote').value)
           || (typeof hoyLocalISO==='function' ? hoyLocalISO() : '');
   var lista = _creditosDeLaFecha(f);
@@ -1327,6 +1329,7 @@ function _contratosDeSede(){
 // Imprimir desde el clic del vendedor sin necesitar el selector del generador
 // de Administración. Se vuelve a comprobar la sede y el estado al imprimir.
 function imprimirContratoSede(credId){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','imprimir')) return false;
   var c=_contratosDeSede().find(function(x){ return String(x.id)===String(credId); });
   if(!c){ toast('Contrato no disponible en esta sede.','info'); return; }
   var html=_htmlContratoDelCredito(c);
@@ -1348,6 +1351,7 @@ function marcoHojaContrato(titulo,html){
   return hoja;
 }
 function imprimirHojaContrato(titulo,html){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','imprimir')) return false;
   var hoja=marcoHojaContrato(titulo,html);
   hoja.style.cssText='position:fixed;left:-10000px;top:0;width:820px;height:1060px;border:0';
   hoja.setAttribute('aria-hidden','true');
@@ -1364,6 +1368,9 @@ function imprimirHojaContrato(titulo,html){
   setTimeout(retirar,180000);
 }
 function verContratoById(credId){
+  if(typeof Acceso26!=='undefined' && S.currentUser && !isAdminUser() && !Acceso26.datos(S.currentUser,S.creds,'contratos').some(c=>String(c.id)===String(credId))){
+    toast('Contrato fuera de tu alcance.','error');return;
+  }
   if(typeof isVendedorConcesionarioRole === 'function' && isVendedorConcesionarioRole()){
     var lista = _contratosDeSede();
     var credito = lista.find(function(c){ return String(c.id) === String(credId); });

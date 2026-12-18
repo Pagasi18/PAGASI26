@@ -1971,19 +1971,21 @@ function _cliGuardar(){
 }
 
 function openAddCliente(id=null){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('clientes',id==null?'crear':'editar')) return false;
   var c=id?(S.clientes||[]).find(function(x){return String(x.id)===String(id);}):null;
   _cliInitFromCliente(c||null);
   _cliRender();
 }
 function editCliente(id){openAddCliente(id);}
 function delCliente(id){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('clientes')) return;
   const c=S.clientes.find(x=>x.id===id);if(!c)return;
   if(S.creds.some(cr=>cr.cli===c.nombre&&cr.estado==='activo')){toast('No puedes eliminar un cliente con crédito activo','error');return;}
   confirmarEliminacion({titulo:'Eliminar Cliente',descripcion:'¿Eliminar a '+c.nombre+'?',onConfirm:function(audit){Object.assign(c,audit);DB.saveCliente(c);if(typeof logActividad==='function') logActividad('cliente_eliminado','clientes',String(c.id),{nombre:c.nombre});nav('clientes');toast('Cliente eliminado','info');}});
 }
 
 function restaurarCliente(id){
+  if(!requireDeletePermission('clientes')) return;
   const c=S.clientes.find(x=>x.id===id);
   if(!c||!c.eliminado){toast('Cliente no encontrado o no está eliminado','error');return;}
   if(!confirm('¿Restaurar al cliente '+c.nombre+' al sistema?')) return;

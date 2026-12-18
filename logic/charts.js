@@ -39,35 +39,35 @@ function globalSearch(q){
   if(!panel) return;
 
   var results = [];
-  S.clientes.filter(c=>!c.eliminado).forEach(function(c){
+  (typeof Acceso26!=='undefined' && S.currentUser ? Acceso26.datos(S.currentUser,S.clientes,'clientes') : S.clientes).filter(c=>!c.eliminado).forEach(function(c){
     if((c.nombre+' '+c.cedula+' '+c.tel+' '+(c.email||'')).toLowerCase().includes(val)){
       results.push({tipo:'cliente',icon:'CLI',titulo:c.nombre,
         sub:c.cedula+' · '+c.tel+(c.ciudad?' · '+c.ciudad:''),
         accion:function(){ nav('clientes'); setTimeout(function(){verCliente(c.id);},100); }});
     }
   });
-  S.creds.filter(c=>!c.eliminado).forEach(function(c){
+  (typeof Acceso26!=='undefined' && S.currentUser ? Acceso26.datos(S.currentUser,S.creds,'creditos') : S.creds).filter(c=>!c.eliminado).forEach(function(c){
     if((c.id+' '+c.cli+' '+c.modelo+' '+(c.vin||'')+' '+(c.placa||'')).toLowerCase().includes(val)){
       results.push({tipo:'crédito',icon:'',titulo:c.id+' — '+c.cli,
         sub:c.modelo+(c.placa&&c.placa!=='—'?' · '+c.placa:'')+' · '+c.estado+' · '+(c.pagado||0)+' cuotas',
         accion:function(){ nav('creditos'); setTimeout(function(){openAmort(c.id);},100); }});
     }
   });
-  S.motos.filter(m=>!m.eliminado).forEach(function(m){
+  (typeof Acceso26!=='undefined' && S.currentUser ? Acceso26.datos(S.currentUser,S.motos,'motos') : S.motos).filter(m=>!m.eliminado).forEach(function(m){
     if((m.modelo+' '+(m.vin||'')+' '+(m.cliente||'')+' '+(m.color||'')+' '+(m.placa||'')).toLowerCase().includes(val)){
       results.push({tipo:'moto',icon:'MOT',titulo:m.modelo,
         sub:(m.placa&&m.placa!=='—'?m.placa+' · ':'')+(m.vin||'Sin VIN')+' · '+m.estado+(m.cliente?' · '+m.cliente:''),
         accion:function(){ nav('motos'); }});
     }
   });
-  S.pagos.filter(p=>!p.eliminado).forEach(function(p){
+  (typeof Acceso26!=='undefined' && S.currentUser ? Acceso26.datos(S.currentUser,S.pagos,'pagos') : S.pagos).filter(p=>!p.eliminado).forEach(function(p){
     if((p.id+' '+p.cli+' '+(p.referencia||'')+(p.metodo||'')).toLowerCase().includes(val)){
       results.push({tipo:'pago',icon:'PAG',titulo:p.id+' — '+p.cli,
         sub:fmt(p.monto)+' · '+p.fecha+' · '+(p.metodo||''),
         accion:function(){ nav('pagos'); }});
     }
   });
-  S.egresos.filter(function(e){return !e.eliminado;}).forEach(function(e){
+  (typeof Acceso26!=='undefined' && S.currentUser ? Acceso26.datos(S.currentUser,S.egresos,'reportes') : S.egresos).filter(function(e){return !e.eliminado;}).forEach(function(e){
     if((e.concepto+' '+(e.categoria||'')+(e.forma||'')).toLowerCase().includes(val)){
       results.push({tipo:'egreso',icon:'$',titulo:e.concepto,
         sub:fmt(e.monto)+' · '+(e.fecha||'')+(e.forma?' · '+e.forma:''),
@@ -80,7 +80,7 @@ function globalSearch(q){
 
   panel.classList.add('open');
   if(!results.length){
-    panel.innerHTML = '<div style="padding:14px;color:var(--ink3);font-size:12px;text-align:center">Sin resultados para "'+q+'"</div>';
+    panel.innerHTML = '<div style="padding:14px;color:var(--ink3);font-size:12px;text-align:center">Sin resultados para "'+pgEsc(q)+'"</div>';
     return;
   }
   panel.innerHTML =

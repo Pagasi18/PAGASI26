@@ -426,6 +426,7 @@ function filterMotos(q){
 var _MPAGO_PREFIX = 'mpago';
 
 function openAddMoto(id=null){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('motos',id==null?'crear':'editar')) return false;
   const m=id?S.motos.find(x=>String(x.id)===String(id)):null,ed=!!m;
   // (30-nov-2026) Si esta moto y su crédito ya tenían guardadas dos placas distintas, salen las dos bajo la
   // casilla para escoger. Se arranca de cero cada vez que se abre la ficha.
@@ -873,7 +874,7 @@ function resyncMotosConFirebase(){
 // Restaura todas las motos que tienen el flag eliminado:true (las reactiva)
 
 function restaurarTodasLasMotosEliminadas(){
-  if(typeof requireDeletePermission==='function' && !requireDeletePermission()) return;
+  if(typeof requireDeletePermission==='function' && !requireDeletePermission('motos')) return;
   // Solo las de la sede que se esta viendo (el bloque que pinta el boton usa _concFiltrar)
   var _lista = (typeof _concFiltrar==='function') ? _concFiltrar(S.motos||[]) : (S.motos||[]);
   var eliminadas = _lista.filter(function(m){return m.eliminado;});
@@ -975,7 +976,7 @@ function _motoRestaurarConGastos(m){
 
 function restaurarMoto(id){
   // Restaurar revive el gasto de la compra y anula su reverso: mismo permiso que borrar
-  if(typeof requireDeletePermission==='function' && !requireDeletePermission()) return;
+  if(typeof requireDeletePermission==='function' && !requireDeletePermission('motos')) return;
   var m = S.motos.find(function(x){return String(x.id)===String(id);});
   if(!m){ toast('Moto no encontrada','error'); return; }
   var _r = _motoRestaurarConGastos(m);
@@ -986,7 +987,7 @@ function restaurarMoto(id){
 }
 
 function delMoto(id){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('motos')) return;
   const m=S.motos.find(x=>String(x.id)===String(id));if(!m)return;
   setMicon('eliminar');$('mtt').textContent='Eliminar Moto';$('msb').textContent='No se puede deshacer';
   $('modal-box').className='modal';
@@ -1021,7 +1022,7 @@ function cDel(id){
 // Eliminar moto que tiene gastos de compra asociados — pregunta si devolver dinero a cuentas
 
 function _delMotoConPagos(m, i){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('motos')) return;
   // Resumen de gastos asociados
   var gastos = (S.egresos||[]).filter(function(eg){
     return !eg.eliminado && String(eg.motoIdRef)===String(m.id) && eg.origenAuto==='compra_moto';

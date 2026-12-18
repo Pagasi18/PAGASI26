@@ -384,9 +384,8 @@ function _wzCedulaFicha(el){
 }
 
 function openAddCred(motoId=null){
-  // La compania que ya no vende no abre solicitudes nuevas (23-sep-2026). El boton
-  // se esconde, pero la puerta se cierra AQUI: al asistente se llega tambien desde
-  // el inventario, desde la ficha del cliente y desde el catalogo, y basta con que
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('creditos',window._wzEditando?'editar':'crear')) return false;
+  // Una solicitud puede abrirse desde inventario, clientes o catálogo. Basta con que
   // una de esas rutas quede abierta para que un credito nuevo aterrice en la
   // compania equivocada. Deshacerlo despues no es borrar una fila: es la moto, los
   // gastos, el contrato y la numeracion.
@@ -1758,6 +1757,7 @@ function _wzPickMotoInv(sel){
       moto = Object.assign({},moto);
       ['vin','marca','color','anio','serialMotor','serialChasis','gpsNum'].forEach(function(k){
         if(origen[k]) moto[k]=origen[k];
+        else if(['vin','serialMotor','serialChasis'].includes(k) && !hasModuleAccess('motos')) moto[k]='';
       });
       moto.modelo = origen.motoModelo || base.modelo || moto.modelo;
     }
@@ -2611,6 +2611,10 @@ function _wzValidar(){
     WZ.marca = g('wz_marca'); WZ.anio = g('wz_anio');
     WZ.serialMotor = g('wz_serial_motor'); WZ.serialChasis = g('wz_serial_chasis');
     WZ.gpsNum = g('wz_gps_num');
+    if(_modoEdicion && window._wzBaseEdicion){
+      try{ EdicionCredito.validarPasoMoto(window._wzBaseEdicion,WZ); }
+      catch(e){ EdicionCredito.error(e,window._wzEditando); return false; }
+    }
     // El VIN no se revisaba nunca: se AVISA (no se bloquea, que a veces la moto trae de
     // verdad un VIN raro y el empleado tiene el papel delante). Punto 29, 22-sep-2026.
     if(WZ.vin && typeof vinAvisos==='function'){
@@ -2943,11 +2947,10 @@ function _wzFaltaCuentaInicial(ini){
   return !!(!window._wzEditando && !esVendConc && (parseFloat(ini)||0)>0 && !cuenta);
 }
 async function _wzGuardar(){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('creditos',window._wzEditando?'editar':'crear')) return false;
   _wzCollectVisibleValues();
-  // Lista negra (26-nov-2026): lo PRIMERO, antes de guardar nada (ni la moto nueva del catálogo). Se
-  // revisan las cédulas del cliente, el fiador y las referencias, y el teléfono del fiador y de las referencias. Una
-  // solicitud NUEVA revisa todo, también a un cliente que ya existe: es justo el caso de quien quedó
-  // debiendo y vuelve por otra moto. Al EDITAR un crédito solo cuenta lo que cambió en la ficha.
+  // Lista negra antes de cualquier escritura. Revisar todo en solicitudes nuevas y
+  // solo lo que cambia al editar, incluyendo fiador y referencias.
   if(typeof lnPuerta==='function'){
     // Al editar, «lo que ya tenía» es lo que tenía ESE crédito (su cliente, su fiador, sus referencias),
     // no la ficha del cliente que esté elegido ahora: cambiarle el cliente o ponerle un fiador que no
@@ -3699,7 +3702,7 @@ async function _wzGuardar(){
   });
   }catch(e){
     if(edicionConfirmada) toast('La edición se guardó. Recarga la página para actualizar la vista.','info');
-    else if(editando && typeof EdicionCredito!=='undefined') EdicionCredito.error(e);
+    else if(editando && typeof EdicionCredito!=='undefined') EdicionCredito.error(e,editando);
     else { console.error('Guardar solicitud',e); toast('No se pudo completar la solicitud. Revisa la conexión.','error'); }
     if(btn){ btn.textContent='Guardar Solicitud'; btn.disabled=false; }
   }finally{
@@ -3714,7 +3717,7 @@ async function _wzGuardar(){
 // CRÉDITO MODAL (original — se mantiene para edición)
 // ══════════════════════════════════════════
 function cancelarCred(credId){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('creditos')) return;
   var c = S.creds.find(function(x){return x.id===credId;}); if(!c) return;
   window._cancelCredId = credId;
   window._cancelCredModo = 'mantener';
@@ -3742,7 +3745,7 @@ function cancelarCred(credId){
 }
 
 function auditarYEliminarCred(){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('creditos')) return;
   var credId = window._cancelCredId;
   var c = S.creds.find(function(x){return x.id===credId;}); if(!c) return;
   closeM();
@@ -3788,7 +3791,7 @@ function marcarPagosYCuentasCreditoEliminados(credId, motivo){
 // completo los pagos/movimientos ligados se restauran también.
 // ═══════════════════════════════════════════════════════════════════════
 function restaurarCred(credId){
-  if(!requireDeletePermission()) return;
+  if(!requireDeletePermission('creditos')) return;
   var c = S.creds.find(function(x){return x.id===credId;});
   if(!c){ toast('Crédito no encontrado','error'); return; }
   if(c.estado!=='cancelado' && c.estado!=='recuperado' && c.estado!=='recuperada'){
@@ -4040,6 +4043,7 @@ function _credVendedorNota(){
 }
 
 function openEditCred(credId){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('creditos','editar')) return false;
   var c = S.creds.find(function(x){return x.id===credId;}); if(!c) return;
   c=Object.assign({},c);
   setMicon('editar'); $('mtt').textContent='Editar Crédito'; $('msb').textContent=c.id+' · '+c.cli;
@@ -4142,6 +4146,7 @@ function openAddCredConCatalogo(catId){
 // CONFIRMAR CONTRATO FIRMADO
 // ══════════════════════════════════════════════════════════════════
 function confirmarContratoFirmado(credId){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('creditos','editar')) return false;
   var c = (S.creds||[]).find(function(x){ return x.id===credId; });
   if(!c){ toast('Crédito no encontrado','error'); return; }
 
@@ -4197,6 +4202,7 @@ function confirmarContratoFirmado(credId){
 var _CRED_CERRADO = ['completado','cancelado','recuperado','recuperada'];
 
 function editarCredSinFirma(credId){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('creditos','editar')) return false;
   var c = (S.creds||[]).find(function(x){ return x.id===credId; });
   if(!c){ toast('Crédito no encontrado','error'); return; }
   if(_CRED_CERRADO.indexOf(String(c.estado||'')) > -1){
@@ -4207,6 +4213,9 @@ function editarCredSinFirma(credId){
     return;
   }
 
+  if(S.currentUser && S.currentUser.rol==='Vendedor Concesionario' && c.estado!=='pendiente_revision'){
+    toast('La solicitud ya se aprobó. Pide la corrección a Administración.','info'); return;
+  }
   // Buscar cliente asociado
   var cli = c.clientePorCedula ? null : (S.clientes||[]).find(function(x){ return String(x.id)===String(c.clienteId||c.cliId); });
 
@@ -4401,6 +4410,9 @@ function editarCredSinFirma(credId){
     var v = _draftPreload[k];
     if(v===undefined || v===null || v==='') return;
     if(_placaNoDelBorrador && (k==='placa' || k==='wz_placa')) return;
+    // Una moto vinculada ya tiene su fuente de seriales. Un borrador desactualizado
+    // no debe proponer un cambio al editar solo el contacto u otros datos.
+    if(c.motoId && ['vin','wz_vin','serialMotor','wz_serial_motor','serialChasis','wz_serial_chasis'].includes(k)) return;
     if(preload[k]===undefined || preload[k]===null || preload[k]==='') preload[k] = v;
   });
   preload.step = 1;

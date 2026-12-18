@@ -1285,6 +1285,7 @@ function _tituloContrato(credId){
 }
 
 function descargarContratoPDF(){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','imprimir')) return false;
   // Renderiza el contrato del crédito seleccionado en el módulo contratos
   renderContrato();
   setTimeout(function(){
@@ -1296,6 +1297,7 @@ function descargarContratoPDF(){
 }
 
 function descargarContratoPDFById(credId){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','imprimir')) return false;
   // Si no estamos en la página de contratos, navegar brevemente para que #cz y los desplegables existan
   if(!$('cz')){ nav('contratos'); }
   setTimeout(function(){
@@ -1329,6 +1331,7 @@ function descargarContratoPDFById(credId){
 // ══════════════════════════════════════════════════════════════
 // formato 'excel' (21-oct-2026): los mismos datos en un .xlsx de verdad (xlsxEscribir, logic/exportar.js)
 function exportarCSV(tipo, formato){
+  if(typeof Acceso26!=='undefined' && !Acceso26.autorizado('especial','exportar')) return false;
   var rows=[], filename='', crudas=[];
   function esc(v){ return '"'+String(v==null?'':v).replace(/"/g,'""')+'"'; }
   function row(arr){ crudas.push(arr); return arr.map(esc).join(','); }
