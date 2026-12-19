@@ -1147,7 +1147,7 @@ function empleadoDashHTML(){
 
   // ─── CLIENTES POR LLAMAR HOY (mora + vence hoy) ───
   const porLlamarHoy = enMora.slice(0,5).concat(
-    enSemana.filter(c=>c.fechaLocalISO(_proxima)===hoyStr).slice(0,3)
+    enSemana.filter(c=>fechaLocalISO(c._proxima)===hoyStr).slice(0,3)
   );
 
   return `<div class="page">

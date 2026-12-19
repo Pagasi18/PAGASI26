@@ -1,5 +1,45 @@
+// Ambos paneles usan las mismas tarjetas y los mismos renderizadores de Chart.js.
+function tarjetaGraficoDash(tipo){
+  const [pre,titulo,color]={
+    creditos:['cred','Créditos','var(--green)'],
+    cuotas:['cuo','Cuotas cobradas','#0E9488'],
+    ingresos:['ing','Ingresos','var(--p1)'],
+    egresos:['egr','Egresos','var(--red)'],
+    programados:['cobrosp','Cobros programados','var(--p1)']
+  }[tipo];
+  const futuro=tipo==='programados';
+  const periodos=[['diario','Día'],['quincenal','Quinc.'],['mensual','Mes']];
+  if(futuro)periodos.push(['anual','Año']);
+  const activo=futuro?(window._dashCobrospPeriodo||'diario'):(window._dashPeriodo?.[tipo]||'diario');
+  const botones=periodos.map(([key,label])=>{
+    const accion=futuro?`setDashCobrospPeriodo('${key}')`:`setDashPeriodo('${tipo}','${key}')`;
+    return `<button type="button" id="dash-${pre}-${key[0]}" class="${activo===key?'on':''}" onclick="${accion}">${label}</button>`;
+  }).join('');
+  const id=tipo==='ingresos'?'dash-chart':'dash-'+pre+'-chart',alto=futuro?200:160;
+  return `<div class="card" data-grafico="${tipo}">
+    <div class="${futuro?'':'dash-head'}"><div class="dash-ch">
+      <div class="ct" style="color:${color}">${titulo}</div>
+      <div class="dash-seg" role="group" aria-label="Período de ${titulo}">${botones}</div>
+    </div>
+    <div class="dash-big" id="dash-${pre}-big" style="color:${color}">—</div>
+    <div class="cs dash-cs"><span id="dash-${pre}-sub">${futuro?'Próximos':'Últimos'} 30 días</span><span id="dash-${pre}-avg"></span></div></div>
+    <div style="position:relative;height:${alto}px;min-height:${alto}px">
+      <canvas id="${id}" role="img" aria-label="${titulo}" aria-describedby="dash-${pre}-big dash-${pre}-sub dash-${pre}-avg" style="width:100%;height:100%"></canvas>
+    </div>
+  </div>`;
+}
+
 // Pagasi module: dash
 PG.dash = function(){
+  if(typeof Acceso26!=='undefined' && typeof InicioEquipo!=='undefined' &&
+     (Acceso26.restringido() || isEmpleadoRole())){
+    const inicio=InicioEquipo.html(S.currentUser,S.concesionarioActivo);
+    // Mantener el informe anterior solo para el personal de cobranza global.
+    if(inicio && !Acceso26.restringido() && hasModuleAccess('pagos') && !S.concesionarioActivo){
+      return inicio+'<details class="ie-legacy ie-card" ontoggle="if(this.open && !this.lastElementChild.childElementCount)this.lastElementChild.innerHTML=empleadoDashHTML()"><summary>Mi informe de cobranza</summary><div></div></details>';
+    }
+    return inicio;
+  }
   if(typeof Acceso26!=='undefined' && Acceso26.restringido()) return Acceso26.dashboard(S.currentUser,S.concesionarioActivo);
   // Los empleados ven un dashboard especializado
   if(isEmpleadoRole()) return empleadoDashHTML();
@@ -415,74 +455,7 @@ PG.dash = function(){
   <!-- ROW 2: Analytics charts -->
   <div class="dash-charts" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px">
 
-    <!-- CRÉDITOS CHART — primero -->
-    <div class="card">
-      <div class="dash-head"><div class="dash-ch">
-        <div class="ct" style="color:var(--green)">Créditos</div>
-        <div class="dash-seg">
-          <button id="dash-cred-d" class="on" onclick="setDashPeriodo('creditos','diario')">Día</button>
-          <button id="dash-cred-q" onclick="setDashPeriodo('creditos','quincenal')">Quinc.</button>
-          <button id="dash-cred-m" onclick="setDashPeriodo('creditos','mensual')">Mes</button>
-        </div>
-      </div>
-      <div class="dash-big" id="dash-cred-big" style="color:var(--green)">—</div>
-      <div class="cs dash-cs"><span id="dash-cred-sub">Últimos 30 días</span><span id="dash-cred-avg"></span></div></div>
-      <div style="position:relative;height:160px;min-height:160px">
-        <canvas id="dash-cred-chart" style="width:100%;height:100%"></canvas>
-      </div>
-    </div>
-
-    <!-- CUOTAS COBRADAS CHART — segundo -->
-    <div class="card">
-      <div class="dash-head"><div class="dash-ch">
-        <div class="ct" style="color:#0E9488">Cuotas cobradas</div>
-        <div class="dash-seg">
-          <button id="dash-cuo-d" class="on" onclick="setDashPeriodo('cuotas','diario')">Día</button>
-          <button id="dash-cuo-q" onclick="setDashPeriodo('cuotas','quincenal')">Quinc.</button>
-          <button id="dash-cuo-m" onclick="setDashPeriodo('cuotas','mensual')">Mes</button>
-        </div>
-      </div>
-      <div class="dash-big" id="dash-cuo-big" style="color:#0E9488">—</div>
-      <div class="cs dash-cs"><span id="dash-cuo-sub">Últimos 30 días</span><span id="dash-cuo-avg"></span></div></div>
-      <div style="position:relative;height:160px;min-height:160px">
-        <canvas id="dash-cuo-chart" style="width:100%;height:100%"></canvas>
-      </div>
-    </div>
-
-    <!-- INGRESOS CHART — tercero -->
-    <div class="card">
-      <div class="dash-head"><div class="dash-ch">
-        <div class="ct" style="color:var(--p1)">Ingresos</div>
-        <div class="dash-seg">
-          <button id="dash-ing-d" class="on" onclick="setDashPeriodo('ingresos','diario')">Día</button>
-          <button id="dash-ing-q" onclick="setDashPeriodo('ingresos','quincenal')">Quinc.</button>
-          <button id="dash-ing-m" onclick="setDashPeriodo('ingresos','mensual')">Mes</button>
-        </div>
-      </div>
-      <div class="dash-big" id="dash-ing-big" style="color:var(--p1)">—</div>
-      <div class="cs dash-cs"><span id="dash-ing-sub">Últimos 30 días</span><span id="dash-ing-avg"></span></div></div>
-      <div style="position:relative;height:160px;min-height:160px">
-        <canvas id="dash-chart" style="width:100%;height:100%"></canvas>
-      </div>
-    </div>
-
-    <!-- EGRESOS CHART — cuarto -->
-    <div class="card">
-      <div class="dash-head"><div class="dash-ch">
-        <div class="ct" style="color:var(--red)">Egresos</div>
-        <div class="dash-seg">
-          <button id="dash-egr-d" class="on" onclick="setDashPeriodo('egresos','diario')">Día</button>
-          <button id="dash-egr-q" onclick="setDashPeriodo('egresos','quincenal')">Quinc.</button>
-          <button id="dash-egr-m" onclick="setDashPeriodo('egresos','mensual')">Mes</button>
-        </div>
-      </div>
-      <div class="dash-big" id="dash-egr-big" style="color:var(--red)">—</div>
-      <div class="cs dash-cs"><span id="dash-egr-sub">Últimos 30 días</span><span id="dash-egr-avg"></span></div></div>
-      <div style="position:relative;height:160px;min-height:160px">
-        <canvas id="dash-egr-chart" style="width:100%;height:100%"></canvas>
-      </div>
-    </div>
-
+    ${['creditos','cuotas','ingresos','egresos'].map(tarjetaGraficoDash).join('')}
   </div>
 
     <!-- ROW 2b: 5 tarjetas de operación (diseño B) -->
@@ -559,23 +532,7 @@ PG.dash = function(){
 
   </div>
 
-  <!-- COBROS PROGRAMADOS (full width) — proyección de caja entrante -->
-  <div class="card" style="margin-bottom:18px">
-    <div class="dash-ch">
-      <div class="ct" style="color:var(--p1)">Cobros programados</div>
-      <div class="dash-seg">
-        <button id="dash-cobrosp-d" class="on" onclick="setDashCobrospPeriodo('diario')">Día</button>
-        <button id="dash-cobrosp-q" onclick="setDashCobrospPeriodo('quincenal')">Quinc.</button>
-        <button id="dash-cobrosp-m" onclick="setDashCobrospPeriodo('mensual')">Mes</button>
-        <button id="dash-cobrosp-a" onclick="setDashCobrospPeriodo('anual')">Año</button>
-      </div>
-    </div>
-    <div class="dash-big" id="dash-cobrosp-big" style="color:var(--p1)">—</div>
-    <div class="cs dash-cs"><span id="dash-cobrosp-sub">Próximos 30 días</span><span id="dash-cobrosp-avg"></span></div>
-    <div style="position:relative;height:200px;min-height:200px">
-      <canvas id="dash-cobrosp-chart" style="width:100%;height:100%"></canvas>
-    </div>
-  </div>
+  <div style="margin-bottom:18px">${tarjetaGraficoDash('programados')}</div>
 
 <!-- ROW 5: accesos rápidos (diseño B) -->
   <div class="kx-quick">

@@ -257,8 +257,14 @@ var _moraChart = null;
 var _credChart = null;
 var _dashPeriodo = { ingresos: 'diario', creditos: 'diario', egresos: 'diario', cuotas: 'diario' };
 
-function getDashData(tipo, periodo){
-  var now = new Date();
+// Solo los lienzos del equipo reciben una selección explícita. Una lista
+// vacía significa cero, nunca volver a los datos de toda la empresa.
+function _datosLienzo(canvas,tipo){
+  if(!canvas.closest?.('.ie-home'))return null;
+  return InicioEquipo.datosGrafico(tipo);
+}
+function getDashData(tipo, periodo, equipo){
+  var now = equipo ? parseFechaLocal(hoyLocalISO()) : new Date();
   var buckets = [];
   var matchFn;
   if(periodo === 'diario'){
@@ -281,7 +287,7 @@ function getDashData(tipo, periodo){
       if(buckets.length>=8) break;
     }
     buckets = buckets.slice(-8);
-    matchFn = function(fecha, b){ var fd=new Date(fecha); var fq=fd.getDate()<=15?1:2; return fd.getFullYear()===b.y&&fd.getMonth()===b.m&&fq===b.q; };
+    matchFn = function(fecha, b){ var fd=equipo?parseFechaLocal(fecha):new Date(fecha); var fq=fd.getDate()<=15?1:2; return fd.getFullYear()===b.y&&fd.getMonth()===b.m&&fq===b.q; };
   } else {
     for(var i=11; i>=0; i--){
       var d = new Date(now.getFullYear(), now.getMonth()-i, 1);
@@ -303,20 +309,20 @@ function getDashData(tipo, periodo){
   };
 
   if(tipo === 'ingresos'){
-    var pagosData = _concFiltrar(S.pagos||[]);
-    if(!pagosData.length) pagosData = S.pagos||[];
+    var pagosData = equipo ? equipo.filas : _concFiltrar(S.pagos||[]);
+    if(!equipo && !pagosData.length) pagosData = S.pagos||[];
     pagosData.filter(function(p){ return !p.eliminado&&p.estado==='confirmado'&&p.fecha; }).forEach(function(p){
       var f = toDateStr(p.fecha);
       buckets.forEach(function(b){ if(f && matchFn(f,b)){ b.total+=parseFloat(p.monto)||0; b.count++; } });
     });
   } else if(tipo === 'egresos'){
-    var egrData = _concFiltrar(S.egresos||[]);
-    if(!egrData.length) egrData = S.egresos||[];
+    var egrData = equipo ? equipo.filas : _concFiltrar(S.egresos||[]);
+    if(!equipo && !egrData.length) egrData = S.egresos||[];
     // total = todo (no se toca, lo usan otros sitios); ademas, separado:
     //   gastos    = lo que de verdad cuesta operar
     //   motos     = compra de motos, SOLO lo que Pagasi financia
     //   iniciales = la inicial del cliente (se muestra aparte, no suma)
-    var _idsIni = _egrIdsInicial();
+    var _idsIni = equipo ? _idsInicialDeDatos(equipo.filas,equipo.creditos) : _egrIdsInicial();
     egrData.filter(function(e){ return !e.eliminado&&e.fecha; }).forEach(function(e){
       var f = toDateStr(e.fecha);
       var m = parseFloat(e.monto)||0;
@@ -329,15 +335,15 @@ function getDashData(tipo, periodo){
     });
   } else if(tipo === 'cuotas'){
     // Cuotas cobradas = pagos confirmados que NO son la inicial (mismo criterio que el KPI "Cobrado")
-    var pagosCuo = _concFiltrar(S.pagos||[]);
-    if(!pagosCuo.length) pagosCuo = S.pagos||[];
+    var pagosCuo = equipo ? equipo.filas : _concFiltrar(S.pagos||[]);
+    if(!equipo && !pagosCuo.length) pagosCuo = S.pagos||[];
     pagosCuo.filter(function(p){ return !p.eliminado&&p.estado==='confirmado'&&!p.esInicial&&p.tipoOperacion!=='inicial_credito'&&p.fecha; }).forEach(function(p){
       var f = toDateStr(p.fecha);
       buckets.forEach(function(b){ if(f && matchFn(f,b)){ b.total+=parseFloat(p.monto)||0; b.count++; } });
     });
   } else {
-    var credsData = _concFiltrar(S.creds||[]);
-    if(!credsData.length) credsData = S.creds||[];
+    var credsData = equipo ? equipo.filas : _concFiltrar(S.creds||[]);
+    if(!equipo && !credsData.length) credsData = S.creds||[];
     // Los cancelados no cuentan: esa venta se anulo (igual que Finanzas y el grafico de concesionarios).
     // Un recuperado si cuenta el dia que se otorgo. (Adam, 14-sep-2026: marcaba 10 con 9 en la lista)
     credsData.filter(function(c){ return !c.eliminado && c.estado!=='cancelado'; }).forEach(function(c){
@@ -356,13 +362,16 @@ function getDashData(tipo, periodo){
 // quita las iniciales en uno"). Devuelve los ids de los egresos que son la
 // inicial: por cada moto, UNO solo, el que coincide con el inicial del credito.
 function _egrIdsInicial(){
+  return _idsInicialDeDatos(S.egresos||[],S.creds||[]);
+}
+function _idsInicialDeDatos(egresos,creditos){
   var porMoto = {};
-  (S.egresos||[]).forEach(function(e){
+  egresos.forEach(function(e){
     if(!e || e.eliminado || e.origenAuto!=='compra_moto' || e.motoIdRef==null) return;
     (porMoto[String(e.motoIdRef)] = porMoto[String(e.motoIdRef)] || []).push(e);
   });
   var iniDeMoto = {};
-  (S.creds||[]).forEach(function(c){
+  creditos.forEach(function(c){
     if(!c || c.eliminado || c.estado==='cancelado' || c.motoId==null) return;
     var ini = parseFloat(c.ini)||0;
     if(ini>0) iniDeMoto[String(c.motoId)] = ini;
@@ -465,7 +474,7 @@ function renderCredChart(){
   var canvas = document.getElementById('dash-cred-chart');
   if(!canvas||typeof Chart==='undefined') return;
   var periodo = _dashPeriodo.creditos||'mensual';
-  var data = getDashData('creditos', periodo);
+  var data = getDashData('creditos', periodo, _datosLienzo(canvas,'creditos'));
   var labels=data.map(function(x){return x.label;}), counts=data.map(function(x){return x.count;});
   var isDark = document.documentElement.getAttribute('data-theme')==='dark';
   var g=isDark?'#00D68F':'#00B876', gt=isDark?'rgba(0,214,143,0.18)':'rgba(0,184,118,0.12)', ink3=isDark?'#6B6896':'#9794BB';
@@ -626,13 +635,13 @@ function renderCredCobrosChart(){
   });
 }
 // ── Cobros programados — DASHBOARD (reusa la lógica de buckets) ──
-function _cobrosProgramadosBuckets(periodo){
+function _cobrosProgramadosBuckets(periodo,equipo){
   // Mismo criterio que la grafica de Creditos y que las tarjetas: activo + mora
-  var activos = _concFiltrar(S.creds||[]).filter(function(c){ return !c.eliminado && (c.estado==='activo'||c.estado==='mora') && c.fecha; });
-  var ahora = Date.now();
+  var activos = (equipo?equipo.filas:_concFiltrar(S.creds||[])).filter(function(c){ return !c.eliminado && (c.estado==='activo'||c.estado==='mora') && c.fecha; });
+  var ahora = equipo ? parseFechaLocal(hoyLocalISO()).getTime() : Date.now();
   var MS_DIA = 24*60*60*1000;
   var MS_QUINCENA = 15*MS_DIA;
-  var now = new Date();
+  var now = new Date(ahora);
   var buckets = [];
   var subTxt = '';
   if(periodo === 'diario'){
@@ -746,7 +755,7 @@ function renderDashCobrospChart(){
   var p1 = isDark ? '#3B82F6' : '#2563EB';
   var p1t = isDark ? 'rgba(59,130,246,0.18)' : 'rgba(37,99,235,0.12)';
   var ink3 = isDark ? '#6B6896' : '#9794BB';
-  var r = _cobrosProgramadosBuckets(periodo);
+  var r = _cobrosProgramadosBuckets(periodo,_datosLienzo(canvas,'programados'));
   var buckets = r.buckets;
   var sub = document.getElementById('dash-cobrosp-sub'); if(sub) sub.textContent = r.subTxt;
   var labels = buckets.map(function(b){ return b.label; });
@@ -779,7 +788,7 @@ function renderDashChart(){
   if(!canvas || typeof Chart === 'undefined') return;
   var wrapper=canvas.parentElement; if(wrapper) wrapper.style.height='160px';
   var periodo = _dashPeriodo.ingresos || 'diario';
-  var data = getDashData('ingresos', periodo);
+  var data = getDashData('ingresos', periodo, _datosLienzo(canvas,'ingresos'));
   var labels = data.map(function(x){ return x.label; });
   var values = data.map(function(x){ return x.total; });
   var isDark = document.documentElement.getAttribute('data-theme')==='dark';
@@ -812,7 +821,7 @@ function renderDashEgrChart(){
   if(!canvas || typeof Chart === 'undefined') return;
   var wrapper = canvas.parentElement; if(wrapper) wrapper.style.height='160px';
   var periodo = _dashPeriodo.egresos || 'diario';
-  var data = getDashData('egresos', periodo);
+  var data = getDashData('egresos', periodo, _datosLienzo(canvas,'egresos'));
   // UNA barra: todo el dinero que sale, SIN la inicial del cliente (Adam,
   // 17-sep-2026: "los gastos operativos siempre estan en cero porque no los
   // cargan... quiero el dinero que sale sin las iniciales"). El globito avisa
@@ -860,7 +869,7 @@ function renderDashCuotasChart(){
   if(!canvas || typeof Chart === 'undefined') return;
   var wrapper = canvas.parentElement; if(wrapper) wrapper.style.height='160px';
   var periodo = _dashPeriodo.cuotas || 'diario';
-  var data = getDashData('cuotas', periodo);
+  var data = getDashData('cuotas', periodo, _datosLienzo(canvas,'cuotas'));
   var labels = data.map(function(x){ return x.label; });
   var counts = data.map(function(x){ return x.count; });
   var montos = data.map(function(x){ return x.total; });

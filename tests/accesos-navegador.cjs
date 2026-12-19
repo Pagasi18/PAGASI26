@@ -18,6 +18,12 @@ Object.assign(equipoPrueba['u-21'],{nombre:'Alejandra Prueba',rol:'Vendedor',per
 if(location.search==='?sedes'){
  window.__DATOS_PRUEBA.usuarioActual.uid='u-coro';
  Object.assign(equipoPrueba['u-coro'],{rol:'Contador',concesionarios:['A','B'],permisos:['dash','creditos'],accesoPanel:{version:1,operaciones:'sedes',dashboard:'sedes'}});
+ const tarea={asignadoEmail:'coromoto@pagasi.local',titulo:'No mostrar',estado:'pendiente'};
+ window.__DATOS_PRUEBA.colecciones.tareas={
+   T1:{...tarea,titulo:'Conciliar depósitos',fecha:'2026-12-19'},T2:{...tarea,archivado:true},
+   T3:{...tarea,estado:'completada'},T4:{...tarea,asignadoEmail:'otra@pagasi.local'},
+   T5:{...tarea,concesionarioId:'C'},'WT-DEMO-1':tarea
+ };
  localStorage.setItem('concesionarioActivo','A');
 }
 `;
@@ -50,6 +56,12 @@ const server=http.createServer((req,res)=>{
     const multi=await browser.newPage();
     await multi.context().route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
     multi.setDefaultTimeout(6000);
+    // Opcionalmente prueba el mismo Chart.js de producción, sin acceso a la red.
+    if(process.env.PAGASI_CHART_TEST){
+      for(const tab of [page,multi])await tab.addInitScript({path:process.env.PAGASI_CHART_TEST});
+    }else{
+      await multi.addInitScript(()=>{window.Chart=class{destroy(){}};});
+    }
     await multi.goto(origin+'/admin.html?sedes');
     const selector=multi.locator('#conc-sw-btn');
     await selector.waitFor();
@@ -60,10 +72,92 @@ const server=http.createServer((req,res)=>{
     await multi.reload();
     await selector.waitFor();
     assert.match(await selector.innerText(),/Todas mis sedes/i);
+    multi.on('pageerror',e=>errors.push(e.message));
+    await multi.locator('.ie-home').waitFor();
+    assert.match(await multi.locator('.ie-hero').innerText(),/Hola, Coromoto/);
+    assert.equal(await multi.locator('.ie-sales .ie-row').count(),0);
+    await multi.evaluate(()=>{
+      const u=S.currentUser;
+      u.permisos.push('pagos','contratos','centro','reportes');
+      Object.assign(u,{email:'coromoto@pagasi.local'});
+      window.hoyLocalISO=()=> '2026-12-19';
+      const base={estado:'activo',concesionarioId:'A',fecha:'2026-12-19',plazo:12,cuota:25,fin:300,contratoFirmado:true,vendedorUid:u.uid};
+      const modelos=['XPRESS 150 LITE','BR150 RUNNER','TX 250 GS','RK 200','OWEN 200S'];
+      S.creds=Array.from({length:31},(_,i)=>({...base,id:'M-'+(775-i),modelo:modelos[i%5],
+        fecha:'2026-12-'+(19-[0,1,1,1,2,2,2,2,2,3,3,4,4,4,4,4,4,5,5,5,5,5,5,5,6,6,6,6,7,7,7][i]),
+        concesionarioId:i%2?'B':'A',contratoFirmado:i>2,estado:i===1?'mora':i===7?'completado':'activo',mora:i===1?4:0}));
+      S.creds[5].fechaCompromiso='2026-12-19';
+      S.creds[2].vendedorUid='otro';
+      S.creds.push({...base,id:'M-776',estado:'pendiente_revision',modelo:'En espera'},
+        {...base,id:'M-800',eliminado:true},{...base,id:'M-801',concesionarioId:'C'},
+        {...base,id:'M-802',estado:'cancelado'},{...base,id:'M-803',rechazadoEn:'2026-12-19'});
+      const pago={estado:'confirmado',fecha:'2026-12-19',cred:'M-775',monto:70};
+      S.pagos=[pago,{...pago,esInicial:true,monto:20},{...pago,cred:'M-801',monto:900},{...pago,cred:'M-773',monto:10}];
+      S.egresos=[{fecha:pago.fecha,monto:32,concesionarioId:'A'},{fecha:pago.fecha,monto:150,concesionarioId:'C'}];
+      nav('dash');
+    });
+    await multi.getByText('Mis tareas',{exact:true}).waitFor();
+    const indicadores=()=>multi.locator('.ie-kpi strong').allTextContents();
+    assert.deepEqual(await indicadores(),['31','33','30','1']);
+    const totales=()=>multi.locator('.ie-home .dash-big').allTextContents();
+    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$32']);
+    assert.equal((await totales()).length,5);
+    for(const id of ['cred','cuo','ing','egr','cobrosp']){
+      const periodos=id==='cobrosp'?['q','m','a','d']:['q','m','d'];
+      for(const per of periodos){
+        const boton=multi.locator('#dash-'+id+'-'+per);
+        await boton.click();
+        assert.equal(await boton.getAttribute('class'),'on');
+        assert.notEqual(await multi.locator('#dash-'+id+'-big').innerText(),'—');
+      }
+    }
+    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$32']);
+    await multi.evaluate(()=>document.querySelector('#cnt').scrollTop=0);
+    assert.match(await multi.locator('.ie-hero time').innerText(),/Sábado.*19.*diciembre.*2026/);
+    assert.equal(await multi.locator('.ie-week [aria-current]').innerText().then(s=>s.includes('19')),true);
+    assert.equal(await multi.locator('.ie-sales .ie-row').count(),10);
+    assert.equal(await multi.locator('.ie-home [data-credito="M-801"]').count(),0);
+    await multi.getByText('Mis tareas',{exact:true}).click();
+    await multi.getByText('Conciliar depósitos',{exact:true}).waitFor();
+    assert(!/No mostrar/.test(await multi.locator('.ie-todo').textContent()));
+    await multi.getByText('Mis tareas',{exact:true}).click();
+    for(const width of [1700,1440,1024,390,320]){
+      await multi.setViewportSize({width,height:width<500?844:900});
+      if(process.env.PAGASI_CHART_TEST)await multi.evaluate(()=>document.querySelectorAll('.ie-home canvas').forEach(c=>{const ch=Chart.getChart(c);ch.resize();ch.update('none');}));
+      await multi.locator('.ie-hero').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+      if(process.env.T)await multi.screenshot({path:path.join(process.env.T,'inicio-'+width+'.png')});
+      const ancho=await multi.locator('.ie-home').evaluate(c=>[c.scrollWidth,c.clientWidth,Array.from(c.querySelectorAll('*')).filter(n=>n.getBoundingClientRect().right>c.getBoundingClientRect().right+1).slice(0,6).map(n=>n.nodeName+' '+n.className)]);
+      assert(ancho[0]<=ancho[1]+1,JSON.stringify([width,ancho]));
+    }
+    await multi.setViewportSize({width:1366,height:768});
+    await multi.getByText('Créditos en revisión',{exact:true}).click();
+    await multi.locator('.ie-list [data-credito="M-776"]').click();
+    await multi.locator('#ov').waitFor();
+    assert.match(await multi.locator('#ov').innerText(),/M-776/);
+    await multi.evaluate(()=>{closeM();S.concesionarioActivo='A';S.currentUser.accesoPanel.dashboard='propio';$('cnt').innerHTML=PG.dash();InicioEquipo.pintar();});
+    assert.deepEqual(await indicadores(),['15','17','15','0']);
+    assert.deepEqual((await totales()).slice(0,3),['15 otorgados','$70','$90']);
+    assert.equal(await multi.locator('#dash-egr-chart').count(),0);
+    await multi.evaluate(()=>{S.currentUser.concesionarios.push('D');S.concesionarioActivo='D';$('cnt').innerHTML=PG.dash();InicioEquipo.pintar();});
+    assert.deepEqual(await totales(),['0 otorgados','$0','$0','$0']);
+    await multi.evaluate(()=>{S.concesionarioActivo='A';$('cnt').innerHTML=PG.dash();InicioEquipo.pintar();});
+    assert.equal(await multi.locator('.ie-home [data-credito="M-773"]').count(),0);
+    assert.match(await multi.locator('.ie-scope').innerText(),/Solo mis ventas.*Moto A/s);
+    await multi.evaluate(()=>{S.currentUser.permisos=['dash'];$('cnt').innerHTML=PG.dash();});
+    assert.equal(await multi.locator('.ie-home button:not(.dash-seg button)').count(),0);
+    assert.equal(await multi.locator('.ie-home [data-grafico]').count(),1);
+    assert(!/Mis tareas|Compromisos|firma confirmada/.test(await multi.locator('.ie-home').textContent()));
     await multi.close();
     await page.goto(origin+'/admin.html');
     await page.waitForFunction(()=>typeof S!=='undefined'&&S.currentUser);
     await page.waitForTimeout(500);
+    assert.equal(await page.locator('.ie-home').count(),0);
+    assert.equal(await page.locator('#cnt [data-grafico]').count(),5);
+    if(process.env.PAGASI_CHART_TEST){
+      await page.waitForFunction(()=>Chart.getChart('dash-chart')&&Chart.getChart('dash-cobrosp-chart'));
+      await page.locator('#dash-ing-m').click();
+      assert.match(await page.locator('#dash-ing-sub').innerText(),/12 meses/);
+    }
     await page.evaluate(()=>nav('users'));
     const btn=k=>page.locator('[data-au="'+k+'"]');
     const shot=async n=>{if(process.env.T)await page.screenshot({path:path.join(process.env.T,n+'.png')});};

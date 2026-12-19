@@ -139,6 +139,9 @@ var VistaEquipo=(()=>{
     try{
       const aliado=u.rol==='Aliado';
       const [html,paquete]=await Promise.all([plantilla(aliado),aliado?portal(u):equipo(u,personas)]);
+      if(!aliado && !Acceso26.admin(u) && Acceso26.ver(u,'centro') && typeof InicioEquipo!=='undefined'){
+        paquete.datos.tareasInicio=await InicioEquipo.consultarTareas(u);
+      }
       // Los valores de Firestore se reducen a datos, sin referencias ni métodos del SDK.
       const datos=JSON.parse(JSON.stringify(paquete));
       if(!vigente()){cerrar();return;}

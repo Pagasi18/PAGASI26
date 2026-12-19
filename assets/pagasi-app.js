@@ -3988,7 +3988,10 @@ function nav(p){
         $('cnt').innerHTML=fn();
         _perfAnotar('dash-html', esRT ? 'rt' : 'nav', Date.now() - _t0);
         updateBadge();
-        if(!isEmpleadoRole() && !(typeof Acceso26!=='undefined' && Acceso26.restringido())){
+        if(typeof InicioEquipo!=='undefined' && $('cnt').querySelector('.ie-home')){
+          if(esRT) _chartsAnimacion(false);
+          try { InicioEquipo.pintar(); } finally { if(esRT) _chartsAnimacion(true); }
+        }else if(!isEmpleadoRole() && !(typeof Acceso26!=='undefined' && Acceso26.restringido())){
           // Cada grafico se destruye y se vuelve a crear en cada redibujo. En
           // un redibujo por tiempo real: sin animacion, y sin las pasadas
           // repetidas de los 900 y 2500 ms (existen para el primer pintado,
