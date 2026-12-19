@@ -16,13 +16,10 @@ var ClienteCedula = (function(){
     const numero=m[2].replace(/[. ]/g,'');
     return numero.length<5 || /^0+$/.test(numero) ? '' : (m[1]||'V')+'-'+numero;
   }
-  function texto(){
-    return '<button type="button" id="wz_ci_buscar" class="btn btn-p" style="flex:none;min-height:40px;padding:8px 12px" onclick="ClienteCedula.buscar()">Buscar cédula</button>';
-  }
   function ayuda(){
     return '<div id="wz_ci_resultado" role="status" aria-live="polite" style="font-size:12px;color:var(--ink2);line-height:1.5;margin-top:7px">'+pista+'</div>';
   }
-  const pista='Busca por nombre en tu sede o escribe la cédula completa para consultar la ficha en PAGASI 26.';
+  const pista='Busca por nombre o apellido en tus sedes. Para consultar en todo PAGASI 26, escribe la cédula completa.';
   const grupos=[
     ['Datos personales',{nombre:'Nombre',cedula:'Cédula',rif:'RIF',nacionalidad:'Nacionalidad',
       fecha_nacimiento:'Nacimiento',tel:'Teléfono',wa:'WhatsApp',email:'Correo',emergencia:'Contacto de emergencia',
@@ -98,9 +95,25 @@ var ClienteCedula = (function(){
   function invalidar(){
     const zona=el('wz_ci_resultado');
     if(zona) zona.textContent=pista;
-    const b=el('wz_ci_buscar');
-    if(b){ b.disabled=false; b.textContent='Buscar cédula'; }
+    clearTimeout(espera);
     actual=null;
+  }
+  function escribir(){
+    invalidar();
+    const campo=el('wz_cli_search'), zona=el('wz_ci_resultado');
+    const n=_wzCliSearch();
+    if(!campo||!zona||!campo.value.trim()||!disponible()||WZ.clienteSel)return;
+    const ci=normalizar(campo.value);
+    if(!ci||window.__pgVistaEquipo){
+      if(!n)zona.textContent=window.__pgVistaEquipo?'Sin coincidencias en esta vista. La consulta en línea requiere la sesión del vendedor.':
+        'Sin coincidencias en tus sedes. Prueba otro nombre, apellido o la cédula completa.';
+      return;
+    }
+    if(!n)zona.textContent='Buscando coincidencias…';
+    const form=WZ,uid=S.currentUser.uid;
+    espera=setTimeout(()=>{
+      if(form===WZ&&campo===el('wz_cli_search')&&uid===S.currentUser?.uid&&normalizar(campo.value)===ci)buscar();
+    },650);
   }
   function elegido(id){
     const c=seleccion.get(WZ);
@@ -113,15 +126,7 @@ var ClienteCedula = (function(){
   }
   function pintar(){
     const c=elegido(WZ.clienteSel);
-    const b=el('wz_ci_buscar'), estado=el('wz_ci_resultado');
-    if(b){
-      b.style.display=WZ.clienteSel?'none':'';
-      const campo=el('wz_cli_search');
-      campo.oninput=function(){ invalidar(); _wzCliSearch(); };
-      campo.onkeydown=function(e){
-        if(e.key==='Enter' && !e.isComposing){ e.preventDefault(); buscar(); }
-      };
-    }
+    const estado=el('wz_ci_resultado');
     if(estado && WZ.clienteSel){
       estado.textContent=c?'Se cargó la ficha. Confirma los datos con el cliente. Los cambios se guardan solo en esta solicitud.':'Cliente de tu sede.';
       const ficha=consultada.get(WZ);
@@ -166,22 +171,24 @@ var ClienteCedula = (function(){
     }catch(e){ throw e.controlado?e:new Error(errorRed); }
     finally{ clearTimeout(reloj); }
   }
-  let actual=null;
+  let actual=null,espera;
   async function buscar(){
-    const campo=el('wz_cli_search'), b=el('wz_ci_buscar'), zona=el('wz_ci_resultado');
-    if(!disponible() || !b || !campo || !zona || b.disabled || WZ.clienteSel) return;
-    _wzCliBlur();
+    clearTimeout(espera);
+    const campo=el('wz_cli_search'),zona=el('wz_ci_resultado');
+    if(!disponible() || window.__pgVistaEquipo || !campo || !zona || WZ.clienteSel || el('wz-overlay')?.style.display==='none')return;
     const ci=normalizar(campo.value);
-    if(!ci){ zona.textContent='Escribe la cédula completa, por ejemplo V-12345678 o E-12345678.'; return; }
-    const form=WZ, uid=S.currentUser.uid, peticion={};
+    if(!ci){_wzCliSearch();return;}
+    if(actual?.campo===campo && actual.ci===ci)return;
+    const form=WZ, uid=S.currentUser.uid, peticion={campo,ci};
     actual=peticion;
     const vigente=()=>actual===peticion && WZ===form && disponible() && S.currentUser.uid===uid &&
-      el('wz_ci_buscar')===b && !form.clienteSel && ci===normalizar(campo.value) && el('wz-overlay').style.display!=='none';
-    b.disabled=true; b.textContent='Buscando…'; zona.textContent='Consultando PAGASI 26…';
+      el('wz_cli_search')===campo && !form.clienteSel && ci===normalizar(campo.value) && el('wz-overlay')?.style.display!=='none';
+    zona.textContent='Consultando PAGASI 26…';
     try{
       const c=await consultar(ci,true);
       if(!vigente()) return;
       if(!c){zona.textContent='No se encontró esa cédula. Verifica el número antes de registrar un cliente nuevo.';return;}
+      _wzCliBlur();
       const usar=document.createElement('button');
       usar.type='button'; usar.className='btn btn-g'; usar.style.cssText='margin-top:5px;width:100%;white-space:normal';
       zona.textContent='';
@@ -201,8 +208,7 @@ var ClienteCedula = (function(){
       };
       zona.appendChild(usar);
       mostrarPerfil(zona,c);
-    }catch(e){ if(vigente()) zona.textContent=e.message; }
-    finally{ if(actual===peticion){b.disabled=false; b.textContent='Buscar cédula';} }
+    }catch(e){ if(vigente()){actual=null;zona.textContent=e.message;} }
   }
   // Verificar de nuevo antes del alta, también si se escribió la cédula a
   // mano. Un fallo del servicio nunca se interpreta como "cliente nuevo".
@@ -236,13 +242,13 @@ var ClienteCedula = (function(){
       const local=(S.clientes||[]).find(x=>!x.eliminado && misma(c.id,x.id) && normalizar(String(x.cedula))===ci);
       if(local && misma(form.clienteSel,c.id)) return null;
       if(form.clienteSel || String(form.nom||'').trim().toUpperCase()!==c.nombre.toUpperCase())
-        throw new Error('La cédula ya tiene ficha. Vuelve al paso 1, pulsa Buscar cédula y confirma al titular.');
+        throw new Error('La cédula ya tiene ficha. Vuelve al paso 1, escribe la cédula completa en el buscador y confirma al titular.');
       if(!window.confirm('Ya existe '+c.nombre+' · '+ci+'. ¿Vincular esta solicitud a su ficha sin modificarla?')) return false;
       seleccion.set(form,c);
       form.clienteSel=form.wz_cliente_sel=String(c.id); form.nom=form.wz_nom=c.nombre;
       return c;
     }finally{ guardando.delete(form); }
   }
-  return {disponible,texto,ayuda,limpiar,invalidar,elegido,pintar,buscar,verificar,normalizar,
+  return {disponible,ayuda,escribir,limpiar,invalidar,elegido,pintar,buscar,verificar,normalizar,
     mostrarSolicitud:(zona,c)=>mostrarPerfil(zona,c,true)};
 })();

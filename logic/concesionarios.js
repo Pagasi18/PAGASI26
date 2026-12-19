@@ -122,22 +122,14 @@ function _concContarSinAsignar(){
   };
 }
 
-// Cambia el concesionario activo y guarda en localStorage
-// Marcador explícito de "ver todas las sedes". Antes se borraba la preferencia,
-// lo que era indistinguible de "nunca eligió", y el arranque devolvía al usuario
-// a su primera sede pisando su elección.
-var CONC_TODAS = '__TODAS__';
-function _concEligioTodas(){
-  try{ return localStorage.getItem('concesionarioActivo') === CONC_TODAS; }catch(e){ return false; }
-}
+// Filtro temporal. No se hereda de otro usuario ni de otra sesión.
 function _concSetActivo(id){
+  var asignados=(S.currentUser||{}).concesionarios||[];
+  if(id && !_concGetVisibles().some(function(c){return c.id===id;})) return;
+  if(asignados.length===1) id=asignados[0];
   S.concesionarioActivo = id || null;
-  try{
-    if(id) localStorage.setItem('concesionarioActivo', id);
-    else localStorage.setItem('concesionarioActivo', CONC_TODAS);
-  }catch(e){}
   if(typeof toast === 'function'){
-    var nombre = id ? ((_concGetById(id)||{}).nombre || id) : 'Todos los concesionarios';
+    var nombre = id ? ((_concGetById(id)||{}).nombre || id) : (asignados.length?'Todas mis sedes':'Todos los concesionarios');
     toast('Trabajando en: '+nombre,'info');
   }
   // Re-render página actual
@@ -156,9 +148,7 @@ function _renderConcSwitcher(){
   }
   var u = S.currentUser || {};
   var asignados = u.concesionarios || [];
-  // El Administrador SIEMPRE puede ver "Todos" (aunque tenga sedes asignadas).
-  // El Gerente sólo cuando no tiene sedes específicas. Los empleados nunca.
-  var esAdminPuro = (u.rol === 'Administrador') || (u.rol === 'Gerente' && asignados.length === 0);
+  var esAdminPuro = !asignados.length && (u.rol === 'Administrador' || u.rol === 'Gerente');
   // Si tiene UNA sola sede asignada → mostrar como info estática (sin opción de cambiar)
   if(asignados.length === 1 && !esAdminPuro){
     var sedeUnica = _concGetById(asignados[0]);
@@ -169,7 +159,6 @@ function _renderConcSwitcher(){
     // Forzar activo en su sede
     if(S.concesionarioActivo !== asignados[0]){
       S.concesionarioActivo = asignados[0];
-      try{ localStorage.setItem('concesionarioActivo', asignados[0]); }catch(e){}
     }
     wrap.style.display = 'flex';
     wrap.style.alignItems = 'center';
@@ -191,13 +180,7 @@ function _renderConcSwitcher(){
   // juntas. No amplía el acceso: al poner activo=null, _concPasaFiltro sigue
   // restringiendo a las sedes asignadas del usuario (solo las une en una vista).
   // El caso de UNA sola sede asignada ya se resolvió arriba (queda fijo).
-  var puedeVerTodos = esAdminPuro || visibles.length > 1;
-  // Si NO puede ver todos y no tiene activo, forzar a su primera sede
-  if(!puedeVerTodos && !activo && asignados.length){
-    S.concesionarioActivo = asignados[0];
-    activo = asignados[0];
-    try{ localStorage.setItem('concesionarioActivo', asignados[0]); }catch(e){}
-  }
+  var puedeVerTodos = esAdminPuro || visibles.length > 1 || asignados.length > 1;
   var labelTodos = (esAdminPuro || !asignados.length) ? 'Todos los concesionarios' : 'Todas mis sedes';
   var labelActivo = activo ? ((_concGetById(activo)||{}).nombre || '?') : (esAdminPuro || !asignados.length ? 'Todos' : 'Todas mis sedes');
   wrap.style.display = 'flex';

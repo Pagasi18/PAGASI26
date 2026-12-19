@@ -137,6 +137,20 @@ async function snapshot(page,name){
     assert.equal(await page.evaluate(()=>WZ.step),1,'un obligatorio vacío no avanza');
     assert.equal(await page.locator('#wz_nom').getAttribute('aria-invalid'),'true','campo incorrecto visible');
    }
+   const buscador=page.locator('#wz_cli_search'), opciones=page.locator('#wz_cli_dd button');
+   assert.equal(await page.locator('#wz_ci_buscar').count(),0);
+   await page.evaluate(()=>S.clientes.push({id:'ej-nombre',nombre:'JOSÉ MANUEL RIVAS RAMÍREZ',cedula:'V-12341234',concesionarioId:'SEDE-DEMO'}));
+   for(const texto of ['jose','RamiRez','rivas jose','V-12.341.234']){
+    await buscador.fill(texto);
+    assert.match(await opciones.first().innerText(),/JOSÉ MANUEL RIVAS RAMÍREZ/);
+   }
+   await buscador.fill('RIVAS');
+   await buscador.press('Enter');
+   assert.equal(await opciones.count(),1);
+   await opciones.first().click();
+   assert.equal(await page.locator('#wz_nom').inputValue(),'JOSÉ MANUEL RIVAS RAMÍREZ');
+   await page.locator('#wz_cli_chip button').click();
+   await page.evaluate(()=>{S.clientes=S.clientes.filter(c=>c.id!=='ej-nombre');});
    if(role==='Vendedor Concesionario'){
     await page.evaluate(()=>{
      const previo=window.fetch;
@@ -158,6 +172,7 @@ async function snapshot(page,name){
       if(opts.headers.Authorization!=='Bearer token-de-prueba') throw Error('Falta la sesión');
       if(window.sinConexionCI) return Promise.resolve(new Response('{}',{status:503}));
       consultasCI.push(q);
+      if(q.cedula==='V-00000005')return new Promise(resolve=>{window.resolverVieja=()=>resolve(new Response(JSON.stringify({ok:true,cliente:{id:555,nombre:'CADUCADO',cedula:q.cedula,perfil:{}}})));});
       if(q.cedula==='V-00000004') return Promise.resolve(new Response('{}',{status:409}));
       const cliente=q.cedula==='V-00000002'?{id:98765,nombre:'VALERIA EJEMPLO',cedula:q.cedula}:null;
       if(cliente && q.conPerfil) cliente.perfil={
@@ -171,14 +186,27 @@ async function snapshot(page,name){
       return Promise.resolve(new Response(JSON.stringify({ok:true,cliente})));
      };
     });
-    const campo=page.locator('#wz_cli_search'), buscar=page.locator('#wz_ci_buscar'), zona=page.locator('#wz_ci_resultado');
-    await campo.fill('VALERIA');await buscar.click();await campo.fill('0000');await buscar.click();
+    const campo=buscador,zona=page.locator('#wz_ci_resultado');
+    await campo.fill('VALERIA');await campo.press('Enter');
+    assert.match(await opciones.first().innerText(),/VALERIA/);
+    await campo.fill('0000');await campo.press('Enter');
     assert.equal(await page.evaluate(()=>consultasCI.length),0,'ni nombre ni fragmento consultan el servidor');
-    await campo.fill('V-00000004');await buscar.click();
+    await page.evaluate(()=>S.clientes.push({id:'otro',nombre:'DE OTRA SEDE',concesionarioId:'AJENA'}));
+    await campo.fill('otra sede');await campo.press('Enter');
+    assert.equal(await opciones.count(),0);
+    assert.match(await zona.innerText(),/Sin coincidencias/);
+    await page.evaluate(()=>{S.clientes=S.clientes.filter(c=>c.id!=='otro');});
+    await campo.fill('V-00000005');
+    await page.waitForFunction(()=>window.resolverVieja!==undefined);
+    await campo.fill('EJEMPLO');
+    await page.evaluate(()=>window.resolverVieja());
+    assert.match(await opciones.first().innerText(),/VALERIA/);
+    assert(!/CADUCADO/.test(await zona.innerText()));
+    await campo.fill('V-00000004');
     await zona.getByText(/Administración/).waitFor();
     await campo.fill('00000003');await campo.press('Enter');
     await zona.getByText(/No se encontró/).waitFor();
-    await campo.fill('V-00.000.002');await buscar.click();
+    await campo.fill('V-00.000.002');
     await zona.getByText('Ver ficha completa',{exact:true}).click();
     assert.match(await zona.innerText(),/04120000001/);
     assert.match(await zona.innerText(),/Referencia Dos/);

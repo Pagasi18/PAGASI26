@@ -27,7 +27,7 @@ var VistaEquipo=(()=>{
     const clientes=ver('clientes')||cartera?(S.clientes||[]).filter(x=>A.deSede(u,x)||(!externo&&!x.concesionarioId)):[];
     const fin=ver('reportes')||ver('cuentas');
     const lista=personas.map(x=>({uid:x.uid,nombre:x.nombre,rol:x.rol,suspendido:!!x.suspendido,eliminado:!!x.eliminado}));
-    const datos={currentUser:perfil(u),concesionarios:(S.concesionarios||[]).filter(visible),concesionarioActivo:sedes[0]||null,
+    const datos={currentUser:perfil(u),concesionarios:(S.concesionarios||[]).filter(visible),concesionarioActivo:sedes.length===1?sedes[0]:null,
       creds,clientes,motos:A.datos(u,S.motos||[],'motos'),
       pagos:ver('pagos')||fin||ver('dash')||ver('comisiones')?cobros:cobros.map(p=>({cred:p.cred,estado:p.estado,monto:p.monto,eliminado:p.eliminado,esInicial:p.esInicial,tipoOperacion:p.tipoOperacion})),
       _wtUsers:externo?[]:lista};

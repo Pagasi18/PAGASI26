@@ -15,7 +15,11 @@ window.__DATOS_PRUEBA.colecciones.concesionarios={A:{id:'A',nombre:'Moto A',ciud
 const sedesPrueba=window.__DATOS_PRUEBA.colecciones.concesionarios;
 for(let i=2;i<24;i++)sedesPrueba['s'+i]={id:'s'+i,nombre:'MOTOS DE PRUEBA LARGA '+i,ciudad:'Zona '+i};
 Object.assign(equipoPrueba['u-21'],{nombre:'Alejandra Prueba',rol:'Vendedor',permisos:['dash','clientes','motos','creditos','contratos','redes','centro','listanegra'],concesionarios:Object.keys(sedesPrueba).slice(0,19)});
-
+if(location.search==='?sedes'){
+ window.__DATOS_PRUEBA.usuarioActual.uid='u-coro';
+ Object.assign(equipoPrueba['u-coro'],{rol:'Contador',concesionarios:['A','B'],permisos:['dash','creditos'],accesoPanel:{version:1,operaciones:'sedes',dashboard:'sedes'}});
+ localStorage.setItem('concesionarioActivo','A');
+}
 `;
 const fake=fs.readFileSync(path.join(__dirname,'navegador/fake-firebase.js'),'utf8');
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf'};
@@ -43,6 +47,20 @@ const server=http.createServer((req,res)=>{
     page.on('pageerror',e=>{errors.push(e.message);console.error(e);});
     page.on('dialog',d=>d.accept());
 
+    const multi=await browser.newPage();
+    await multi.context().route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+    multi.setDefaultTimeout(6000);
+    await multi.goto(origin+'/admin.html?sedes');
+    const selector=multi.locator('#conc-sw-btn');
+    await selector.waitFor();
+    assert.match(await selector.innerText(),/Todas mis sedes/i);
+    await selector.click();
+    await multi.getByRole('button',{name:/Moto B/}).click();
+    assert.match(await selector.innerText(),/Moto B/i);
+    await multi.reload();
+    await selector.waitFor();
+    assert.match(await selector.innerText(),/Todas mis sedes/i);
+    await multi.close();
     await page.goto(origin+'/admin.html');
     await page.waitForFunction(()=>typeof S!=='undefined'&&S.currentUser);
     await page.waitForTimeout(500);
@@ -74,6 +92,23 @@ const server=http.createServer((req,res)=>{
     assert.equal(await btn('save').isDisabled(),true);
     assert.equal(await page.locator('.au-access .au-body').evaluate(e=>e.scrollHeight-e.clientHeight),0);
     await shot('ale');
+    // En el visor y al iniciar, reunir las sedes asignadas aunque el navegador recuerde una.
+    const [resumen]=await Promise.all([page.waitForEvent('popup'),btn('preview').click()]);
+    try{
+      const marco=resumen.frameLocator('iframe');
+      await marco.locator('#app-root').waitFor({state:'visible',timeout:7000});
+      const f=resumen.frames().find(x=>x!==resumen.mainFrame());
+      assert.equal(await f.evaluate(()=>S.concesionarioActivo),null);
+      assert.match(await marco.locator('#conc-switcher').innerText(),/Todas mis sedes/i);
+      assert.deepEqual(await f.evaluate(()=>{
+        localStorage.setItem('concesionarioActivo','A');
+        _aplicarConcesionarioActivoRealtime();const inicio=S.concesionarioActivo;
+        _concSetActivo('B');_aplicarConcesionarioActivoRealtime();const elegida=S.concesionarioActivo;
+        _concSetActivo('AJENA');const protegida=S.concesionarioActivo;
+        _concSetActivo(null);_aplicarConcesionarioActivoRealtime();
+        return [inicio,elegida,protegida,S.concesionarioActivo];
+      }),[null,'B','B',null]);
+    }finally{await resumen.close();}
     await page.selectOption('#au-mode','todas');
     assert.equal(await page.locator('.au-sedes input:checked:disabled').count(),24);
     await page.selectOption('#au-mode','lista');
@@ -120,6 +155,7 @@ const server=http.createServer((req,res)=>{
         const f=vista.frames().find(x=>x!==vista.mainFrame());
         assert.equal(await f.evaluate(()=>typeof firebase==='undefined'&&!auth&&!db),true);
         assert.equal(await f.evaluate(()=>S.page),modulo);
+        assert.equal(await f.evaluate(()=>S.concesionarioActivo),'A');
         assert.equal(await f.evaluate(()=>S.currentUser.nombre),nombre);
         assert.equal(await page.evaluate(()=>S.currentUser.uid),'u-prueba');
         assert.deepEqual(await f.evaluate(()=>S.creds.map(x=>x.id)),['M-100']);

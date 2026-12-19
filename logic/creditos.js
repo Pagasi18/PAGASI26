@@ -491,15 +491,13 @@ function _wzRender(motoId){
   // ── PASO 1: Datos del cliente ──
   var buscaGlobal = typeof ClienteCedula!=='undefined' && ClienteCedula.disponible();
   var step1 = '<div class="fg" style="margin-bottom:10px"><label class="fsec" style="display:block;margin-bottom:5px">Cliente registrado</label>'
-    + '<div id="wz_cli_search_wrap" style="position:relative">'
+    + '<div id="wz_cli_search_wrap" style="position:relative" onfocusout="_wzCliAlSalir(this)">'
     + '<div id="wz_cli_chip" style="display:none;align-items:center;gap:8px;padding:9px 11px;background:rgba(74,107,255,.1);border:1.5px solid var(--p1);border-radius:9px">'
     + '<span style="width:8px;height:8px;border-radius:50%;background:var(--p1);flex-shrink:0"></span>'
     + '<div style="flex:1;min-width:0"><div id="wz_cli_chip_nom" style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div id="wz_cli_chip_ci" style="font-size:11px;color:var(--ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div></div>'
     + '<button type="button" onclick="_wzCliClear()" style="border:none;background:rgba(255,71,87,.12);color:var(--red);width:26px;height:26px;border-radius:6px;cursor:pointer;font-size:14px;font-weight:700">x</button>'
     + '</div>'
-    + (buscaGlobal ? '<div style="display:flex;gap:6px;align-items:center">' : '')
-    + '<input type="text" class="fi" id="wz_cli_search" autocomplete="off" style="min-width:0;flex:1" placeholder="'+(buscaGlobal?'Nombre o cédula':'Buscar cliente por nombre o cédula...')+'" oninput="_wzCliSearch()" onfocus="_wzCliSearch()" onblur="setTimeout(_wzCliBlur,200)">'
-    + (buscaGlobal ? ClienteCedula.texto()+'</div>' : '')
+    + '<input type="text" class="fi" id="wz_cli_search" autocomplete="off" aria-label="Buscar cliente por nombre, apellido o cédula" placeholder="Nombre, apellido o cédula" oninput="_wzCliFiltrar()" onfocus="_wzCliEnfocar(this)" onkeydown="_wzCliTecla(event)">'
     + '<input type="hidden" id="wz_cliente_sel" value="">'
     + '<div id="wz_cli_dd" style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:4px;background:var(--surf);border:1px solid var(--rim);border-radius:9px;max-height:280px;overflow-y:auto;box-shadow:0 10px 30px rgba(0,0,0,.12);z-index:100"></div>'
     + '</div>'
@@ -925,16 +923,43 @@ function _wzFg(label, id, type, placeholder, extra, required){
 }
 
 // ── Buscador de cliente (reemplaza el viejo select) ──
-// Filtra en vivo S.clientes por nombre o cédula y muestra dropdown
+function _wzCliFiltrar(){
+  if(typeof ClienteCedula!=='undefined' && ClienteCedula.disponible()) ClienteCedula.escribir();
+  else _wzCliSearch();
+}
+function _wzCliEnfocar(campo){
+  if(!campo.value || !document.getElementById('wz_ci_resultado') || !ClienteCedula.normalizar(campo.value) || window.__pgVistaEquipo) _wzCliSearch();
+}
+function _wzCliAlSalir(contenedor){
+  setTimeout(function(){
+    if(contenedor.isConnected && !contenedor.contains(document.activeElement)) _wzCliBlur();
+  },200);
+}
+function _wzCliTecla(ev){
+  if(ev.isComposing) return;
+  if(ev.key==='Escape'){_wzCliBlur();return;}
+  if(ev.key!=='Enter') return;
+  ev.preventDefault();
+  if(typeof ClienteCedula!=='undefined' && ClienteCedula.disponible() && ClienteCedula.normalizar(ev.target.value) && !window.__pgVistaEquipo){
+    ClienteCedula.buscar();
+  }else _wzCliFiltrar();
+}
 function _wzCliSearch(){
   var inp = document.getElementById('wz_cli_search');
   var dd = document.getElementById('wz_cli_dd');
-  if(!inp || !dd) return;
-  var q = (inp.value||'').toLowerCase().trim();
-  // Normalizar: quitar puntos, guiones, espacios, V/E (para que cédulas se busquen libremente)
-  var qNorm = q.replace(/[.\-\s]/g,'').replace(/^[ve]/,'');
+  if(!inp || !dd) return 0;
+  function texto(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
+  var q=texto(inp.value), palabras=q.split(/\s+/);
+  var numero=q.replace(/[.\s-]/g,'');
+  var prefijo=/^[vejgp]\d+$/.test(numero)?numero[0]:'';
+  var qNorm=prefijo?numero.slice(1):/^\d+$/.test(numero)?numero:'';
+  var clientes=typeof _concFiltrarClientes==='function'?_concFiltrarClientes(S.clientes):S.clientes||[];
+  var u=S.currentUser||{};
+  if(u.rol==='Vendedor Concesionario'){
+    clientes=clientes.filter(function(c){return (u.concesionarios||[]).includes(c.concesionarioId);});
+  }
   // Ordenar TODA la lista por fecha de creación DESC (más recientes primero)
-  var list = (S.clientes||[]).filter(function(c){ return c && !c.eliminado; })
+  var list = clientes.filter(function(c){ return c && !c.eliminado; })
     .slice().sort(function(a,b){
       var fa = a.creado || a.editadoEn || '';
       var fb = b.creado || b.editadoEn || '';
@@ -949,18 +974,19 @@ function _wzCliSearch(){
     resultados = list.slice(0, 8);
   } else {
     resultados = list.filter(function(c){
-      var nombre = (c.nombre||'').toLowerCase();
-      var ced = String(c.cedula||'').toLowerCase().replace(/[.\-\s]/g,'').replace(/^[ve]/,'');
-      var tel = (c.tel||'').replace(/[.\-\s]/g,'');
-      return nombre.indexOf(q) !== -1
-        || (qNorm && ced.indexOf(qNorm) !== -1)
-        || (qNorm && tel.indexOf(qNorm) !== -1);
+      var nombre=texto([c.nombre,c.apellido,c.apellidos].filter(Boolean).join(' '));
+      if(palabras.every(function(p){return nombre.includes(p);})) return true;
+      if(!qNorm) return false;
+      var ced=texto(c.cedula).replace(/[.\s-]/g,'');
+      var letra=/^[vejgp]/.test(ced)?ced[0]:'v';
+      return ((!prefijo || prefijo===letra) && ced.includes(qNorm)) ||
+        (!prefijo && String(c.tel||'').replace(/\D/g,'').includes(qNorm));
     }).slice(0, 30);
   }
   if(resultados.length === 0){
-    if(typeof ClienteCedula!=='undefined' && ClienteCedula.disponible()){ dd.style.display='none'; return; }
+    if(typeof ClienteCedula!=='undefined' && ClienteCedula.disponible()){ dd.innerHTML=''; dd.style.display='none'; return 0; }
     dd.innerHTML = '<div style="padding:14px;color:var(--ink3);font-size:12px;text-align:center">'
-      + (q ? 'Sin resultados — el cliente se creará como nuevo' : 'Sin clientes registrados')
+      + (q ? 'Sin coincidencias. Verifica el nombre o la cédula.' : 'Sin clientes registrados')
       + '</div>';
   } else {
     // Helper para fecha relativa
@@ -1002,7 +1028,7 @@ function _wzCliSearch(){
       var fechaTag = rel ? '<span style="font-size:10px;color:var(--ink3);font-weight:600;margin-left:auto;font-family:var(--fd)">'+rel+'</span>' : '';
       var bgHoverOut = esLead ? 'rgba(37,99,235,.06)' : 'none';
       var bgHoverIn = esLead ? 'rgba(37,99,235,.12)' : 'var(--gs)';
-      return '<button type="button" onmousedown="event.preventDefault();_wzCliPick(\''+String(c.id).replace(/'/g,'')+'\')" '
+      return '<button type="button" data-cliente="'+_e(c.id)+'" onmousedown="event.preventDefault()" onclick="_wzCliPick(this.dataset.cliente)" '
         + 'style="display:block;width:100%;text-align:left;padding:9px 12px;'+bg+';border:none;border-bottom:1px solid var(--rim2);cursor:pointer;font-family:var(--f);transition:background .15s" '
         + 'onmouseover="this.style.background=\''+bgHoverIn+'\'" onmouseout="this.style.background=\''+bgHoverOut+'\'">'
         + '<div style="display:flex;align-items:center;gap:6px"><span style="font-size:13px;font-weight:700;color:var(--ink)">'+nombreEsc+'</span>'+leadBadge+fechaTag+'</div>'
@@ -1011,6 +1037,7 @@ function _wzCliSearch(){
     }).join('');
   }
   dd.style.display = 'block';
+  return resultados.length;
 }
 
 // Cuando el input pierde foco, ocultar el dropdown (con un delay para permitir click en opción)

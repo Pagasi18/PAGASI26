@@ -2251,27 +2251,12 @@ function realtimeBootListo(maxMs){
 }
 // ── fin redibujo en tiempo real ─────────────────────────────────────────
 
+// El filtro pertenece a esta pestaña. Al entrar se ven juntas las sedes
+// autorizadas. Las actualizaciones de datos conservan la elección manual.
 function _aplicarConcesionarioActivoRealtime(){
-  try{
-    // El Administrador siempre trabaja con "Todos" por defecto: no forzar sede en tiempo real.
-    if(typeof isAdminUser==='function' && isAdminUser()) return;
-    var conc = S.concesionarios || [];
-    var savedConc = localStorage.getItem('concesionarioActivo');
-    // El usuario eligió explícitamente "todas mis sedes": respetarlo.
-    var eligioTodas = (typeof _concEligioTodas === 'function') && _concEligioTodas();
-    if(eligioTodas) S.concesionarioActivo = null;
-    else if(savedConc && conc.find(function(c){return c.id === savedConc;})) S.concesionarioActivo = savedConc;
-    if(S.currentUser && !eligioTodas){
-      var asignados = S.currentUser.concesionarios || [];
-      if(asignados.length === 1){
-        S.concesionarioActivo = asignados[0];
-        localStorage.setItem('concesionarioActivo', asignados[0]);
-      } else if(asignados.length > 1 && (!S.concesionarioActivo || asignados.indexOf(S.concesionarioActivo) === -1)){
-        S.concesionarioActivo = asignados[0];
-        localStorage.setItem('concesionarioActivo', asignados[0]);
-      }
-    }
-  }catch(e){}
+  var ids = (S.currentUser && S.currentUser.concesionarios) || [];
+  if(ids.length === 1) S.concesionarioActivo = ids[0];
+  else if(ids.length && !ids.includes(S.concesionarioActivo)) S.concesionarioActivo = null;
 }
 
 // La base solo devuelve los créditos del alcance elegido. Los pagos históricos
@@ -2655,42 +2640,7 @@ var DB = {
       // (28-nov-2026) El inventario de oficina ya no llega aquí ni se saca de la copia vieja del navegador
       // ('pagasi_inv_oficina'): esa copia podía subirse a la base como si fuera la lista buena. Lo lee su módulo.
       if(!Array.isArray(S.inventarioOficina)) S.inventarioOficina = [];
-      // ── Admin total (sin sedes asignadas) → SIEMPRE arranca con "Todos" ──
-      // Solo restauramos el concesionario guardado si el usuario tiene sedes específicas
-      // asignadas (no es admin total). Esto evita que el admin se quede pegado en una sede.
-      try{
-        var esAdminPuro = (typeof isAdminUser==='function' && isAdminUser()) || !S.currentUser || !(S.currentUser.concesionarios||[]).length;
-        if(esAdminPuro){
-          S.concesionarioActivo = null;
-          try{ localStorage.removeItem('concesionarioActivo'); }catch(e){}
-        } else {
-          var savedConc = localStorage.getItem('concesionarioActivo');
-          if(savedConc && (conc || S.concesionarios || []).find(function(c){return c.id === savedConc;})){
-            S.concesionarioActivo = savedConc;
-          }
-        }
-      }catch(e){}
-      // Si el usuario tiene UNA sola sede asignada, forzarla como activa (no permitir "Todos")
-      // EXCEPCIÓN: el Administrador siempre puede quedarse en "Todos".
-      try{
-        var _eligioTodas = (typeof _concEligioTodas === 'function') && _concEligioTodas();
-        if(_eligioTodas){
-          // Elección explícita del usuario: ver todas sus sedes juntas.
-          S.concesionarioActivo = null;
-        } else if(S.currentUser && !(typeof isAdminUser==='function' && isAdminUser())){
-          var asignados = S.currentUser.concesionarios || [];
-          if(asignados.length === 1){
-            S.concesionarioActivo = asignados[0];
-            try{ localStorage.setItem('concesionarioActivo', asignados[0]); }catch(e){}
-          } else if(asignados.length > 1){
-            // Si tiene varias y el savedConc no está en su lista, usar la primera
-            if(!S.concesionarioActivo || asignados.indexOf(S.concesionarioActivo) === -1){
-              S.concesionarioActivo = asignados[0];
-              try{ localStorage.setItem('concesionarioActivo', asignados[0]); }catch(e){}
-            }
-          }
-        }
-      }catch(e){}
+      _aplicarConcesionarioActivoRealtime();
       if(!FIREBASE_READY || snaps[16]) calcularMoraAuto();
       else toast('No se pudo verificar la fecha del servidor. Se conserva la mora registrada hasta recuperar la conexión.','info');
       cargarCuentasBanc();
@@ -3553,20 +3503,7 @@ function _attachCurrentUserListener(uid){
       if(data.nombre) S.currentUser.nombre = data.nombre;
       S.currentUser.concesionarios = data.concesionarios || [];
       S.currentUser.comisiones = data.comisiones || null;
-      // Auto-set sede activa si tiene 1 sola asignada
-      try{
-        var _asgn = S.currentUser.concesionarios || [];
-        var _todas = (typeof _concEligioTodas === 'function') && _concEligioTodas();
-        if((typeof isAdminUser==='function' && isAdminUser()) || _todas){
-          /* Administrador, o el usuario eligió "todas": no forzar sede */
-        } else if(_asgn.length === 1){
-          S.concesionarioActivo = _asgn[0];
-          try{ localStorage.setItem('concesionarioActivo', _asgn[0]); }catch(e){}
-        } else if(_asgn.length > 1 && _asgn.indexOf(S.concesionarioActivo) === -1){
-          S.concesionarioActivo = _asgn[0];
-          try{ localStorage.setItem('concesionarioActivo', _asgn[0]); }catch(e){}
-        }
-      }catch(e){}
+      _aplicarConcesionarioActivoRealtime();
       if(typeof _renderConcSwitcher === 'function') _renderConcSwitcher();
       // Avisar al usuario
       try{
@@ -4491,6 +4428,8 @@ function recargarDesdeFirebase(){
 // Logica de cuentas, movimientos, historial y pendientes movida a logic/cuentas.js.
 
 function init() {
+  S.concesionarioActivo = null;
+  _aplicarConcesionarioActivoRealtime();
   // Mostrar el contenedor principal
   var appRoot = $('app-root');
   if (appRoot) appRoot.style.display = 'flex';
