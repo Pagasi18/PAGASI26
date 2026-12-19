@@ -102,22 +102,24 @@ const server=http.createServer((req,res)=>{
     });
     await multi.getByText('Mis tareas',{exact:true}).waitFor();
     assert.match(await multi.locator('.ie-todo').innerText(),/Motos por vincular\s+1/);
-    assert.deepEqual(await multi.evaluate(()=>InicioEquipo.comprasDeSedes(S.currentUser).map(g=>g.id)),[1,2]);
     const indicadores=()=>multi.locator('.ie-kpi strong').allTextContents();
     assert.deepEqual(await indicadores(),['31','33','30','1']);
     const totales=()=>multi.locator('.ie-home .dash-big').allTextContents();
-    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$182']);
-    assert.equal((await totales()).length,5);
-    for(const id of ['cred','cuo','ing','egr','cobrosp']){
-      const periodos=id==='cobrosp'?['q','m','a','d']:['q','m','d'];
-      for(const per of periodos){
-        const boton=multi.locator('#dash-'+id+'-'+per);
-        await boton.click();
-        assert.equal(await boton.getAttribute('class'),'on');
-        assert.notEqual(await multi.locator('#dash-'+id+'-big').innerText(),'—');
-      }
+    const soloCantidades=async cantidad=>{
+      assert.deepEqual(await totales(),[cantidad+' otorgados']);
+      assert.equal(await multi.locator('#cnt [data-grafico],#cnt canvas').count(),2);
+      assert(!/\$|ingresos|egresos|cuotas cobradas|cobros programados|informe de cobranza/i.test(await multi.locator('#cnt').textContent()));
+      assert(await multi.evaluate(()=>['cuotas','ingresos','egresos','programados'].every(tipo=>
+        !tarjetaGraficoDash(tipo)&&!InicioEquipo.datosGrafico(tipo).filas.length)));
+      assert(await multi.evaluate(()=>InicioEquipo.datosGrafico('creditos').filas.every(c=>Object.keys(c).join()==='fecha')));
+    };
+    await soloCantidades(31);
+    for(const per of ['q','m','d']){
+      const boton=multi.locator('#dash-cred-'+per);
+      await boton.click();
+      assert.equal(await boton.getAttribute('class'),'on');
+      await soloCantidades(31);
     }
-    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$182']);
     await multi.evaluate(()=>document.querySelector('#cnt').scrollTop=0);
     assert.match(await multi.locator('.ie-hero time').innerText(),/Sábado.*19.*diciembre.*2026/);
     assert.equal(await multi.locator('.ie-week [aria-current]').innerText().then(s=>s.includes('19')),true);
@@ -142,10 +144,10 @@ const server=http.createServer((req,res)=>{
     assert.match(await multi.locator('#ov').innerText(),/M-776/);
     await multi.evaluate(()=>{closeM();S.concesionarioActivo='A';S.currentUser.accesoPanel.dashboard='propio';$('cnt').innerHTML=PG.dash();InicioEquipo.pintar();});
     assert.deepEqual(await indicadores(),['15','17','15','0']);
-    assert.deepEqual((await totales()).slice(0,3),['15 otorgados','$70','$90']);
+    await soloCantidades(15);
     assert.equal(await multi.locator('#dash-egr-chart').count(),0);
     await multi.evaluate(()=>{S.currentUser.concesionarios.push('D');S.concesionarioActivo='D';$('cnt').innerHTML=PG.dash();InicioEquipo.pintar();});
-    assert.deepEqual(await totales(),['0 otorgados','$0','$0','$0']);
+    await soloCantidades(0);
     await multi.evaluate(()=>{S.concesionarioActivo='A';$('cnt').innerHTML=PG.dash();InicioEquipo.pintar();});
     assert.equal(await multi.locator('.ie-home [data-credito="M-773"]').count(),0);
     assert.match(await multi.locator('.ie-scope').innerText(),/Solo mis ventas.*Moto A/s);
@@ -153,6 +155,15 @@ const server=http.createServer((req,res)=>{
     assert.equal(await multi.locator('.ie-home button:not(.dash-seg button)').count(),0);
     assert.equal(await multi.locator('.ie-home [data-grafico]').count(),1);
     assert(!/Mis tareas|Compromisos|Motos por vincular/.test(await multi.locator('.ie-home').textContent()));
+    for(const rol of ['Empleado','Cobrador','Vendedor','Contador','Gerente']){
+      await multi.evaluate(rol=>{
+        Object.assign(S.currentUser,{rol,permisos:['dash','pagos','creditos','reportes','cuentas'],concesionarios:[],
+          accesoPanel:{version:1,dashboard:'global',operaciones:'global'}});
+        S.concesionarioActivo=null;
+        $('cnt').innerHTML=PG.dash();InicioEquipo.pintar();
+      },rol);
+      await soloCantidades(32);
+    }
     await multi.close();
     await page.goto(origin+'/admin.html');
     await page.waitForFunction(()=>typeof S!=='undefined'&&S.currentUser);

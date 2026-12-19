@@ -29,14 +29,11 @@ var VistaEquipo=(()=>{
     const lista=personas.map(x=>({uid:x.uid,nombre:x.nombre,rol:x.rol,suspendido:!!x.suspendido,eliminado:!!x.eliminado}));
     const datos={currentUser:perfil(u),concesionarios:(S.concesionarios||[]).filter(visible),concesionarioActivo:sedes.length===1?sedes[0]:null,
       creds,clientes,motos:A.datos(u,S.motos||[],'motos'),
-      pagos:ver('pagos')||fin||ver('dash')||ver('comisiones')?cobros:cobros.map(p=>({cred:p.cred,estado:p.estado,monto:p.monto,eliminado:p.eliminado,esInicial:p.esInicial,tipoOperacion:p.tipoOperacion})),
+      pagos:ver('pagos')||fin||ver('comisiones')?cobros:cobros.map(p=>({cred:p.cred,estado:p.estado,monto:p.monto,eliminado:p.eliminado,esInicial:p.esInicial,tipoOperacion:p.tipoOperacion})),
       _wtUsers:externo?[]:lista};
     if(admin||fin){
       for(const k of ['cuentas','cuentasPendientes','facturas','egresos','movimientos'])
         datos[k]=(S[k]||[]).filter(x=>admin||A.deSede(u,x));
-    }
-    if(!admin&&ver('reportes')&&ver('dash')&&typeof InicioEquipo!=='undefined'){
-      datos.comprasInicio=InicioEquipo.comprasDeSedes(u);
     }
     if(ver('gps'))datos.gps=(S.gps||[]).filter(x=>admin||creds.some(c=>c.id===x.credId));
     return {datos,usuarios:admin?personas.map(perfil):datos._wtUsers,plan:PLAN,catalogo:CATALOGO,empresa:_empresa};

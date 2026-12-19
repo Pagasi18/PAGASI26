@@ -260,10 +260,11 @@ var _dashPeriodo = { ingresos: 'diario', creditos: 'diario', egresos: 'diario', 
 // Solo los lienzos del equipo reciben una selección explícita. Una lista
 // vacía significa cero, nunca volver a los datos de toda la empresa.
 function _datosLienzo(canvas,tipo){
-  if(!canvas.closest?.('.ie-home'))return null;
+  if(isAdminUser())return null;
   return InicioEquipo.datosGrafico(tipo);
 }
 function getDashData(tipo, periodo, equipo){
+  if(equipo&&tipo!=='creditos')return [];
   var now = equipo ? parseFechaLocal(hoyLocalISO()) : new Date();
   var buckets = [];
   var matchFn;
@@ -309,20 +310,20 @@ function getDashData(tipo, periodo, equipo){
   };
 
   if(tipo === 'ingresos'){
-    var pagosData = equipo ? equipo.filas : _concFiltrar(S.pagos||[]);
-    if(!equipo && !pagosData.length) pagosData = S.pagos||[];
+    var pagosData = _concFiltrar(S.pagos||[]);
+    if(!pagosData.length) pagosData = S.pagos||[];
     pagosData.filter(function(p){ return !p.eliminado&&p.estado==='confirmado'&&p.fecha; }).forEach(function(p){
       var f = toDateStr(p.fecha);
       buckets.forEach(function(b){ if(f && matchFn(f,b)){ b.total+=parseFloat(p.monto)||0; b.count++; } });
     });
   } else if(tipo === 'egresos'){
-    var egrData = equipo ? equipo.filas : _concFiltrar(S.egresos||[]);
-    if(!equipo && !egrData.length) egrData = S.egresos||[];
+    var egrData = _concFiltrar(S.egresos||[]);
+    if(!egrData.length) egrData = S.egresos||[];
     // total = todo (no se toca, lo usan otros sitios); ademas, separado:
     //   gastos    = lo que de verdad cuesta operar
     //   motos     = compra de motos, SOLO lo que Pagasi financia
     //   iniciales = la inicial del cliente (se muestra aparte, no suma)
-    var _idsIni = equipo ? _idsInicialDeDatos(equipo.filas,equipo.creditos) : _egrIdsInicial();
+    var _idsIni = _egrIdsInicial();
     egrData.filter(function(e){ return !e.eliminado&&e.fecha; }).forEach(function(e){
       var f = toDateStr(e.fecha);
       var m = parseFloat(e.monto)||0;
@@ -335,8 +336,8 @@ function getDashData(tipo, periodo, equipo){
     });
   } else if(tipo === 'cuotas'){
     // Cuotas cobradas = pagos confirmados que NO son la inicial (mismo criterio que el KPI "Cobrado")
-    var pagosCuo = equipo ? equipo.filas : _concFiltrar(S.pagos||[]);
-    if(!equipo && !pagosCuo.length) pagosCuo = S.pagos||[];
+    var pagosCuo = _concFiltrar(S.pagos||[]);
+    if(!pagosCuo.length) pagosCuo = S.pagos||[];
     pagosCuo.filter(function(p){ return !p.eliminado&&p.estado==='confirmado'&&!p.esInicial&&p.tipoOperacion!=='inicial_credito'&&p.fecha; }).forEach(function(p){
       var f = toDateStr(p.fecha);
       buckets.forEach(function(b){ if(f && matchFn(f,b)){ b.total+=parseFloat(p.monto)||0; b.count++; } });
@@ -362,16 +363,13 @@ function getDashData(tipo, periodo, equipo){
 // quita las iniciales en uno"). Devuelve los ids de los egresos que son la
 // inicial: por cada moto, UNO solo, el que coincide con el inicial del credito.
 function _egrIdsInicial(){
-  return _idsInicialDeDatos(S.egresos||[],S.creds||[]);
-}
-function _idsInicialDeDatos(egresos,creditos){
   var porMoto = {};
-  egresos.forEach(function(e){
+  (S.egresos||[]).forEach(function(e){
     if(!e || e.eliminado || e.origenAuto!=='compra_moto' || e.motoIdRef==null) return;
     (porMoto[String(e.motoIdRef)] = porMoto[String(e.motoIdRef)] || []).push(e);
   });
   var iniDeMoto = {};
-  creditos.forEach(function(c){
+  (S.creds||[]).forEach(function(c){
     if(!c || c.eliminado || c.estado==='cancelado' || c.motoId==null) return;
     var ini = parseFloat(c.ini)||0;
     if(ini>0) iniDeMoto[String(c.motoId)] = ini;
@@ -635,13 +633,13 @@ function renderCredCobrosChart(){
   });
 }
 // ── Cobros programados — DASHBOARD (reusa la lógica de buckets) ──
-function _cobrosProgramadosBuckets(periodo,equipo){
+function _cobrosProgramadosBuckets(periodo){
   // Mismo criterio que la grafica de Creditos y que las tarjetas: activo + mora
-  var activos = (equipo?equipo.filas:_concFiltrar(S.creds||[])).filter(function(c){ return !c.eliminado && (c.estado==='activo'||c.estado==='mora') && c.fecha; });
-  var ahora = equipo ? parseFechaLocal(hoyLocalISO()).getTime() : Date.now();
+  var activos = _concFiltrar(S.creds||[]).filter(function(c){ return !c.eliminado && (c.estado==='activo'||c.estado==='mora') && c.fecha; });
+  var ahora = Date.now();
   var MS_DIA = 24*60*60*1000;
   var MS_QUINCENA = 15*MS_DIA;
-  var now = new Date(ahora);
+  var now = new Date();
   var buckets = [];
   var subTxt = '';
   if(periodo === 'diario'){
@@ -748,6 +746,7 @@ function setDashCobrospPeriodo(periodo){
   renderDashCobrospChart();
 }
 function renderDashCobrospChart(){
+  if(!isAdminUser())return;
   var canvas = document.getElementById('dash-cobrosp-chart');
   if(!canvas || typeof Chart==='undefined') return;
   var periodo = _dashCobrospPeriodo || 'diario';
@@ -755,7 +754,7 @@ function renderDashCobrospChart(){
   var p1 = isDark ? '#3B82F6' : '#2563EB';
   var p1t = isDark ? 'rgba(59,130,246,0.18)' : 'rgba(37,99,235,0.12)';
   var ink3 = isDark ? '#6B6896' : '#9794BB';
-  var r = _cobrosProgramadosBuckets(periodo,_datosLienzo(canvas,'programados'));
+  var r = _cobrosProgramadosBuckets(periodo);
   var buckets = r.buckets;
   var sub = document.getElementById('dash-cobrosp-sub'); if(sub) sub.textContent = r.subTxt;
   var labels = buckets.map(function(b){ return b.label; });
@@ -784,11 +783,12 @@ function renderDashCobrospChart(){
   });
 }
 function renderDashChart(){
+  if(!isAdminUser())return;
   var canvas = document.getElementById('dash-chart');
   if(!canvas || typeof Chart === 'undefined') return;
   var wrapper=canvas.parentElement; if(wrapper) wrapper.style.height='160px';
   var periodo = _dashPeriodo.ingresos || 'diario';
-  var data = getDashData('ingresos', periodo, _datosLienzo(canvas,'ingresos'));
+  var data = getDashData('ingresos', periodo);
   var labels = data.map(function(x){ return x.label; });
   var values = data.map(function(x){ return x.total; });
   var isDark = document.documentElement.getAttribute('data-theme')==='dark';
@@ -817,11 +817,12 @@ function renderDashChart(){
 
 var _dashEgrChart = null;
 function renderDashEgrChart(){
+  if(!isAdminUser())return;
   var canvas = document.getElementById('dash-egr-chart');
   if(!canvas || typeof Chart === 'undefined') return;
   var wrapper = canvas.parentElement; if(wrapper) wrapper.style.height='160px';
   var periodo = _dashPeriodo.egresos || 'diario';
-  var data = getDashData('egresos', periodo, _datosLienzo(canvas,'egresos'));
+  var data = getDashData('egresos', periodo);
   // UNA barra: todo el dinero que sale, SIN la inicial del cliente (Adam,
   // 17-sep-2026: "los gastos operativos siempre estan en cero porque no los
   // cargan... quiero el dinero que sale sin las iniciales"). El globito avisa
@@ -865,11 +866,12 @@ function renderDashEgrChart(){
 // ══════════════════════════════════════════
 var _dashCuotasChart = null;
 function renderDashCuotasChart(){
+  if(!isAdminUser())return;
   var canvas = document.getElementById('dash-cuo-chart');
   if(!canvas || typeof Chart === 'undefined') return;
   var wrapper = canvas.parentElement; if(wrapper) wrapper.style.height='160px';
   var periodo = _dashPeriodo.cuotas || 'diario';
-  var data = getDashData('cuotas', periodo, _datosLienzo(canvas,'cuotas'));
+  var data = getDashData('cuotas', periodo);
   var labels = data.map(function(x){ return x.label; });
   var counts = data.map(function(x){ return x.count; });
   var montos = data.map(function(x){ return x.total; });

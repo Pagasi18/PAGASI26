@@ -34,79 +34,26 @@ var InicioEquipo=(()=>{
   function indicador(k,color,titulo,total,nota){
     return `<div class="ie-card ie-kpi">${icono(k,color)}<div>${titulo}<strong>${total}</strong><small>${nota}</small></div></div>`;
   }
-  function tiposGraficos(){
-    if(!puede('dash'))return [];
-    const tipos=['creditos'];
-    const fin=puede('reportes');
-    if(fin||puede('pagos'))tipos.push('cuotas');
-    if(fin){
-      tipos.push('ingresos');
-      // Un gasto de la sede no identifica al vendedor.
-      if(Acceso26.tablero(S.currentUser)!=='propio')tipos.push('egresos');
-    }
-    if(fin||puede('pagos'))tipos.push('programados');
-    return tipos;
-  }
+  // El inicio del equipo muestra cantidades, incluso con acceso a Finanzas o Cobranza.
   function graficos(tareas){
-    if(typeof _datosLienzo!=='function')return tareas;
-    const tipos=tiposGraficos();
-    const serie=tipos.filter(t=>t!=='programados');
-    const fila=serie.length>1?`<div class="ie-charts" style="--ie-cols:${serie.length}">${serie.map(tarjetaGraficoDash).join('')}</div>`:'';
-    const par=tipos.includes('programados')?'programados':serie[0];
-    const nota=tipos.includes('egresos')&&(S.concesionarioActivo||Acceso26.asignadas(S.currentUser).length)?
-      '<div class="ie-note">Los egresos incluyen solo gastos identificados con la sede y compras vinculadas a sus créditos, sin las iniciales.</div>':'';
-    return fila+nota+`<div class="ie-grid">${tareas}${par?tarjetaGraficoDash(par):''}</div>`;
+    if(typeof _datosLienzo!=='function'||!puede('dash'))return tareas;
+    return `<div class="ie-grid">${tareas}${tarjetaGraficoDash('creditos')}</div>`;
   }
-  // Las compras automáticas antiguas y actuales guardan motoIdRef, sin sede.
-  // Solo atribuirlas cuando existe un único crédito que identifica esa sede.
-  // La vista previa recibe exclusivamente los campos necesarios para sumar.
-  function comprasDeSedes(u){
-    if(!Acceso26.ver(u,'reportes')||!['sedes','global'].includes(Acceso26.tablero(u)))return [];
-    const porMoto=new Map();
-    for(const c of S.creds||[]){
-      if(!c?.motoId||c.eliminado||c.rechazadoEn||['cancelado','rechazado','pendiente_revision'].includes(c.estado))continue;
-      const k=String(c.motoId);
-      porMoto.set(k,porMoto.has(k)?null:c);
-    }
-    const compras=[];
-    for(const g of S.egresos||[]){
-      if(!g||g.eliminado||g.concesionarioId||g.origenAuto!=='compra_moto'||!g.motoIdRef)continue;
-      const c=porMoto.get(String(g.motoIdRef));
-      if(!c?.concesionarioId||!Acceso26.credito(u,c))continue;
-      const {id,fecha,monto,motoIdRef,origenAuto}=g;
-      compras.push({id,fecha,monto,motoIdRef,origenAuto,concesionarioId:c.concesionarioId});
-    }
-    return compras;
-  }
-  // Recalcular el alcance en cada cambio de período, incluso si está vacío.
   function datosGrafico(tipo){
-    if(!tiposGraficos().includes(tipo))return {filas:[],creditos:[]};
-    const u=S.currentUser,seleccion=S.concesionarioActivo;
-    const creditos=Acceso26.ventas(u,seleccion).filter(c=>!c.rechazadoEn&&c.estado!=='rechazado'&&c.estado!=='pendiente_revision');
-    if(tipo==='creditos'||tipo==='programados')return {filas:creditos,creditos};
-    const enVista=x=>Acceso26.deSede(u,x)&&(!seleccion||x.concesionarioId===seleccion);
-    if(tipo==='egresos'){
-      const sinSedes=Acceso26.tablero(u)==='sedes'&&!Acceso26.asignadas(u).length;
-      if(sinSedes)return {filas:[],creditos};
-      const filas=(S.egresos||[]).filter(enVista);
-      if(seleccion||Acceso26.asignadas(u).length){
-        const compras=window.__pgVistaEquipo?S.comprasInicio||[]:comprasDeSedes(u);
-        filas.push(...compras.filter(enVista));
-      }
-      return {filas,creditos};
-    }
-    const pagos=Acceso26.pagosDeCreditos(S.pagos||[],creditos).filter(p=>!p.concesionarioId||enVista(p));
-    return {filas:pagos,creditos};
+    if(tipo!=='creditos'||!puede('dash'))return {filas:[]};
+    const filas=Acceso26.ventas(S.currentUser,S.concesionarioActivo)
+      .filter(c=>!c.rechazadoEn&&!['rechazado','pendiente_revision','cancelado'].includes(c.estado))
+      .map(c=>({fecha:c.fecha||c.creadoEn||c.fechaCreacion||c.createdAt}));
+    return {filas};
   }
   function pintar(){
-    const cont=document.querySelector('#cnt .ie-home');
-    if(!cont||typeof _datosLienzo!=='function')return;
-    const dibujar={creditos:renderCredChart,cuotas:renderDashCuotasChart,ingresos:renderDashChart,egresos:renderDashEgrChart,programados:renderDashCobrospChart};
-    for(const tarjeta of cont.querySelectorAll('[data-grafico]')){
-      if(typeof Chart==='undefined'){
-        tarjeta.querySelector('canvas').parentElement.textContent='Gráfico no disponible. Actualiza la página para volver a cargarlo.';
-      }else dibujar[tarjeta.dataset.grafico]();
+    const canvas=document.querySelector('#cnt .ie-home #dash-cred-chart');
+    if(!canvas||!puede('dash'))return;
+    if(typeof Chart==='undefined'||typeof renderCredChart!=='function'){
+      canvas.parentElement.textContent='Gráfico no disponible. Actualiza la página para volver a cargarlo.';
+      return;
     }
+    renderCredChart();
   }
   function abrir(id){
     const u=S.currentUser;
@@ -230,5 +177,5 @@ var InicioEquipo=(()=>{
       ${recientes(ventas)}
     </div>`;
   }
-  return {html,abrir,desplegar,consultarTareas,pintar,datosGrafico,comprasDeSedes};
+  return {html,abrir,desplegar,consultarTareas,pintar,datosGrafico};
 })();

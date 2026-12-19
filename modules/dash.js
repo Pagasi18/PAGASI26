@@ -1,5 +1,6 @@
 // Ambos paneles usan las mismas tarjetas y los mismos renderizadores de Chart.js.
 function tarjetaGraficoDash(tipo){
+  if(tipo!=='creditos' && !isAdminUser())return '';
   const [pre,titulo,color]={
     creditos:['cred','Créditos','var(--green)'],
     cuotas:['cuo','Cuotas cobradas','#0E9488'],
@@ -31,18 +32,12 @@ function tarjetaGraficoDash(tipo){
 
 // Pagasi module: dash
 PG.dash = function(){
-  if(typeof Acceso26!=='undefined' && typeof InicioEquipo!=='undefined' &&
-     (Acceso26.restringido() || isEmpleadoRole())){
-    const inicio=InicioEquipo.html(S.currentUser,S.concesionarioActivo);
-    // Mantener el informe anterior solo para el personal de cobranza global.
-    if(inicio && !Acceso26.restringido() && hasModuleAccess('pagos') && !S.concesionarioActivo){
-      return inicio+'<details class="ie-legacy ie-card" ontoggle="if(this.open && !this.lastElementChild.childElementCount)this.lastElementChild.innerHTML=empleadoDashHTML()"><summary>Mi informe de cobranza</summary><div></div></details>';
-    }
-    return inicio;
+  // «Global» amplía el conjunto de sedes, no habilita el panel financiero.
+  if(!isAdminUser()){
+    if(!S.currentUser||typeof Acceso26==='undefined'||Acceso26.tablero(S.currentUser)==='ninguno')return '';
+    if(typeof InicioEquipo==='undefined')return Acceso26.dashboard(S.currentUser,S.concesionarioActivo);
+    return InicioEquipo.html(S.currentUser,S.concesionarioActivo);
   }
-  if(typeof Acceso26!=='undefined' && Acceso26.restringido()) return Acceso26.dashboard(S.currentUser,S.concesionarioActivo);
-  // Los empleados ven un dashboard especializado
-  if(isEmpleadoRole()) return empleadoDashHTML();
 
   // ── Variables filtradas por concesionario activo ──
   // Si hay un concesionario en el switcher, todas las métricas se calculan solo sobre esos datos.
