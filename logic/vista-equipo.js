@@ -35,6 +35,9 @@ var VistaEquipo=(()=>{
       for(const k of ['cuentas','cuentasPendientes','facturas','egresos','movimientos'])
         datos[k]=(S[k]||[]).filter(x=>admin||A.deSede(u,x));
     }
+    if(!admin&&ver('reportes')&&ver('dash')&&typeof InicioEquipo!=='undefined'){
+      datos.comprasInicio=InicioEquipo.comprasDeSedes(u);
+    }
     if(ver('gps'))datos.gps=(S.gps||[]).filter(x=>admin||creds.some(c=>c.id===x.credId));
     return {datos,usuarios:admin?personas.map(perfil):datos._wtUsers,plan:PLAN,catalogo:CATALOGO,empresa:_empresa};
   }

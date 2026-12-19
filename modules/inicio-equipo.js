@@ -53,7 +53,30 @@ var InicioEquipo=(()=>{
     const serie=tipos.filter(t=>t!=='programados');
     const fila=serie.length>1?`<div class="ie-charts" style="--ie-cols:${serie.length}">${serie.map(tarjetaGraficoDash).join('')}</div>`:'';
     const par=tipos.includes('programados')?'programados':serie[0];
-    return fila+`<div class="ie-grid">${tareas}${par?tarjetaGraficoDash(par):''}</div>`;
+    const nota=tipos.includes('egresos')&&(S.concesionarioActivo||Acceso26.asignadas(S.currentUser).length)?
+      '<div class="ie-note">Los egresos incluyen solo gastos identificados con la sede y compras vinculadas a sus créditos, sin las iniciales.</div>':'';
+    return fila+nota+`<div class="ie-grid">${tareas}${par?tarjetaGraficoDash(par):''}</div>`;
+  }
+  // Las compras automáticas antiguas y actuales guardan motoIdRef, sin sede.
+  // Solo atribuirlas cuando existe un único crédito que identifica esa sede.
+  // La vista previa recibe exclusivamente los campos necesarios para sumar.
+  function comprasDeSedes(u){
+    if(!Acceso26.ver(u,'reportes')||!['sedes','global'].includes(Acceso26.tablero(u)))return [];
+    const porMoto=new Map();
+    for(const c of S.creds||[]){
+      if(!c?.motoId||c.eliminado||c.rechazadoEn||['cancelado','rechazado','pendiente_revision'].includes(c.estado))continue;
+      const k=String(c.motoId);
+      porMoto.set(k,porMoto.has(k)?null:c);
+    }
+    const compras=[];
+    for(const g of S.egresos||[]){
+      if(!g||g.eliminado||g.concesionarioId||g.origenAuto!=='compra_moto'||!g.motoIdRef)continue;
+      const c=porMoto.get(String(g.motoIdRef));
+      if(!c?.concesionarioId||!Acceso26.credito(u,c))continue;
+      const {id,fecha,monto,motoIdRef,origenAuto}=g;
+      compras.push({id,fecha,monto,motoIdRef,origenAuto,concesionarioId:c.concesionarioId});
+    }
+    return compras;
   }
   // Recalcular el alcance en cada cambio de período, incluso si está vacío.
   function datosGrafico(tipo){
@@ -64,7 +87,13 @@ var InicioEquipo=(()=>{
     const enVista=x=>Acceso26.deSede(u,x)&&(!seleccion||x.concesionarioId===seleccion);
     if(tipo==='egresos'){
       const sinSedes=Acceso26.tablero(u)==='sedes'&&!Acceso26.asignadas(u).length;
-      return {filas:sinSedes?[]:(S.egresos||[]).filter(enVista),creditos};
+      if(sinSedes)return {filas:[],creditos};
+      const filas=(S.egresos||[]).filter(enVista);
+      if(seleccion||Acceso26.asignadas(u).length){
+        const compras=window.__pgVistaEquipo?S.comprasInicio||[]:comprasDeSedes(u);
+        filas.push(...compras.filter(enVista));
+      }
+      return {filas,creditos};
     }
     const pagos=Acceso26.pagosDeCreditos(S.pagos||[],creditos).filter(p=>!p.concesionarioId||enVista(p));
     return {filas:pagos,creditos};
@@ -166,9 +195,9 @@ var InicioEquipo=(()=>{
       grupos.push(grupo('cobranza','ie-blue','Compromisos para hoy',compromisos,detalle));
     }
     grupos.push(grupo('aprobaciones','ie-amber','Créditos en revisión',revision,detalle));
-    if(puede('contratos')&&puede('creditos')){
-      const firmas=vigentes.filter(c=>!c.contratoFirmado);
-      grupos.push(grupo('contratos','ie-purple','Sin firma confirmada',firmas,detalle));
+    if(puede('motos')&&puede('creditos')){
+      const faltantes=vigentes.filter(c=>c.motoPendiente&&!c.motoId);
+      grupos.push(grupo('motos','ie-purple','Motos por vincular',faltantes,detalle));
     }
     if(cobros||puede('creditos')){
       const mora=vigentes.filter(c=>c.mora>0||c.estado==='mora').sort((a,b)=>(b.mora||0)-(a.mora||0));
@@ -201,5 +230,5 @@ var InicioEquipo=(()=>{
       ${recientes(ventas)}
     </div>`;
   }
-  return {html,abrir,desplegar,consultarTareas,pintar,datosGrafico};
+  return {html,abrir,desplegar,consultarTareas,pintar,datosGrafico,comprasDeSedes};
 })();

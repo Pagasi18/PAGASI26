@@ -78,7 +78,7 @@ const server=http.createServer((req,res)=>{
     assert.equal(await multi.locator('.ie-sales .ie-row').count(),0);
     await multi.evaluate(()=>{
       const u=S.currentUser;
-      u.permisos.push('pagos','contratos','centro','reportes');
+      u.permisos.push('pagos','contratos','centro','reportes','motos');
       Object.assign(u,{email:'coromoto@pagasi.local'});
       window.hoyLocalISO=()=> '2026-12-19';
       const base={estado:'activo',concesionarioId:'A',fecha:'2026-12-19',plazo:12,cuota:25,fin:300,contratoFirmado:true,vendedorUid:u.uid};
@@ -86,6 +86,8 @@ const server=http.createServer((req,res)=>{
       S.creds=Array.from({length:31},(_,i)=>({...base,id:'M-'+(775-i),modelo:modelos[i%5],
         fecha:'2026-12-'+(19-[0,1,1,1,2,2,2,2,2,3,3,4,4,4,4,4,4,5,5,5,5,5,5,5,6,6,6,6,7,7,7][i]),
         concesionarioId:i%2?'B':'A',contratoFirmado:i>2,estado:i===1?'mora':i===7?'completado':'activo',mora:i===1?4:0}));
+      Object.assign(S.creds[0],{motoId:580,ini:50});
+      S.creds[3].motoPendiente=true;
       S.creds[5].fechaCompromiso='2026-12-19';
       S.creds[2].vendedorUid='otro';
       S.creds.push({...base,id:'M-776',estado:'pendiente_revision',modelo:'En espera'},
@@ -94,13 +96,17 @@ const server=http.createServer((req,res)=>{
       const pago={estado:'confirmado',fecha:'2026-12-19',cred:'M-775',monto:70};
       S.pagos=[pago,{...pago,esInicial:true,monto:20},{...pago,cred:'M-801',monto:900},{...pago,cred:'M-773',monto:10}];
       S.egresos=[{fecha:pago.fecha,monto:32,concesionarioId:'A'},{fecha:pago.fecha,monto:150,concesionarioId:'C'}];
+      const compra={origenAuto:'compra_moto',motoIdRef:580,fecha:pago.fecha,monto:50};
+      S.egresos.push({...compra,id:1},{...compra,id:2,monto:150},{...compra,id:3,motoIdRef:581},{...compra,id:4,concesionarioId:'C'});
       nav('dash');
     });
     await multi.getByText('Mis tareas',{exact:true}).waitFor();
+    assert.match(await multi.locator('.ie-todo').innerText(),/Motos por vincular\s+1/);
+    assert.deepEqual(await multi.evaluate(()=>InicioEquipo.comprasDeSedes(S.currentUser).map(g=>g.id)),[1,2]);
     const indicadores=()=>multi.locator('.ie-kpi strong').allTextContents();
     assert.deepEqual(await indicadores(),['31','33','30','1']);
     const totales=()=>multi.locator('.ie-home .dash-big').allTextContents();
-    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$32']);
+    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$182']);
     assert.equal((await totales()).length,5);
     for(const id of ['cred','cuo','ing','egr','cobrosp']){
       const periodos=id==='cobrosp'?['q','m','a','d']:['q','m','d'];
@@ -111,7 +117,7 @@ const server=http.createServer((req,res)=>{
         assert.notEqual(await multi.locator('#dash-'+id+'-big').innerText(),'—');
       }
     }
-    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$32']);
+    assert.deepEqual((await totales()).slice(0,4),['31 otorgados','$80','$100','$182']);
     await multi.evaluate(()=>document.querySelector('#cnt').scrollTop=0);
     assert.match(await multi.locator('.ie-hero time').innerText(),/Sábado.*19.*diciembre.*2026/);
     assert.equal(await multi.locator('.ie-week [aria-current]').innerText().then(s=>s.includes('19')),true);
@@ -146,7 +152,7 @@ const server=http.createServer((req,res)=>{
     await multi.evaluate(()=>{S.currentUser.permisos=['dash'];$('cnt').innerHTML=PG.dash();});
     assert.equal(await multi.locator('.ie-home button:not(.dash-seg button)').count(),0);
     assert.equal(await multi.locator('.ie-home [data-grafico]').count(),1);
-    assert(!/Mis tareas|Compromisos|firma confirmada/.test(await multi.locator('.ie-home').textContent()));
+    assert(!/Mis tareas|Compromisos|Motos por vincular/.test(await multi.locator('.ie-home').textContent()));
     await multi.close();
     await page.goto(origin+'/admin.html');
     await page.waitForFunction(()=>typeof S!=='undefined'&&S.currentUser);

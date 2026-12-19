@@ -131,3 +131,4 @@
 .ie-legacy{margin-top:15px}
 .ie-legacy summary{font-size:15px;font-weight:800;cursor:pointer}
 .ie-legacy[open] summary{margin-bottom:14px}
+.ie-note{font-size:12px;line-height:1.45;color:var(--ink2);margin:-5px 3px 0}
