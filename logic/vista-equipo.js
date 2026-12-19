@@ -62,6 +62,8 @@ var VistaEquipo=(()=>{
         e.preventDefault();e.stopImmediatePropagation();informar();
       }
     },true);
+    // El panel está listo al terminar los scripts, sin esperar imágenes externas.
+    document.addEventListener('DOMContentLoaded',()=>parent.postMessage('pgVistaPreparada','*'),{once:true});
     addEventListener('message',function cargar(ev){
       if(ev.source!==parent||!ev.data?.pgEquipo)return;
       removeEventListener('message',cargar);
@@ -99,6 +101,7 @@ var VistaEquipo=(()=>{
     for(const s of d.querySelectorAll('script')){
       const src=s.getAttribute('src')||'';
       if(!/^(?:logic|modules|assets|aliados)\/[a-zA-Z0-9_./-]+\.js(?:\?.*)?$/.test(src)&&!src.startsWith('https://cdnjs.cloudflare.com/ajax/libs/Chart.js/'))s.remove();
+      else s.defer=true; // Descargar en paralelo y ejecutar en el orden del panel.
     }
     const base=d.createElement('base');base.href=raiz.href;
     const csp=d.createElement('meta');csp.httpEquiv='Content-Security-Policy';
@@ -139,10 +142,17 @@ var VistaEquipo=(()=>{
       // Los valores de Firestore se reducen a datos, sin referencias ni métodos del SDK.
       const datos=JSON.parse(JSON.stringify(paquete));
       if(!vigente()){cerrar();return;}
-      let cargado=false;
+      msg.textContent='Cargando módulos de PAGASI…';
+      let cargado=false,enviado=false;
       w.addEventListener('message',ev=>{
         if(ev.source!==frame.contentWindow||ev.origin!=='null')return;
-        if(ev.data==='pgVistaLista'){cargado=true;msg.hidden=true;frame.style.visibility='visible';}
+        if(ev.data==='pgVistaPreparada'&&!enviado&&vigente()&&frame.isConnected){
+          enviado=true;
+          msg.textContent='Preparando los datos de la cuenta…';
+          try{w.enviarVista(frame,datos);}
+          catch(e){error('No se pudieron cargar los datos de esta vista.');}
+        }
+        if(ev.data==='pgVistaLista'&&enviado){cargado=true;msg.hidden=true;frame.style.visibility='visible';}
         if(ev.data==='pgVistaError')error('No se pudo preparar esta vista. Cierra la pestaña y vuelve a intentarlo.');
       });
       // El emisor del mensaje debe ser la pestaña contenedora del iframe.
@@ -150,11 +160,6 @@ var VistaEquipo=(()=>{
       envio.textContent="window.enviarVista=(marco,pgEquipo)=>marco.contentWindow.postMessage({pgEquipo},'*')";
       d.head.appendChild(envio);
       frame.style.visibility='hidden';
-      frame.addEventListener('load',()=>{
-        if(!vigente()||!frame.isConnected)return;
-        try{w.enviarVista(frame,datos);}
-        catch(e){error('No se pudieron cargar los datos de esta vista.');}
-      },{once:true});
       frame.srcdoc=html;d.body.appendChild(frame);
       w.setTimeout(()=>{if(!cargado&&frame.isConnected)error('No se terminó de cargar la vista. Vuelve a abrirla desde Usuarios.');},45000);
     }catch(e){error('No se pudo abrir la vista. '+(u.rol==='Aliado'?'Revisa las sedes y el resumen del aliado.':'Vuelve a cargar el panel.'));}

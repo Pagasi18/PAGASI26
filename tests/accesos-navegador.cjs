@@ -7,6 +7,8 @@ const fixture=fs.readFileSync(path.join(__dirname,'navegador/datos-quien-ve-que.
 Object.assign(window.__DATOS_PRUEBA.colecciones.usuarios['u-miguel'],{concesionarios:['A','B'],permisos:['clientes','motos','creditos','contratos']});
 window.__DATOS_PRUEBA.colecciones.usuarios.deb={nombre:'Débora Demo',rol:'Empleado',permisos:['creditos','pagos','perm_seriales_sede'],concesionarios:['B']};
 window.__DATOS_PRUEBA.colecciones.usuarios.mar={nombre:'María Demo',rol:'Vendedor Concesionario',permisos:['creditos','contratos_sede'],concesionarios:['A']};
+const equipoPrueba=window.__DATOS_PRUEBA.colecciones.usuarios;
+for(let i=Object.keys(equipoPrueba).length;i<38;i++)equipoPrueba['u-'+i]={nombre:'Persona de prueba '+i,rol:'Empleado',permisos:['clientes'],concesionarios:['A','B']};
 window.__DATOS_PRUEBA.colecciones.usuarios['u-aliado'].concesionarios=['A'];
 window.__DATOS_PRUEBA.colecciones.aliados_resumen={A:{concId:'A',nombre:'Moto A',hoy:'2026-12-01',meses:[{ym:'2026-12',motos:1}],mes:{ym:'2026-12',motos:1}}};
 window.__DATOS_PRUEBA.colecciones.concesionarios={A:{id:'A',nombre:'Moto A',ciudad:'MERIDA'},B:{id:'B',nombre:'Moto B',ciudad:'VALERA'}};
@@ -45,10 +47,22 @@ const server=http.createServer((req,res)=>{
     const shot=async n=>{if(process.env.T)await page.screenshot({path:path.join(process.env.T,n+'.png')});};
     await shot('before');
     await page.waitForSelector('.au-user');
+    await page.setViewportSize({width:1512,height:772});
     await shot('list');
+    assert.equal(await page.locator('.au-tile').count(),38);
+    assert.equal(await page.locator('[data-au=edit][data-val=u-prueba]').count(),0);
+    for(const width of [1512,1366,1280]){
+      await page.setViewportSize({width,height:width===1512?772:720});
+      const dims=await page.locator('#cnt').evaluate(c=>[c.scrollHeight-c.clientHeight,c.scrollWidth-c.clientWidth]);
+      assert.deepEqual(dims,[0,0]);
+    }
+    await btn('layout').click();
+    assert.equal(await page.locator('.au-cols.au-user').count(),38);
+    await btn('layout').click();
+    await page.setViewportSize({width:1440,height:960});
     const buscar=async q=>page.fill('#au-text',q);
     const editar=async id=>page.locator('[data-au=edit][data-val="'+id+'"]').click();
-    await page.locator('[data-au=perm][data-val=global]').click();
+    await page.selectOption('#au-extra','global');
     await buscar('Miguel');
     assert.equal(await btn('edit').count(),0);
     await btn('clear').click();
