@@ -983,7 +983,23 @@ function _wzCliSearch(){
         (!prefijo && String(c.tel||'').replace(/\D/g,'').includes(qNorm));
     }).slice(0, 30);
   }
-  if(resultados.length === 0){
+  // El crédito de la sede puede ser visible aunque la ficha sea de otra sede.
+  // Sugerir únicamente el nombre y el crédito. La ficha requiere la cédula exacta.
+  var vinculados=[];
+  if(q && !/\d/.test(q) && resultados.length<30 && typeof ClienteCedula!=='undefined' &&
+      ClienteCedula.disponible() && typeof creditosDelVendedor==='function' && typeof Acceso26!=='undefined'){
+    var vistos=new Set(clientes.map(c=>String(c.id)));
+    for(const venta of creditosDelVendedor()){
+      const id=venta.clienteId ?? venta.cliId;
+      if(id==null || id==='' || vistos.has(String(id)) || !Acceso26.credito(u,venta)) continue;
+      const nombre=texto(venta.cli);
+      if(!palabras.every(p=>nombre.includes(p))) continue;
+      vistos.add(String(id));
+      vinculados.push({nombre:venta.cli,credito:venta.id});
+      if(resultados.length+vinculados.length>=30) break;
+    }
+  }
+  if(!resultados.length && !vinculados.length){
     if(typeof ClienteCedula!=='undefined' && ClienteCedula.disponible()){ dd.innerHTML=''; dd.style.display='none'; return 0; }
     dd.innerHTML = '<div style="padding:14px;color:var(--ink3);font-size:12px;text-align:center">'
       + (q ? 'Sin coincidencias. Verifica el nombre o la cédula.' : 'Sin clientes registrados')
@@ -1035,9 +1051,30 @@ function _wzCliSearch(){
         + '<div style="font-size:11px;color:var(--ink3);margin-top:2px">C.I.: '+_e(c.cedula||'—')+(c.tel?' · '+_e(c.tel):'')+(c.ciudad?' · '+_e(c.ciudad):'')+'</div>'
         + '</button>';
     }).join('');
+    vinculados.forEach(function(v){
+      const boton=document.createElement('button');
+      boton.type='button';
+      boton.style.cssText='display:block;width:100%;text-align:left;padding:9px 12px;background:var(--gs);border:0;border-bottom:1px solid var(--rim2);cursor:pointer;font:13px var(--f);color:var(--ink)';
+      const titular=document.createElement('b'), ayuda=document.createElement('div');
+      titular.textContent=v.nombre+' · '+v.credito;
+      ayuda.style.cssText='font-size:12px;color:var(--p1);margin-top:3px';
+      ayuda.textContent='Verificar ficha con la cédula completa';
+      boton.append(titular,ayuda);
+      boton.onmousedown=e=>e.preventDefault();
+      boton.onclick=function(){
+        inp.focus();
+        inp.select();
+        _wzCliBlur();
+        const zona=document.getElementById('wz_ci_resultado');
+        if(zona) zona.textContent=titular.textContent+' · '+(window.__pgVistaEquipo?
+          'La consulta por cédula requiere la sesión del vendedor.':
+          'Escribe la cédula completa en el buscador para usar esta ficha.');
+      };
+      dd.appendChild(boton);
+    });
   }
   dd.style.display = 'block';
-  return resultados.length;
+  return resultados.length+vinculados.length;
 }
 
 // Cuando el input pierde foco, ocultar el dropdown (con un delay para permitir click en opción)

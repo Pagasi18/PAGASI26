@@ -196,6 +196,18 @@ async function snapshot(page,name){
     assert.equal(await opciones.count(),0);
     assert.match(await zona.innerText(),/Sin coincidencias/);
     await page.evaluate(()=>{S.clientes=S.clientes.filter(c=>c.id!=='otro');});
+    await page.evaluate(()=>{
+     const venta={cli:'LUCÍA PÉREZ',estado:'activo',clienteId:888,clientePorCedula:true,concesionarioId:'SEDE-DEMO'};
+     S.creds.push({...venta,id:'M-901'},{...venta,id:'M-902'},{...venta,id:'M-903',clienteId:889,concesionarioId:'AJENA'});
+    });
+    await campo.fill('perez lucia');
+    const titulares=page.locator('#wz_cli_dd button');
+    assert.equal(await titulares.count(),1,'un resultado por titular autorizado');
+    assert.match(await titulares.innerText(),/LUCÍA PÉREZ · M-90[12]/);
+    await titulares.click();
+    assert.match(await zona.innerText(),/Escribe la cédula completa/);
+    assert(await page.evaluate(()=>!consultasCI.length && !WZ.clienteSel && !S.clientes.some(c=>c.id===888)));
+    await page.evaluate(()=>{S.creds=S.creds.filter(c=>!['M-901','M-902','M-903'].includes(c.id));});
     await campo.fill('V-00000005');
     await page.waitForFunction(()=>window.resolverVieja!==undefined);
     await campo.fill('EJEMPLO');
