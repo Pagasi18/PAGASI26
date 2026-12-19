@@ -1136,6 +1136,8 @@ function _credEsDeCliente(cr, cl){
   return !!cr.cli && cr.cli === cl.nombre;
 }
 function syncEstadoClientePorCredito(credId){
+  // Una cartera parcial no permite calcular el estado global del cliente.
+  if(typeof _carteraParcial==='function' && _carteraParcial())return;
   var cred=S.creds.find(function(x){return x.id===credId;});
   if(!cred) return;
   var cliIdx=S.clientes.findIndex(function(cl){return cl && !cl.eliminado && _credEsDeCliente(cred, cl);});
@@ -1152,6 +1154,8 @@ function syncEstadoClientePorCredito(credId){
 
 
 function syncTodosEstadosClientes(){
+  // Una cartera parcial no permite calcular el estado global del cliente.
+  if(typeof _carteraParcial==='function' && _carteraParcial())return;
   S.clientes.forEach(function(cl){
     if(!cl || cl.eliminado) return;
     var tieneActivos=S.creds.some(function(cr){return !cr.eliminado && _credEsDeCliente(cr, cl) && (cr.estado==='activo' || cr.estado==='mora');});

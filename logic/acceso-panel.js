@@ -10,6 +10,20 @@ var Acceso26=(()=>{
   const tipos={clientes:'Clientes',creditos:'Créditos',contratos:'Contratos',motos:'Motocicletas',pagos:'Pagos y cobranza'};
   const extras={imprimir:'Imprimir contratos',aprobar:'Aprobar créditos',seriales:'Corregir seriales',exportar:'Exportar a Excel'};
   const tableros={sedes:'Solo sedes asignadas',propio:'Solo mis ventas',global:'Global',ninguno:'Sin acceso'};
+  const alcances={propio:'Solo sus operaciones',sedes:'Operaciones de sus sedes',global:'Toda la empresa'};
+  function operaciones(u){
+    if(admin(u))return 'global';
+    if(config(u)?.operaciones==='propio')return 'propio';
+    return asignadas(u).length||sede(u)||u.rol==='Aliado'?'sedes':'global';
+  }
+  function limitado(u){return !!config(u)?.operaciones&&!admin(u)&&operaciones(u)!=='global';}
+  function credito(u,c){
+    return deSede(u,c)&&(operaciones(u)!=='propio'||!!u.uid&&c.vendedorUid===u.uid);
+  }
+  function pagosDeCreditos(lista,creds){
+    const ids=new Set(creds.map(c=>String(c.id)));
+    return lista.filter(x=>!!(x.cred||x.creditoId)&&ids.has(String(x.cred||x.creditoId)));
+  }
   function ver(u,m){
     if(!u || u.rol==='Aliado') return false;
     if(admin(u)) return true;
@@ -20,6 +34,7 @@ var Acceso26=(()=>{
   function tablero(u){
     if(!ver(u,'dash')) return 'ninguno';
     if(admin(u)) return 'global';
+    if(operaciones(u)==='propio')return 'propio';
     const modo=(config(u)||{}).dashboard;
     if(modo==='propio'||modo==='ninguno'||modo==='sedes') return modo;
     return asignadas(u).length?'sedes':'global';
@@ -58,6 +73,8 @@ var Acceso26=(()=>{
   function datos(u,lista,m){
     if(!ver(u,m)) return [];
     const sucursales=asignadas(u);
+    if(m==='creditos'||m==='contratos')return lista.filter(c=>credito(u,c));
+    if(m==='pagos'&&limitado(u))return pagosDeCreditos(lista,(S.creds||[]).filter(c=>credito(u,c)));
     if(!sucursales.length && !sede(u)) return lista;
     if(m==='clientes' && !sede(u))return lista.filter(x=>x && (!x.concesionarioId || deSede(u,x)));
     if(m==='pagos'){
@@ -82,5 +99,5 @@ var Acceso26=(()=>{
     const u=S.currentUser;
     return !!u && !admin(u) && ['propio','sedes'].includes(tablero(u));
   }
-  return {sede,admin,permisos,asignadas,config,tipos,extras,tableros,ver,tablero,especial,accion,autorizado,deSede,datos,ventas,dashboard,restringido};
+  return {alcances,operaciones,limitado,credito,pagosDeCreditos,sede,admin,permisos,asignadas,config,tipos,extras,tableros,ver,tablero,especial,accion,autorizado,deSede,datos,ventas,dashboard,restringido};
 })();

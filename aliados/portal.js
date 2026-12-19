@@ -379,5 +379,5 @@
       cargarAliado(user).then(recibir).catch(function(){ /* sin ficha: se queda en la entrada */ });
     });
   }
-  window.PortalAliados = { desdeResumenes: desdeResumenes, DEMO: DEMO, pinta: pinta };
+  window.PortalAliados = { vistaEquipo:function(rs,u,g){ if(window.__pgVistaEquipo && !auth) entrar(desdeResumenes(rs,u,g)); }, desdeResumenes: desdeResumenes, DEMO: DEMO, pinta: pinta };
 })();

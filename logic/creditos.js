@@ -1849,6 +1849,8 @@ function _wzVendedorOpts(){
   // estaba corrigiendo (17-nov-2026).
   var sel = WZ.vendedorUid || (window._wzEditando ? '' : (cu && cu.uid)) || '';
   var esc = function(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); };
+  if(cu && typeof Acceso26==='object' && Acceso26.operaciones(cu)==='propio')
+    lista=lista.filter(function(u){return u && u.uid===cu.uid;});
   var opts = '<option value="">— Seleccionar vendedor —</option>';
   lista.filter(function(u){ return u && !u.suspendido; })
     .sort(function(a,b){ return String(a.nombre||a.email||'').localeCompare(String(b.nombre||b.email||'')); })

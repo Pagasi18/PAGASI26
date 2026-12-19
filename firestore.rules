@@ -684,11 +684,21 @@ service cloud.firestore {
         || (campos.hasAny(['edicionId']) && (!caja || rolDe() in ['Administrador','admin'])
           && !resource.data.get('contratoFirmado',false) && edicionRegistrada(id, c, campos));
     }
-    match /creditos/{id}          { allow get: if esInterno() || (esVendConc() && (resource == null || deMiSede())) || esClienteDe(resource.data.clienteId);
-                                    allow list: if esInterno() || (esVendConc() && deMiSede()) || esClienteDe(resource.data.clienteId);
+    // El nuevo alcance se activa al guardar el editor. Las fichas anteriores
+    // conservan su comportamiento y un concesionario nunca adquiere acceso global.
+    function creditoEnAlcance(c) {
+      let modo = fichaUsuario().get('accesoPanel',{}).get('operaciones','');
+      let externo = rolDe() == 'Vendedor Concesionario';
+      return rolDe() in ['Administrador','admin']
+        || ((!externo && (modo == '' || misSedes().size() == 0))
+            || c.get('concesionarioId','') in misSedes())
+           && (modo != 'propio' || c.get('vendedorUid','') == request.auth.uid);
+    }
+    match /creditos/{id}          { allow get: if (esStaff() && (resource == null || creditoEnAlcance(resource.data))) || esClienteDe(resource.data.clienteId);
+                                    allow list: if (esStaff() && creditoEnAlcance(resource.data)) || esClienteDe(resource.data.clienteId);
                                     allow create: if (esInterno() || (esVendConc() && nuevoDeMiSede() && request.resource.data.estado == 'pendiente_revision'))
-                                      && panelAccion('creditos_crear',true);
-                                    allow update: if esStaff() && panelSeriales()
+                                      && panelAccion('creditos_crear',true) && creditoEnAlcance(request.resource.data);
+                                    allow update: if esStaff() && creditoEnAlcance(resource.data) && creditoEnAlcance(request.resource.data) && panelSeriales()
                                       && (resource.data.get('estado','') == 'pendiente_revision' && request.resource.data.get('estado','') != 'pendiente_revision'
                                         ? panelEspecial('aprobar') : panelCambio('creditos',true))
                                       && (rolDe() == 'Vendedor Concesionario'

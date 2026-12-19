@@ -7,6 +7,8 @@ const fixture=fs.readFileSync(path.join(__dirname,'navegador/datos-quien-ve-que.
 Object.assign(window.__DATOS_PRUEBA.colecciones.usuarios['u-miguel'],{concesionarios:['A','B'],permisos:['clientes','motos','creditos','contratos']});
 window.__DATOS_PRUEBA.colecciones.usuarios.deb={nombre:'Débora Demo',rol:'Empleado',permisos:['creditos','pagos','perm_seriales_sede'],concesionarios:['B']};
 window.__DATOS_PRUEBA.colecciones.usuarios.mar={nombre:'María Demo',rol:'Vendedor Concesionario',permisos:['creditos','contratos_sede'],concesionarios:['A']};
+window.__DATOS_PRUEBA.colecciones.usuarios['u-aliado'].concesionarios=['A'];
+window.__DATOS_PRUEBA.colecciones.aliados_resumen={A:{concId:'A',nombre:'Moto A',hoy:'2026-12-01',meses:[{ym:'2026-12',motos:1}],mes:{ym:'2026-12',motos:1}}};
 window.__DATOS_PRUEBA.colecciones.concesionarios={A:{id:'A',nombre:'Moto A',ciudad:'MERIDA'},B:{id:'B',nombre:'Moto B',ciudad:'VALERA'}};
 `;
 const fake=fs.readFileSync(path.join(__dirname,'navegador/fake-firebase.js'),'utf8');
@@ -30,10 +32,11 @@ const server=http.createServer((req,res)=>{
   try{
     const page=await browser.newPage({viewport:{width:1440,height:960}});
     page.setDefaultTimeout(4000);
+    await page.context().route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
     const errors=[];
     page.on('pageerror',e=>{errors.push(e.message);console.error(e);});
     page.on('dialog',d=>d.accept());
-    await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+
     await page.goto(origin+'/admin.html');
     await page.waitForFunction(()=>typeof S!=='undefined'&&S.currentUser);
     await page.waitForTimeout(500);
@@ -41,43 +44,93 @@ const server=http.createServer((req,res)=>{
     const btn=k=>page.locator('[data-au="'+k+'"]');
     const shot=async n=>{if(process.env.T)await page.screenshot({path:path.join(process.env.T,n+'.png')});};
     await shot('before');
-    await page.locator('[data-au=select][data-val=u-miguel]').click();
+    await page.waitForSelector('.au-user');
     await shot('list');
-    await btn('edit').click();
+    const buscar=async q=>page.fill('#au-text',q);
+    const editar=async id=>page.locator('[data-au=edit][data-val="'+id+'"]').click();
+    await page.locator('[data-au=perm][data-val=global]').click();
+    await buscar('Miguel');
+    assert.equal(await btn('edit').count(),0);
+    await btn('clear').click();
+    await buscar('Miguel');
+    await editar('u-miguel');
     await shot('edit');
     assert.equal(await page.inputValue('#au-dash'),'ninguno');
     await page.selectOption('#au-dash','sedes');
+    await btn('sites').click();
     await page.locator('[data-key="s:B"]').uncheck();
+    await btn('return').last().click();
+    await btn('special').click();
     await page.locator('[data-key="editar:creditos"]').uncheck();
-    await btn('preview').click();
-    await page.waitForSelector('.au-preview');
-    await btn('back').click();
+    await btn('return').last().click();
+    async function verComo(nombre,modulo){
+      const salida=[];
+      const [vista]=await Promise.all([page.waitForEvent('popup'),btn('preview').click()]);
+      vista.on('pageerror',e=>console.log('error vista',e.message.slice(0,160)));
+      vista.on('request',r=>{if(r.method()!=='GET'||/firestore|identitytoolkit/.test(r.url()))salida.push(r.method());});
+      vista.setDefaultTimeout(5000);
+      const marco=vista.frameLocator('iframe');
+      try{
+        await marco.locator('#app-root').waitFor({state:'visible',timeout:7000});
+        assert((await vista.locator('header b').innerText()).includes(nombre));
+        await marco.locator('[data-nav="'+modulo+'"]:visible').first().click();
+        await marco.locator('#cnt').waitFor();
+        const f=vista.frames().find(x=>x!==vista.mainFrame());
+        assert.equal(await f.evaluate(()=>typeof firebase==='undefined'&&!auth&&!db),true);
+        assert.equal(await f.evaluate(()=>S.page),modulo);
+        assert.equal(await f.evaluate(()=>S.currentUser.nombre),nombre);
+        assert.equal(await page.evaluate(()=>S.currentUser.uid),'u-prueba');
+        assert.deepEqual(await f.evaluate(()=>S.creds.map(x=>x.id)),['M-100']);
+        assert.deepEqual(await f.evaluate(()=>S.pagos.map(x=>x.cred)),modulo==='contratos'?[]:['M-100']);
+        assert.equal(await f.evaluate(()=>hasModuleAccess('users')),false);
+        await marco.locator('#cnt').evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished.catch(()=>{}))));
+        assert.deepEqual(salida,[]);
+        if(process.env.T)await vista.screenshot({path:path.join(process.env.T,'vista-'+modulo+'.png')});
+      }catch(e){
+        console.log('diagnostico',await vista.locator('body').innerText(),await Promise.all(vista.frames().map(f=>f.evaluate(()=>[typeof S,typeof firebase,typeof auth,document.readyState,window.__pgVistaEquipo]))));
+        throw e;
+      }finally{await vista.close();}
+    }
+    await page.evaluate(()=>{
+      S.creds=['A','B','C'].map((id,i)=>({id:'M-10'+i,cli:'Persona '+i,concesionarioId:id,vendedorUid:'u-miguel',estado:'activo',fecha:'2026-12-10',modelo:'Demo',plazo:12,cuota:25,fin:300}));
+      S.pagos=S.creds.map(c=>({id:'P-'+c.id,cred:c.id,concesionarioId:c.concesionarioId,estado:'confirmado',monto:5,fecha:'2026-12-10'}));
+    });
+    await verComo('Miguel Prueba','creditos');
     await btn('save').click();
-    await shot('saved');
-    await btn('edit').click();
+    await page.waitForSelector('dialog.au-drawer',{state:'detached'});
+    await editar('u-miguel');
     assert.equal(await page.inputValue('#au-dash'),'sedes');
+    await btn('special').click();
     assert.equal(await page.locator('[data-key="editar:creditos"]').isChecked(),false);
+    await btn('return').last().click();
+    await page.locator('[name="au-op"][value="propio"]').check();
+    assert.equal(await page.inputValue('#au-dash'),'propio');
     await page.setViewportSize({width:390,height:840});
     await shot('mob');
-    assert(await page.evaluate(()=>document.querySelector('#au-root').scrollWidth<=innerWidth));
-    await btn('cancel').last().click();
-    await page.fill('#au-text','debora demo');
-    assert.equal(await btn('edit').getAttribute('data-val'),'deb');
-    await btn('edit').click();
+    assert(await page.evaluate(()=>document.querySelector('#au-dialog').scrollWidth<=innerWidth));
+    await page.keyboard.press('Escape');
+    await buscar('');
+    await shot('mobilelist');
+    await buscar('debora demo');
+    await editar('deb');
+    await btn('special').click();
     assert.equal(await page.locator('[data-key="e:seriales"]').isChecked(),true);
     assert.equal(await page.locator('[data-key="ver:motos"]').isChecked(),false);
-    await btn('cancel').last().click();
-    await page.fill('#au-text','maria demo');
-    await btn('edit').click();
-    assert.equal(await page.locator('[data-key="ver:contratos"]').isChecked(),true);
+    await btn('cancel').first().click();
+    await buscar('maria demo');
+    await editar('mar');
+    await page.setViewportSize({width:1440,height:960});
+    await verComo('María Demo','contratos');
     assert.equal(await page.locator('input[value=todas]').count(),0);
     assert.equal(await page.locator('#au-dash').isDisabled(),true);
-    await btn('cancel').last().click();
-    await page.fill('#au-text','sin resultados 90210');
+    await btn('special').click();
+    assert.equal(await page.locator('[data-key="ver:contratos"]').isChecked(),true);
+    await btn('cancel').first().click();
+    await buscar('sin resultados 90210');
     assert.equal(await btn('edit').count(),0);
-    await page.fill('#au-text','');
+    await buscar('');
     await page.setViewportSize({width:1440,height:960});
-    for(const tab of ['Sedes','Perfiles','Seguridad','Usuarios'])await page.locator('[data-au=tab][data-val="'+tab+'"]').click();
+    for(const tab of ['Perfiles','Auditoría','Usuarios'])await page.locator('[data-au=tab][data-val="'+tab+'"]').click();
     await btn('invite').click();
     await page.locator('#invu_todas').waitFor();
     await page.evaluate(()=>_invSelectRol('Vendedor Concesionario'));
@@ -92,6 +145,16 @@ const server=http.createServer((req,res)=>{
         return [propias,Acceso26.ventas(u).map(c=>c.id)];
       } finally {S.creds=ant;}
     }),[['1'],['1','3']]);
+    await page.evaluate(()=>closeM());
+    await buscar('Aliado Prueba');
+    await page.locator('[data-au=select][data-val=u-aliado]').first().click();
+    const [aliado]=await Promise.all([page.waitForEvent('popup'),btn('preview').click()]);
+    try{
+      await aliado.frameLocator('iframe').locator('#tablero').waitFor({state:'visible',timeout:6500});
+      const cerrado=aliado.waitForEvent('close',{timeout:6500});
+      await page.evaluate(()=>auth.signOut());
+      await cerrado;
+    }catch(e){if(!aliado.isClosed())console.error((await aliado.locator('body').innerText()).slice(0,200));throw e;}
     assert.deepEqual(errors,[]);
     console.log('OK · editor, sedes, permisos, vista previa y guardado local');
   }finally{await browser.close();}

@@ -23,6 +23,27 @@ const entorno=require('../edicion-entorno.cjs');
     }
     const lectura=async ruta=>(await admin.doc(ruta).get({source:'server'})).data();
     let t=entorno(admin); await alta(t);
+    const usuarios=vendedor.doc('usuarios/v1');
+    const cartera=vendedor.collection('creditos');
+    const asignadas=['A','B'];
+    await admin.doc(usuarios.path).update({concesionarios:asignadas,permisos:['creditos'],accesoPanel:{version:1,operaciones:'propio'}});
+    for(const [id,sede,uid] of [['x1','A','v1'],['x2','A','otro'],['x3','B','v1'],['x4','C','v1']])
+      await admin.doc('creditos/'+id).set({concesionarioId:sede,vendedorUid:uid,estado:'activo'});
+    const lista=cartera.where('concesionarioId','in',asignadas);
+    const mias=lista.where('vendedorUid','==','v1');
+    assert.deepEqual((await mias.get()).docs.map(x=>x.id).sort(),['x1','x3']);
+    await assertFails(lista.get());
+    await assertFails(cartera.doc('x2').get());
+    await assertFails(cartera.doc('x4').get());
+    await assertFails(cartera.doc('x1').update({vendedorUid:'otro'}));
+    await assertFails(cartera.doc('x2').update({vendedorUid:'v1'}));
+    await admin.doc(usuarios.path).update({'accesoPanel.operaciones':'sedes'});
+    await lista.get();
+    await cartera.doc('x2').get();
+    await assertFails(cartera.get());
+    await assertFails(cartera.doc('x4').get());
+    console.log('OK   La consulta personal respeta múltiples sedes y la consulta por sede excluye las demás.');
+    await alta(t);
     const panel={version:1,acciones:{creditos_editar:false,clientes_crear:false,pagos_crear:false},especiales:{seriales:false}};
     await assertFails(vendedor.doc('usuarios/v1').update({accesoPanel:panel}));
     await admin.doc('usuarios/v1').update({accesoPanel:panel});

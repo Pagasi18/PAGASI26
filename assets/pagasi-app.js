@@ -1783,7 +1783,7 @@ function nextCredIdAsync(){
   if(!db) return Promise.resolve(nextCredId());
   // Vendedor de concesionario: no puede leer todos los creditos; toma el siguiente del
   // contador. Si chocara con uno existente, el candado de crearCred avisa y se reintenta.
-  if(_sedesDeVendConc()) return reservarNumero('creditos', 0).then(function(n){ return credNum(n); });
+  if(_sedesDeVendConc()||_carteraParcial()) return reservarNumero('creditos', 0).then(function(n){ return credNum(n); });
   // Rellena huecos primero: si faltan numeros en la secuencia (ej. 319-326 que
   // quedaron reservados en pruebas), la proxima venta toma el mas bajo libre.
   // Cuando no quedan huecos, sigue con el siguiente numero atomico (max+1).
@@ -2113,6 +2113,8 @@ function _rtRedibujar(){
   // AI y PAGASI 18 + 26 (21-nov-2026) no muestran los datos que llegan en tiempo real (los calcula el
   // servidor): redibujarlas solo borraría lo que se está escribiendo y los gráficos con su globito
   if(S.page==='ai' || S.page==='grupo') return;
+  // La administración se actualiza al guardar o al pulsar Actualizar.
+  if(S.page==='users' && document.getElementById('au-root'))return;
   // Lista negra → «Leer documentos» (28-nov-2026): la persona está corrigiendo casillas contra el papel. Redibujar la
   // página le cortaba la casilla a medio escribir y dejaba sin rehacer la revisión en la lista negra. La Lista negra
   // se refresca sola con sus propios avisos (lnPintar), así que aquí no hace falta.
@@ -2174,7 +2176,7 @@ if(typeof document!=='undefined' && document.addEventListener){
 // caches que miran la identidad, como el indice de pagos, se rearman).
 var _rtObjetos = {};                 // key -> Map(docId -> objeto desempacado)
 var _rtUltimaFoto = { cambios: 0, total: 0 };
-function _rtObjetosReset(){ _rtObjetos = {}; }
+function _rtObjetosReset(){ _rtObjetos = {}; _pagosParaCartera=null; }
 function _rtDesempacar(spec, d){
   var o = Object.assign({ id: d.id }, d.data());
   return (typeof spec.map === 'function') ? spec.map(o) : o;
@@ -2272,6 +2274,28 @@ function _aplicarConcesionarioActivoRealtime(){
   }catch(e){}
 }
 
+// La base solo devuelve los créditos del alcance elegido. Los pagos históricos
+// no siempre llevan sede ni vendedor. Vincularlos por crédito en ambas cargas.
+var _pagosParaCartera=null;
+function _carteraParcial(){
+  return typeof Acceso26==='object' && Acceso26.limitado(S.currentUser);
+}
+function _consultaCartera(col,sedesVC){
+  var q=sedesVC?_consultaSede(col,sedesVC):db.collection(col);
+  if(col!=='creditos'||!_carteraParcial())return q;
+  var u=S.currentUser,sedes=Acceso26.asignadas(u);
+  if(!sedesVC && sedes.length)q=q.where('concesionarioId','in',sedes);
+  if(Acceso26.operaciones(u)==='propio')q=q.where('vendedorUid','==',u.uid);
+  return q;
+}
+function _filtrarCartera(key,lista){
+  if(!_carteraParcial() || (key!=='creds'&&key!=='pagos'))return;
+  const u=S.currentUser;
+  if(key==='pagos')_pagosParaCartera={uid:u.uid,lista:lista};
+  else S.creds=lista.filter(c=>Acceso26.credito(u,c));
+  const pagos=_pagosParaCartera && _pagosParaCartera.uid===u.uid?_pagosParaCartera.lista:[];
+  S.pagos=Acceso26.pagosDeCreditos(pagos,S.creds||[]);
+}
 function startRealtime(){
   if(!db || !S || !S.currentUser || _rtStarted) return;
   stopRealtime();
@@ -2297,12 +2321,13 @@ function startRealtime(){
   _rtBootPreparar(especs.length);
   especs.forEach(function(spec){
     try{
-      var unsub = (sedesVC ? _consultaSede(spec.col, sedesVC) : db.collection(spec.col)).onSnapshot(function(snap){
+      var unsub = _consultaCartera(spec.col,sedesVC).onSnapshot(function(snap){
         var _t0 = Date.now();
         var arr = _rtAplicarFoto(spec, snap);   // desempaca solo lo que cambio
         // Motos: la foto del servidor manda, sin mezclar con la cache local
         // (asi fue siempre desde que existe el tiempo real).
         S[spec.key] = arr;
+        _filtrarCartera(spec.key,arr);
         // Solicitudes web nuevas: aviso en vivo, solo despues de la primera foto (solicitudes-web.js)
         if(spec.key==='clientes' && typeof _swAvisarNuevos==='function') _swAvisarNuevos(snap, !!_rtPrimeras[spec.col]);
         if(spec.key==='motos') saveMotosCache(S.motos);
@@ -2513,7 +2538,8 @@ var DB = {
     var sedesVC = _sedesDeVendConc();
     var lee = function(col){
       if(viaRT) return NADA;
-      if(sedesVC) return _COLS_SEDE.indexOf(col) > -1 ? _consultaSede(col, sedesVC).get() : VACIO;
+      if(sedesVC && _COLS_SEDE.indexOf(col)<0)return VACIO;
+      if(sedesVC||col==='creditos')return _consultaCartera(col,sedesVC).get();
       return db.collection(col).get();
     };
     showLoader('Cargando datos...','Conectando con Firebase');
@@ -2617,7 +2643,9 @@ var DB = {
         if(fixed>0) console.log('[SCORE] Persistidos '+fixed+' scores saneados en Firestore');
       }, 1500);
       if(cr) S.creds = cr.map(mapCred);
+      if(cr)_filtrarCartera('creds',S.creds);
       if(p) S.pagos = p.map(mapPago);
+      if(p)_filtrarCartera('pagos',S.pagos);
       if(e) S.egresos = e;
       if(mv) S.movimientos = mv;
       if(pnd) S.cuentasPendientes = pnd;
@@ -4329,7 +4357,7 @@ function toast(msg,type='info'){
 
 // Mora auto recalculation — refresh every 5 minutes while app is open
 (function(){
-  function autoMora(){ if(typeof calcularMoraAuto==='function' && S.creds && S.creds.length) calcularMoraAuto(); }
+  function autoMora(){ if(window.__pgVistaEquipo)return; if(typeof calcularMoraAuto==='function' && S.creds && S.creds.length) calcularMoraAuto(); }
   setInterval(autoMora, 5*60*1000);
   document.addEventListener('visibilitychange', function(){
     if(!document.hidden && auth && auth.currentUser && S.currentUser) autoMora();
