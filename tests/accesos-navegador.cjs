@@ -12,6 +12,10 @@ for(let i=Object.keys(equipoPrueba).length;i<38;i++)equipoPrueba['u-'+i]={nombre
 window.__DATOS_PRUEBA.colecciones.usuarios['u-aliado'].concesionarios=['A'];
 window.__DATOS_PRUEBA.colecciones.aliados_resumen={A:{concId:'A',nombre:'Moto A',hoy:'2026-12-01',meses:[{ym:'2026-12',motos:1}],mes:{ym:'2026-12',motos:1}}};
 window.__DATOS_PRUEBA.colecciones.concesionarios={A:{id:'A',nombre:'Moto A',ciudad:'MERIDA'},B:{id:'B',nombre:'Moto B',ciudad:'VALERA'}};
+const sedesPrueba=window.__DATOS_PRUEBA.colecciones.concesionarios;
+for(let i=2;i<24;i++)sedesPrueba['s'+i]={id:'s'+i,nombre:'MOTOS DE PRUEBA LARGA '+i,ciudad:'Zona '+i};
+Object.assign(equipoPrueba['u-21'],{nombre:'Alejandra Prueba',rol:'Vendedor',permisos:['dash','clientes','motos','creditos','contratos','redes','centro','listanegra'],concesionarios:Object.keys(sedesPrueba).slice(0,19)});
+
 `;
 const fake=fs.readFileSync(path.join(__dirname,'navegador/fake-firebase.js'),'utf8');
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf'};
@@ -62,6 +66,34 @@ const server=http.createServer((req,res)=>{
     await page.setViewportSize({width:1440,height:960});
     const buscar=async q=>page.fill('#au-text',q);
     const editar=async id=>page.locator('[data-au=edit][data-val="'+id+'"]').click();
+    await page.setViewportSize({width:1512,height:772});
+    await editar('u-21');
+    const sedes=page.locator('.au-sedes input');
+    assert.equal(await sedes.count(),24);
+    assert.equal(await page.locator('.au-sedes input:checked').count(),19);
+    assert.equal(await btn('save').isDisabled(),true);
+    assert.equal(await page.locator('.au-access .au-body').evaluate(e=>e.scrollHeight-e.clientHeight),0);
+    await shot('ale');
+    await page.selectOption('#au-mode','todas');
+    assert.equal(await page.locator('.au-sedes input:checked:disabled').count(),24);
+    await page.selectOption('#au-mode','lista');
+    assert.equal(await page.locator('.au-sedes input:checked').count(),19);
+    assert.equal(await page.inputValue('#au-dash'),'ninguno');
+    await page.selectOption('#au-dash','sedes');
+    assert.equal(await btn('save').isDisabled(),true);
+    await page.locator('[data-key="s:s23"]').check();
+    assert.equal(await page.locator('.au-sedes input:checked').count(),20);
+    await btn('cancel').first().click();
+    await page.locator('[data-au=select][data-val=u-21]').click();
+    assert.equal(await page.locator('.au-sedes input:checked').count(),19);
+    assert.equal(await sedes.first().isDisabled(),true);
+    await page.locator('#au-dialog [data-au=edit]').click();
+    assert.equal(await page.locator('.au-sedes input:checked').count(),19);
+    await btn('cancel').first().click();
+    await page.locator('.au-person[data-au=select][data-val=u-prueba]').click();
+    assert.equal(await page.locator('#au-dialog [data-au=edit]').count(),0);
+    assert.equal(await page.locator('#au-dialog input:enabled').count(),0);
+    await btn('cancel').first().click();
     await page.selectOption('#au-extra','global');
     await buscar('Miguel');
     assert.equal(await btn('edit').count(),0);
@@ -71,12 +103,8 @@ const server=http.createServer((req,res)=>{
     await shot('edit');
     assert.equal(await page.inputValue('#au-dash'),'ninguno');
     await page.selectOption('#au-dash','sedes');
-    await btn('sites').click();
     await page.locator('[data-key="s:B"]').uncheck();
-    await btn('return').last().click();
-    await btn('special').click();
     await page.locator('[data-key="editar:creditos"]').uncheck();
-    await btn('return').last().click();
     async function verComo(nombre,modulo){
       const salida=[];
       const [vista]=await Promise.all([page.waitForEvent('popup'),btn('preview').click()]);
@@ -114,10 +142,8 @@ const server=http.createServer((req,res)=>{
     await page.waitForSelector('dialog.au-drawer',{state:'detached'});
     await editar('u-miguel');
     assert.equal(await page.inputValue('#au-dash'),'sedes');
-    await btn('special').click();
     assert.equal(await page.locator('[data-key="editar:creditos"]').isChecked(),false);
-    await btn('return').last().click();
-    await page.locator('[name="au-op"][value="propio"]').check();
+    await page.selectOption('#au-op','propio');
     assert.equal(await page.inputValue('#au-dash'),'propio');
     await page.setViewportSize({width:390,height:840});
     await shot('mob');
@@ -127,7 +153,6 @@ const server=http.createServer((req,res)=>{
     await shot('mobilelist');
     await buscar('debora demo');
     await editar('deb');
-    await btn('special').click();
     assert.equal(await page.locator('[data-key="e:seriales"]').isChecked(),true);
     assert.equal(await page.locator('[data-key="ver:motos"]').isChecked(),false);
     await btn('cancel').first().click();
@@ -137,7 +162,6 @@ const server=http.createServer((req,res)=>{
     await verComo('María Demo','contratos');
     assert.equal(await page.locator('input[value=todas]').count(),0);
     assert.equal(await page.locator('#au-dash').isDisabled(),true);
-    await btn('special').click();
     assert.equal(await page.locator('[data-key="ver:contratos"]').isChecked(),true);
     await btn('cancel').first().click();
     await buscar('sin resultados 90210');

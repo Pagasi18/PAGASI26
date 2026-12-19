@@ -15,12 +15,8 @@ var Usuarios26=(()=>{
   const badge=u=>'<span class="au-status '+(u.suspendido||u.eliminado?'au-muted':'')+'">'+estado(u)+'</span>';
   const todas=()=> (S.concesionarios||[]).filter(x=>!x.eliminado).sort((x,y)=>String(x.nombre).localeCompare(y.nombre,'es'));
   const sedeNombre=id=>(todas().find(x=>x.id===id)||{}).nombre||'Sede no disponible';
-  function zona(x){
-    const ciudad=norm(x.ciudad).trim();
-    return x.estado_ubi||x.region||({valera:'Trujillo',merida:'Mérida',tachira:'Táchira','pto la cruz':'Anzoátegui',caracas:'Caracas','el hatillo':'Miranda','santa monica':'Caracas'})[ciudad]||x.ciudad||'Sin ubicación';
-  }
   const alcance=u=>A.asignadas(u).length===1?sedeNombre(u.concesionarios[0]):A.asignadas(u).length?u.concesionarios.length+' sedes':A.sede(u)||u.rol==='Aliado'?'Sin asignar':'Todas las sedes';
-  let personas=[],invitaciones=[],tab='Usuarios',filtro='Todos',texto='',fRol='',fSede='',seleccion='',edit=null,sub='',solo=false,mas=false,query='',all=false,ocupado=false,legado=false,control=null,error='',gen=0,owner='',grupos=new Set();
+  let personas=[],invitaciones=[],tab='Usuarios',filtro='Todos',texto='',fRol='',fSede='',seleccion='',edit=null,sub='',all=false,ocupado=false,legado=false,control=null,error='',gen=0,owner='';
   const root=()=>$id('au-root');
   const find=uid=>personas.find(u=>u.uid===uid);
   const seguro=()=>isAdminUser() && S.currentUser.uid===owner;
@@ -209,75 +205,61 @@ var Usuarios26=(()=>{
     all=!edit.concesionarios.length&&!A.sede(u);
     edit.accesoPanel.operaciones=A.operaciones(u);
     inicial=comparar(borrador());
-    sub='';mas=solo=false;query='';grupos.clear();
-    const zonas=[...new Set(todas().filter(s=>edit.concesionarios.includes(s.id)).map(zona))];
-    zonas.slice(0,2).forEach(x=>grupos.add(x));
+    sub='';
     pintar();
   }
   const marcada=v=>v?' checked':'';
   const off=v=>v?' disabled':'';
   const check=(key,txt,valor,bloq=false)=>'<label><input type="checkbox" data-key="'+E(key)+'" aria-label="'+E(txt)+'"'+marcada(valor)+off(bloq)+'>'+E(txt)+'</label>';
-  function gruposSede(){
-    const lista=todas(), gruposMapa=new Map();
-    for(const id of edit.concesionarios)if(!lista.some(x=>x.id===id))lista.push({id,nombre:'Sede no disponible · '+id,ciudad:'Revisar'});
-    for(const s of lista){
-      if(solo&&!edit.concesionarios.includes(s.id)||!norm([s.nombre,s.ciudad,zona(s)].join(' ')).includes(norm(query)))continue;
-      if(!gruposMapa.has(zona(s)))gruposMapa.set(zona(s),[]);
-      gruposMapa.get(zona(s)).push(s);
-    }
-    return [...gruposMapa].sort(([a],[b])=>a.localeCompare(b,'es')).map(([z,sedes])=>{
-      const n=sedes.filter(x=>edit.concesionarios.includes(x.id)).length;
-      const abierto=query||solo||grupos.has(z);
-      return '<section class="au-group">'+boton('<b>'+(abierto?'⌄':'›')+' &nbsp;'+E(z)+'</b><small>'+n+' de '+sedes.length+'</small>','group','au-branch',z)+
-        (abierto?'<div class="au-branches">'+sedes.map(x=>check('s:'+x.id,x.nombre,edit.concesionarios.includes(x.id),false)).join('')+'</div>':'')+'</section>';
-    }).join('')||'<p>No hay sedes para este filtro.</p>';
+  const tipoSede=u=>!A.asignadas(u).length&&!A.sede(u)&&u.rol!=='Aliado';
+  function panelSedes(u,global){
+    const lista=todas(),ids=A.asignadas(u);
+    for(const id of ids)if(!lista.some(x=>x.id===id))lista.push({id,nombre:'Sede no disponible · '+id});
+    const n=global?lista.length:lista.filter(s=>ids.includes(s.id)).length;
+    const nota=global?'Incluye automáticamente las sedes futuras.':!n?'Sin sedes. Elige al menos una para guardar.':n===lista.length?'Todas las actuales. Las nuevas se asignan a mano.':(lista.length-n)+' sin asignar. Las nuevas se asignan a mano.';
+    return '<section class="au-sedes">'+tituloCol('Sedes',n+' de '+lista.length)+
+      '<div class="au-pares">'+lista.map(s=>check('s:'+s.id,s.nombre,global||ids.includes(s.id),global)).join('')+'</div>'+
+      '<small class="'+(!n?'au-warn':'')+'">'+nota+'</small></section>';
   }
-  function panelSedes(){
-    return '<div class="au-label"><b>'+edit.concesionarios.length+' seleccionadas</b>'+boton(solo?'Ver todas':'Ver seleccionadas','selected','link')+'</div>'+
-      '<input type="search" id="au-query" aria-label="Buscar sede" placeholder="Buscar sede o estado" value="'+E(query)+'"><div class="au-zones" id="au-zones">'+gruposSede()+'</div>';
-  }
-  function matriz(){
-    const admin=A.admin(edit),externo=A.sede(edit);
-    const filas=principales.concat(mas?otros():[]).map(m=>{
+  const tituloCol=(t,n='')=>'<h3>'+t+(n?'<em>'+n+'</em>':'')+'</h3>';
+  function matriz(u){
+    const admin=A.admin(u),externo=A.sede(u);
+    const filas=principales.map(m=>{
       const nombre=etiqueta(m);
       return '<div class="au-grid"><span>'+E(nombre)+'</span>'+['ver','crear','editar','eliminar'].map(k=>{
-        if(k!=='ver'&&(m==='contratos'||!principales.includes(m)))return '<span title="Esta acción se gestiona desde su proceso de origen">—</span>';
-        const fijo=admin||(m==='pagos'&&k==='editar')||(k==='eliminar'&&['motos','pagos'].includes(m)&&!A.permisos(edit).includes('perm_delete'))||externo&&(k==='ver'?m!=='contratos':k==='eliminar'||m==='pagos')||k!=='ver'&&!A.ver(edit,m);
-        return '<input type="checkbox" aria-label="'+E(nombre+' · '+k)+'" data-key="'+k+':'+m+'"'+marcada(A.accion(edit,m,k))+off(fijo)+'>';
+        if(k!=='ver'&&m==='contratos')return '<span title="Se gestiona desde el crédito">—</span>';
+        const fijo=admin||(m==='pagos'&&k==='editar')||(k==='eliminar'&&['motos','pagos'].includes(m)&&!A.permisos(u).includes('perm_delete'))||externo&&(k==='ver'?m!=='contratos':k==='eliminar'||m==='pagos')||k!=='ver'&&!A.ver(u,m);
+        return '<input type="checkbox" aria-label="'+E(nombre+' · '+k)+'" data-key="'+k+':'+m+'"'+marcada(A.accion(u,m,k))+off(fijo)+'>';
       }).join('')+'</div>';
     }).join('');
-    return '<section class="au-individual"><div class="au-row"><b>'+E(nombre(edit))+'</b>'+boton('Restablecer perfil','reset','link')+'</div>'+
-      (admin?'<p class="au-warn">Administración incluye acceso completo. Las restricciones individuales no se aplican.</p>':'')+
+    return '<section class="au-acciones">'+tituloCol('Permisos por módulo')+
       '<div class="au-grid au-hd"><span>Módulo</span><span>Ver</span><span>Crear</span><span>Editar</span><span>Eliminar</span></div>'+filas+
-      boton(mas?'Ver menos ⌃':'Ver todos los módulos ⌄','more','link')+
-      '<h3>Permisos especiales</h3><div class="au-special">'+Object.entries(A.extras).map(([k,t])=>{
-        const fijo=admin||k==='imprimir'&&!A.ver(edit,'contratos')||k==='aprobar'&&(externo||!A.ver(edit,'creditos')&&!qvTiene(edit,'aprobaciones'))||k==='seriales'&&(!A.accion(edit,'creditos','editar')||(!A.ver(edit,'motos')&&edit.rol!=='Empleado'))||k==='exportar'&&externo;
-        const txt=k==='seriales'&&!A.ver(edit,'motos')?'Seriales solo en créditos sin firmar de sus sedes':t;
-        return check('e:'+k,txt,A.especial(edit,k),fijo);
-      }).join('')+'</div>'+
-      (!admin&&!externo?'<div class="au-group">'+check('ver:perm_delete','Eliminación general',A.permisos(edit).includes('perm_delete'))+'<small>Incluye otros módulos y movimientos vinculados.</small></div>':'')+
-      '<small>Solo Administración puede editar pagos. Eliminar pagos o motos requiere permiso general de eliminación. Las acciones con guion se gestionan en otro módulo.</small></section>';
+      tituloCol('Permisos especiales')+'<div class="au-pares">'+Object.entries(A.extras).map(([k,t])=>{
+        const fijo=admin||k==='imprimir'&&!A.ver(u,'contratos')||k==='aprobar'&&(externo||!A.ver(u,'creditos')&&!qvTiene(u,'aprobaciones'))||k==='seriales'&&(!A.accion(u,'creditos','editar')||(!A.ver(u,'motos')&&u.rol!=='Empleado'))||k==='exportar'&&externo;
+        return check('e:'+k,t,A.especial(u,k),fijo);
+      }).join('')+
+      check('ver:perm_delete','Eliminación general',admin||!externo&&A.permisos(u).includes('perm_delete'),admin||externo)+
+      check('ver:perm_condiciones','Cambiar condiciones',admin||!externo&&A.permisos(u).includes('perm_condiciones'),admin||externo||!A.ver(u,'catalogo'))+'</div>'+
+      '<small>'+(admin?'Administración tiene acceso completo.':externo?'Puede consultar por cédula exacta en otras sedes. Solo edita solicitudes pendientes.':!A.ver(u,'motos')&&u.rol==='Empleado'?'Seriales solo en créditos sin firmar de sus sedes.':'Solo Administración puede editar pagos. Para eliminar pagos o motos se requiere eliminación general.')+'</small></section>';
   }
-  const radio=(grupo,key,label,v,bloq=false)=>'<label><input type="radio" name="'+grupo+'" value="'+key+'"'+marcada(v===key)+off(bloq)+'>'+label+'</label>';
-  const volver=()=>boton('‹ Volver al acceso','return','link');
-  function principal(){
-    const u=borrador(),externo=A.sede(u),admin=A.admin(u),modo=all?'todas':'lista',op=!all&&!u.concesionarios.length&&u.accesoPanel.operaciones!=='propio'?'sedes':A.operaciones(u);
-    const permisos=Object.keys(u.accesoPanel.especiales).length+Object.keys(u.accesoPanel.acciones).length;
-    const dash=Object.entries(A.tableros).filter(([k])=>k==='ninguno'||k==='propio'||(op!=='propio'&&(k==='global'?(all||admin):!all))).map(([k,n])=>opcion(k,n,A.tablero(u))).join('');
-    const n=u.concesionarios.length;
-    return '<div class="au-ident">'+avatar(u)+'<strong>'+E(nombre(u))+'</strong>'+badge(u)+boton(ojo+'Ver como '+E(nombre(u).split(' ')[0]),'preview','link',u.uid)+'</div>'+
-      '<div class="au-field"><div class="au-label"><label for="au-profile">Perfil de trabajo</label>'+boton('Ver permisos del perfil','preset','link')+'</div>'+
-       '<select id="au-profile">'+opcionesRoles().filter(r=>r!=='Aliado').map(r=>opcion(r,rol({rol:r}),u.rol)).join('')+'</select></div>'+
-      (admin?'<div class="au-note">Administración tiene acceso completo a todas las sedes.</div>':
-      '<fieldset class="au-field"><legend>¿Dónde trabaja?</legend><div class="au-modes">'+
-        (externo?'':radio('au-mode','todas','Todas las sedes',modo))+radio('au-mode','lista','Sedes específicas',modo,externo)+'</div>'+
-        (all?'<small>Incluye las sedes que se creen en el futuro.</small>':boton('<span>'+icon('concesionarios')+n+(n===1?' sede seleccionada':' sedes seleccionadas')+'</span><strong>Cambiar sedes ›</strong>','sites','au-site'))+'</fieldset>'+
-      '<fieldset class="au-field au-ops"><legend>¿Qué operaciones puede ver?</legend>'+
-        radio('au-op','propio','Solo las suyas',op)+radio('au-op','sedes','Las de sus sedes',op,all)+
-        (externo?'':radio('au-op','global','Las de toda la empresa',op,!all))+
-        (externo?'<small>La consulta especial por cédula exacta se mantiene.</small>':!all?'<small>Para ver toda la empresa, elige «Todas las sedes».</small>':'')+'</fieldset>')+
-      '<div class="au-option"><label for="au-dash">'+icon('dash')+'Dashboard</label><div class="au-choice">'+(A.tablero(u)==='ninguno'?candado:'')+'<select aria-label="Dashboard" id="au-dash"'+off(externo||admin)+'>'+dash+'</select></div></div>'+
-      '<div class="au-option"><b>'+icon('cumplimiento')+'Permisos especiales</b>'+boton(admin?'Ver permisos':permisos?'Ajustar permisos ›':'＋ Agregar permiso','special','link')+'</div>';
+  function modulos(u){
+    const lista=[...otros(),'recursos'].sort((a,b)=>etiqueta(a).localeCompare(etiqueta(b),'es'));
+    const activos=lista.filter(m=>A.ver(u,m)).length;
+    return '<section class="au-modulos">'+tituloCol('Otros módulos',activos+' de '+lista.length)+
+      '<div class="au-pares">'+lista.map(m=>check('ver:'+m,etiqueta(m),A.ver(u,m),A.admin(u)||A.sede(u)||m==='recursos')).join('')+'</div>'+
+      '<small>La marca indica acceso. Algunos módulos no aparecen en el menú.</small></section>';
+  }
+  function principal(u,lectura){
+    const externo=A.sede(u),admin=A.admin(u),global=lectura?tipoSede(u):all;
+    const op=!global&&!u.concesionarios.length&&u.accesoPanel.operaciones!=='propio'?'sedes':A.operaciones(u);
+    const dash=Object.entries(A.tableros).filter(([k])=>k==='ninguno'||k==='propio'||(op!=='propio'&&(k==='global'?(global||admin):!global))).map(([k,n])=>opcion(k,n,A.tablero(u))).join('');
+    const selector=(id,t,opts,fijo=false)=>'<label>'+t+'<select id="'+id+'" name="'+id+'"'+off(fijo)+'>'+opts+'</select></label>';
+    return '<fieldset class="au-work"'+off(lectura||ocupado)+'><div class="au-controls">'+
+      selector('au-profile','Perfil de trabajo',opcionesRoles().filter(r=>r!=='Aliado').map(r=>opcion(r,rol({rol:r}),u.rol)).join(''))+
+      selector('au-mode','Asignación de sedes',opcion('lista','Selección manual',global?'':'lista')+(externo?'':opcion('todas','Todas las actuales y futuras',global?'todas':'')),externo||admin)+
+      selector('au-op','Créditos y contratos',(admin?'':opcion('propio','Solo los propios',op))+opcion(global?'global':'sedes',global?'Toda la empresa':'Los de sus sedes',op),admin)+
+      selector('au-dash','Dashboard',dash,externo||admin)+'</div>'+
+      '<div class="au-sections">'+panelSedes(u,global)+matriz(u)+modulos(u)+'</div></fieldset>';
   }
   function perfilBase(){
     const r=edit.rol,base={rol:r,permisos:ROL_PERMISOS[r]||[]};
@@ -286,15 +268,25 @@ var Usuarios26=(()=>{
     const lista=a=>a.map(x=>'<li>'+E(x)+'</li>').join('');
     return '<h2>'+E(rol(edit))+'</h2><p>'+E(ROLES_INFO[r]?.desc||'')+'</p><h3>Módulos del perfil</h3><ul class="au-list">'+lista(pred)+'</ul>'+
       '<h3>Diferencias de esta cuenta</h3><ul>'+ (lista(asignados.filter(x=>!pred.includes(x)).map(x=>'Adicional · '+x))+lista(pred.filter(x=>!asignados.includes(x)).map(x=>'Sin acceso · '+x))||'<li>Mismos módulos que el perfil</li>')+'</ul>'+
-      boton('Ajustar permisos individuales ›','special','link');
+      boton('Restablecer permisos del perfil','reset','link');
   }
-  function editor(){
-    const titulo=({sites:'Sedes asignadas',special:'Permisos individuales',preset:'Permisos del perfil'})[sub]||'Editar acceso';
-    const contenido=sub==='sites'?panelSedes():sub==='special'?matriz():sub==='preset'?perfilBase():principal();
-    return '<header><h2 id="au-title">'+titulo+'</h2>'+boton('×','cancel','au-close','','aria-label="Cerrar"')+'</header>'+
-      '<div class="au-body">'+(sub?volver():'')+contenido+'</div>'+
+  function editor(persona){
+    const lectura=!!persona;
+    const u=lectura?{...persona,rol:persona.rol==='admin'?'Administrador':persona.rol,concesionarios:A.asignadas(persona),accesoPanel:A.config(persona)||{}}:borrador();
+    const cambio=!lectura&&comparar(u)!==inicial;
+    const nombreCorto=nombre(u).trim().split(/\s+/)[0];
+    const estadoEdicion=lectura?'Solo lectura':cambio?'Cambios sin guardar':'Sin cambios';
+    const botones=lectura?
+      boton('Ver historial','history','link',u.uid)+boton('Copiar configuración','copy','link',u.uid)+boton('Ficha y acciones','panel','link',u.uid)+
+      (soloLectura(u)?boton('Cerrar','cancel','primary'):boton('Editar acceso','edit','primary',u.uid)):
+      sub?boton('Volver al acceso','return','primary'):
+      boton('Ver perfil base','preset','link')+boton('Cancelar','cancel')+boton(ocupado?'Guardando…':'Guardar cambios','save','primary','',off(ocupado||!cambio));
+    return '<header>'+avatar(u)+'<div class="au-who"><small>'+(lectura?'Acceso actual':'Editar acceso')+'</small><h2>'+E(nombre(u))+'</h2></div>'+badge(u)+
+      boton(ojo+'Ver como '+E(nombreCorto),'preview','au-open',u.uid,off(ocupado||u.suspendido||u.eliminado))+
+      boton('×','cancel','au-close','','aria-label="Cerrar"')+'</header>'+
+      '<div class="au-body">'+(sub?perfilBase():principal(u,lectura))+'</div>'+
       (aviso?'<div class="au-error" role="alert">'+E(aviso)+'</div>':'')+
-      '<footer>'+(sub?boton('Listo','return','primary'):boton('Cancelar','cancel')+boton(ocupado?'Guardando…':'Guardar cambios','save','primary','',off(ocupado)))+'</footer>';
+      '<footer><small role="status" class="'+(cambio?'au-warn':'')+'">'+((u.suspendido||u.eliminado?'Cuenta inactiva · ':'')+estadoEdicion)+'</small>'+botones+'</footer>';
   }
   function pintar(){
     if(!root()||!seguro())return;
@@ -307,13 +299,16 @@ var Usuarios26=(()=>{
     if($id('invites-list'))_usersRenderInvites(invitaciones);
     if(edit||detalle){
       const dialog=document.createElement('dialog');
-      dialog.className='au-drawer';
+      const fichaActual=detalle?find(detalle):null,aliado=fichaActual?.rol==='Aliado';
+      dialog.className='au-drawer'+(aliado?'':' au-access');
       dialog.id='au-dialog';
       dialog.dataset.state=detalle?'detalle':sub||'edit';
       dialog.setAttribute('aria-label',detalle?'Detalle de usuario':'Editar acceso');
-      dialog.innerHTML=detalle?'<header><h2>Detalle del usuario</h2>'+boton('×','cancel','au-close','','aria-label="Cerrar"')+'</header><div class="au-body">'+ficha(find(detalle))+(aviso?'<div class="au-error">'+E(aviso)+'</div>':'')+'</div>':editor();
+      dialog.innerHTML=aliado?'<header><h2>Detalle del usuario</h2>'+boton('×','cancel','au-close','','aria-label="Cerrar"')+'</header><div class="au-body">'+ficha(find(detalle))+(aviso?'<div class="au-error">'+E(aviso)+'</div>':'')+'</div>':editor(fichaActual);
       dialog.oncancel=ev=>{ev.preventDefault();if(ocupado)return;if(sub)sub='';else cancelar();pintar();};
-      dialog.onclick=ev=>{if(ev.target===dialog&&ev.clientX<dialog.getBoundingClientRect().left&&!ocupado){cancelar();pintar();}};
+      dialog.onclick=ev=>{if(ev.target!==dialog||ocupado)return;
+        const r=dialog.getBoundingClientRect();
+        if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom){cancelar();pintar();}};
       root().appendChild(dialog);dialog.showModal();
       if(dialog.dataset.state===antes){
         if(foco)Array.from(dialog.querySelectorAll('input,select')).find(x=>(x.dataset.key||x.id)===foco)?.focus({preventScroll:true});
@@ -328,6 +323,9 @@ var Usuarios26=(()=>{
   function fallo(msg){aviso=msg;pintar();}
   function marcar(m,on){
     const p=new Set(edit.permisos);
+    if((m==='redes'||m==='redescob')&&!p.has('redes')&&!p.has('redescob')){
+      for(const red of ['redes','redescob'])if(A.ver(edit,red))p.add(red);
+    }
     const ks=({pagos:['pagos','cobranza'],reportes:['reportes','conta'],contratos:A.sede(edit)?['contratos_sede']:['contratos']})[m]||[m];
     ks.forEach(k=>on?p.add(k):p.delete(k));
     if(!on&&m==='perm_delete')for(const mod of ['pagos','motos'])delete edit.accesoPanel.acciones[mod+'_eliminar'];
@@ -339,7 +337,7 @@ var Usuarios26=(()=>{
   }
   function reset(r){
     if(!confirm('¿Aplicar los permisos predeterminados de '+rol({rol:r})+'? Se reemplazarán las excepciones de este borrador.')){pintar();return;}
-    edit.rol=r;
+    sub='';edit.rol=r;
     edit.permisos=(ROL_PERMISOS[r]||[]).slice();
     if(A.sede(edit))all=false;
     if(A.admin(edit))all=true;
@@ -351,6 +349,7 @@ var Usuarios26=(()=>{
     const x=ev.target,p=edit.accesoPanel;aviso='';
     if(x.id==='au-profile')return reset(x.value);
     if(x.name==='au-mode'){
+      if(all&&x.value==='lista'&&!edit.concesionarios.length)edit.concesionarios=todas().map(s=>s.id);
       all=x.value==='todas';
       if(p.operaciones!=='propio')p.operaciones=all?'global':'sedes';
       if(p.dashboard==='global'&&!all)p.dashboard='sedes';
@@ -375,7 +374,6 @@ var Usuarios26=(()=>{
   function input(ev){
     const x=ev.target;
     if(x.id==='au-text'){texto=x.value;if(filtro==='Invitados'){filtro='Todos';pintar();$id('au-text').focus();return;}if($id('au-rows'))$id('au-rows').innerHTML=filas();}
-    if(x.id==='au-query'){query=x.value;$id('au-zones').innerHTML=gruposSede();}
   }
   function borrador(){
     return {...edit,concesionarios:all?[]:edit.concesionarios.slice()};
@@ -389,7 +387,7 @@ var Usuarios26=(()=>{
     if(ocupado||!edit||!seguro()||soloLectura(edit))return;
     const d=borrador(),ant=find(d.uid);
     if(!ant||!db||!seguro())return;
-    if(sub)return;
+    if(sub||comparar(d)===inicial)return;
     if(!all&&!d.concesionarios.length){fallo('Selecciona una sede o marca Todas las sedes.');return;}
     if((A.sede(d)&&all)||d.concesionarios.length>30){fallo('Selecciona entre 1 y 30 sedes.');return;}
     if(d.concesionarios.some(id=>!todas().some(x=>x.id===id))){fallo('Revisa las sedes que ya no están disponibles.');return;}
@@ -399,6 +397,12 @@ var Usuarios26=(()=>{
     d.accesoPanel.dashboard=A.tablero(d);
     const delta={rol:d.rol,permisos:d.permisos,concesionarios:d.concesionarios,accesoPanel:d.accesoPanel};
     const resumen=[nombre(d),rol(d),alcance(d),'Operaciones · '+A.alcances[A.operaciones(d)],'Dashboard · '+A.tableros[A.tablero(d)]];
+    if(!all){
+      const prev=tipoSede(ant)?todas().map(s=>s.id):A.asignadas(ant);
+      const nuevas=d.concesionarios.filter(id=>!prev.includes(id)),quitadas=prev.filter(id=>!d.concesionarios.includes(id));
+      if(nuevas.length)resumen.push('Se añaden · '+nuevas.map(sedeNombre).join(', '));
+      if(quitadas.length)resumen.push('Se quitan · '+quitadas.map(sedeNombre).join(', '));
+    }else if(!tipoSede(ant))resumen.push('Incluye todas las sedes actuales y futuras.');
     if(A.admin(d)||d.permisos.includes('users'))resumen.push('Incluye administración de usuarios.');
     if(d.permisos.includes('perm_delete'))resumen.push('Incluye permiso general de eliminación, sujeto a las excepciones marcadas.');
     if(!A.admin(d)&&A.operaciones(d)!=='global')resumen.push('El alcance limita créditos, contratos y sus pagos en el panel. Los demás módulos conservan sus propios permisos.');
@@ -443,7 +447,7 @@ var Usuarios26=(()=>{
     const b=ev.target.closest('[data-au]');
     if(!b||!seguro()||ocupado)return;
     const k=b.dataset.au,v=b.dataset.val,u=find(v);
-    if(k==='sites'||k==='preset'||k==='special'){sub=k;aviso='';pintar();return;}
+    if(k==='preset'){sub=k;aviso='';pintar();return;}
     if(k==='return'){sub=aviso='';pintar();return;}
     if(k==='layout'){tabla=!tabla;pintar();return;}
     if(k==='perm'){perm=perm===v?'':v;if(filtro==='Invitados')filtro='Todos';pintar();return;}
@@ -482,9 +486,6 @@ var Usuarios26=(()=>{
       const pendiente=edit&&comparar(d)!==inicial;
       VistaEquipo.abrir(pendiente?d:find(d.uid),personas,pendiente,fallo);return;
     }
-    if(k==='more')mas=!mas;
-    if(k==='group'){if(grupos.has(v))grupos.delete(v);else grupos.add(v);}
-    if(k==='selected'){solo=!solo;query='';}
     if(k==='select'){aviso='';detalle=v;devolver=b;}
     if(k==='tab'){tab=v;if(tab==='Auditoría'){contrastar();return;}}
     pintar();
