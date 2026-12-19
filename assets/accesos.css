@@ -319,3 +319,34 @@ body:has(#au-dialog[open]){overflow:hidden}
  .au .au-controls{grid-template-columns:minmax(0,1fr)}
  .au .au-sedes .au-pares{grid-template-columns:minmax(0,1fr)}
 }
+
+/* En consulta se muestran indicadores. En edición se muestran los controles. */
+.au .au-access.au-editando header{background:#154bc1;color:#fff}
+.au .au-editando .au-who small{color:white;font-weight:700}
+.au .au-editando .au-close,.au .au-editando .au-open{background:#fff;color:#1347b6}
+.au .au-access .au-sedes-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:37px;padding-bottom:6px}
+.au .au-sedes-top h3{min-height:0;padding:0 2px;margin-right:auto;gap:9px}
+.au .au-access .au-sedes-top .link{padding:3px 4px;font-size:13px;font-weight:700}
+.au .au-sedes-top .link:disabled{cursor:default;color:var(--quiet);opacity:.65;text-decoration:none}
+.au .au-access:not(.au-editando) select{appearance:none;border-color:transparent;background:none;padding-inline:0}
+.au .au-access:not(.au-editando) .au-sections input:disabled{appearance:none;border:0;background:transparent;display:grid;place-items:center}
+.au .au-access:not(.au-editando) .au-sections input:checked:after{border-color:#09734c}
+.au .au-access:not(.au-editando) .au-sections input:not(:checked):after{content:"—";color:var(--quiet);font-size:12px}
+.au .au-editando .au-sections input:disabled,.au .au-editando .au-controls select:disabled{opacity:.72;cursor:not-allowed}
+.au .au-editando .au-sections input:checked:disabled{background:#61718e}
+.au .au-editando .au-controls select:disabled{appearance:none;background:var(--surf2,#eef2fb)}
+.au .au-editando .au-sections input:enabled{cursor:pointer}
+.au .au-editando .au-sections input:enabled:hover{outline:3px solid #bfd8ff;outline-offset:1px}
+.au .au-review{max-width:880px;margin:auto}
+.au .au-review p{margin:9px 0}
+.au .au-diff{display:grid;grid-template-columns:1.5fr 1fr 1fr;padding:8px 0;gap:10px;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.au .au-diff b:last-child{color:var(--a)}
+@media(max-width:1350px){
+ .au .au-access .au-sedes-top{gap:4px}
+ .au .au-access .au-sedes-top .link{font-size:12px;padding-inline:2px}
+}
+@media(max-width:800px){
+ .au .au-access .au-sedes-top h3{width:100%}
+ .au .au-access .au-sedes-top .link{min-height:38px;font-size:14px;padding-inline:5px}
+ .au .au-access .au-sedes-top{justify-content:space-between}
+}

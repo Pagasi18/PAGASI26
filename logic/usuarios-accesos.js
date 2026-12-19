@@ -100,7 +100,7 @@ var Usuarios26=(()=>{
   };
   const bloqueado=u=>u.suspendido||u.eliminado||u.rol==='Aliado'||!u.rol||control?.sinCuenta?.includes(u.uid)||control?.inhabilitadas?.includes(u.uid);
   const opcionesRoles=()=>[...new Set([...Object.keys(ROLES_INFO),...personas.map(u=>u.rol).filter(Boolean)])].filter(x=>x!=='admin');
-  let tabla=false,perm='',original='',inicial='',aviso='',detalle='',devolver=null;
+  let tabla=false,perm='',original='',inicial=null,aviso='',detalle='',devolver=null;
   function base(){
     return '<div class="au-heading"><div class="au-top"><h1>Equipo y accesos</h1>'+boton('＋ Nuevo usuario','invite','primary')+'</div>'+
       '<nav aria-label="Equipo" class="au-tabs">'+['Usuarios','Perfiles','Auditoría'].map((t,i)=>boton(icon(['users','cumplimiento','centro'][i])+t+(i===0?' <em>'+personas.length+'</em>':''),'tab',tab===t?'on':'',t,'aria-pressed="'+(tab===t)+'"')).join('')+'</nav></div>';
@@ -204,7 +204,7 @@ var Usuarios26=(()=>{
     edit.accesoPanel={version:1,dashboard:A.tablero(u),acciones:{},especiales:{},...edit.accesoPanel};
     all=!edit.concesionarios.length&&!A.sede(u);
     edit.accesoPanel.operaciones=A.operaciones(u);
-    inicial=comparar(borrador());
+    inicial=JSON.parse(JSON.stringify(borrador()));
     sub='';
     pintar();
   }
@@ -212,12 +212,15 @@ var Usuarios26=(()=>{
   const off=v=>v?' disabled':'';
   const check=(key,txt,valor,bloq=false)=>'<label><input type="checkbox" data-key="'+E(key)+'" aria-label="'+E(txt)+'"'+marcada(valor)+off(bloq)+'>'+E(txt)+'</label>';
   const tipoSede=u=>!A.asignadas(u).length&&!A.sede(u)&&u.rol!=='Aliado';
-  function panelSedes(u,global){
+  function panelSedes(u,global,lectura){
     const lista=todas(),ids=A.asignadas(u);
     for(const id of ids)if(!lista.some(x=>x.id===id))lista.push({id,nombre:'Sede no disponible · '+id});
     const n=global?lista.length:lista.filter(s=>ids.includes(s.id)).length;
     const nota=global?'Incluye automáticamente las sedes futuras.':!n?'Sin sedes. Elige al menos una para guardar.':n===lista.length?'Todas las actuales. Las nuevas se asignan a mano.':(lista.length-n)+' sin asignar. Las nuevas se asignan a mano.';
-    return '<section class="au-sedes">'+tituloCol('Sedes',n+' de '+lista.length)+
+    const botones=lectura||A.admin(u)?'':global?
+      boton('Elegir sedes','manual','link'):
+      boton('Seleccionar todas','allSites','link','',off(!lista.length||n===lista.length))+boton('Quitar selección','noSites','link','',off(!ids.length));
+    return '<section class="au-sedes"><div class="au-sedes-top">'+tituloCol('Sedes',n+' de '+lista.length)+botones+'</div>'+
       '<div class="au-pares">'+lista.map(s=>check('s:'+s.id,s.nombre,global||ids.includes(s.id),global)).join('')+'</div>'+
       '<small class="'+(!n?'au-warn':'')+'">'+nota+'</small></section>';
   }
@@ -247,7 +250,7 @@ var Usuarios26=(()=>{
     const activos=lista.filter(m=>A.ver(u,m)).length;
     return '<section class="au-modulos">'+tituloCol('Otros módulos',activos+' de '+lista.length)+
       '<div class="au-pares">'+lista.map(m=>check('ver:'+m,etiqueta(m),A.ver(u,m),A.admin(u)||A.sede(u)||m==='recursos')).join('')+'</div>'+
-      '<small>La marca indica acceso. Algunos módulos no aparecen en el menú.</small></section>';
+      '<small>'+(A.sede(u)?'El perfil de concesionario incluye Calculadora. Los demás módulos de esta lista y el Dashboard están bloqueados.':'La marca indica acceso. Algunos módulos no aparecen en el menú.')+'</small></section>';
   }
   function principal(u,lectura){
     const externo=A.sede(u),admin=A.admin(u),global=lectura?tipoSede(u):all;
@@ -259,7 +262,7 @@ var Usuarios26=(()=>{
       selector('au-mode','Asignación de sedes',opcion('lista','Selección manual',global?'':'lista')+(externo?'':opcion('todas','Todas las actuales y futuras',global?'todas':'')),externo||admin)+
       selector('au-op','Créditos y contratos',(admin?'':opcion('propio','Solo los propios',op))+opcion(global?'global':'sedes',global?'Toda la empresa':'Los de sus sedes',op),admin)+
       selector('au-dash','Dashboard',dash,externo||admin)+'</div>'+
-      '<div class="au-sections">'+panelSedes(u,global)+matriz(u)+modulos(u)+'</div></fieldset>';
+      '<div class="au-sections">'+panelSedes(u,global,lectura)+matriz(u)+modulos(u)+'</div></fieldset>';
   }
   function perfilBase(){
     const r=edit.rol,base={rol:r,permisos:ROL_PERMISOS[r]||[]};
@@ -273,18 +276,22 @@ var Usuarios26=(()=>{
   function editor(persona){
     const lectura=!!persona;
     const u=lectura?{...persona,rol:persona.rol==='admin'?'Administrador':persona.rol,concesionarios:A.asignadas(persona),accesoPanel:A.config(persona)||{}}:borrador();
-    const cambio=!lectura&&comparar(u)!==inicial;
+    const cambios=lectura?[]:diferencias(u),cambio=cambios.length>0;
+    const sinSedes=!lectura&&!all&&!u.concesionarios.length;
+    const confirmar=sub==='confirmar';
     const nombreCorto=nombre(u).trim().split(/\s+/)[0];
-    const estadoEdicion=lectura?'Solo lectura':cambio?'Cambios sin guardar':'Sin cambios';
+    const estadoEdicion=lectura?'Solo lectura':ocupado?'Guardando…':sinSedes?'Selecciona al menos una sede para guardar.':
+      confirmar?'Revisa los cambios antes de confirmar.':cambio?'Cambios sin guardar · '+cambios.length:'Marca o desmarca las casillas para modificar el acceso.';
     const botones=lectura?
       boton('Ver historial','history','link',u.uid)+boton('Copiar configuración','copy','link',u.uid)+boton('Ficha y acciones','panel','link',u.uid)+
       (soloLectura(u)?boton('Cerrar','cancel','primary'):boton('Editar acceso','edit','primary',u.uid)):
+      confirmar?boton('Volver a editar','return','','',off(ocupado))+boton(ocupado?'Guardando…':'Confirmar y guardar','confirmSave','primary','',off(ocupado)):
       sub?boton('Volver al acceso','return','primary'):
-      boton('Ver perfil base','preset','link')+boton('Cancelar','cancel')+boton(ocupado?'Guardando…':'Guardar cambios','save','primary','',off(ocupado||!cambio));
-    return '<header>'+avatar(u)+'<div class="au-who"><small>'+(lectura?'Acceso actual':'Editar acceso')+'</small><h2>'+E(nombre(u))+'</h2></div>'+badge(u)+
-      boton(ojo+'Ver como '+E(nombreCorto),'preview','au-open',u.uid,off(ocupado||u.suspendido||u.eliminado))+
+      boton('Ver perfil base','preset','link')+boton('Cancelar','cancel')+boton(ocupado?'Guardando…':'Guardar cambios','save','primary','',off(ocupado||!cambio||sinSedes));
+    return '<header>'+avatar(u)+'<div class="au-who"><small>'+(lectura?'Acceso actual':confirmar?'Confirmar cambios':sub?'Perfil base':'Editando accesos')+'</small><h2>'+E(nombre(u))+'</h2></div>'+badge(u)+
+      boton(ojo+'Ver como '+E(nombreCorto),'preview','au-open',u.uid,off(ocupado||sinSedes||u.suspendido||u.eliminado))+
       boton('×','cancel','au-close','','aria-label="Cerrar"')+'</header>'+
-      '<div class="au-body">'+(sub?perfilBase():principal(u,lectura))+'</div>'+
+      '<div class="au-body">'+(confirmar?revision(u,cambios):sub?perfilBase():principal(u,lectura))+'</div>'+
       (aviso?'<div class="au-error" role="alert">'+E(aviso)+'</div>':'')+
       '<footer><small role="status" class="'+(cambio?'au-warn':'')+'">'+((u.suspendido||u.eliminado?'Cuenta inactiva · ':'')+estadoEdicion)+'</small>'+botones+'</footer>';
   }
@@ -300,7 +307,7 @@ var Usuarios26=(()=>{
     if(edit||detalle){
       const dialog=document.createElement('dialog');
       const fichaActual=detalle?find(detalle):null,aliado=fichaActual?.rol==='Aliado';
-      dialog.className='au-drawer'+(aliado?'':' au-access');
+      dialog.className='au-drawer'+(aliado?'':' au-access')+(edit?' au-editando':'');
       dialog.id='au-dialog';
       dialog.dataset.state=detalle?'detalle':sub||'edit';
       dialog.setAttribute('aria-label',detalle?'Detalle de usuario':'Editar acceso');
@@ -319,7 +326,7 @@ var Usuarios26=(()=>{
       devolver=null;
     }
   }
-  function cancelar(){edit=null;sub=detalle=aviso='';}
+  function cancelar(){edit=inicial=null;sub=detalle=aviso='';}
   function fallo(msg){aviso=msg;pintar();}
   function marcar(m,on){
     const p=new Set(edit.permisos);
@@ -345,7 +352,7 @@ var Usuarios26=(()=>{
     pintar();
   }
   function change(ev){
-    if(!edit||ocupado)return;
+    if(!edit||ocupado||sub||ev.target.matches(':disabled'))return;
     const x=ev.target,p=edit.accesoPanel;aviso='';
     if(x.id==='au-profile')return reset(x.value);
     if(x.name==='au-mode'){
@@ -369,6 +376,10 @@ var Usuarios26=(()=>{
         if(m==='aprobar')marcar('aprobaciones',on);
       }else p.acciones[m+'_'+k]=on;
     }else return;
+    // Al volver a la selección inicial respeta también los permisos heredados.
+    if(!diferencias(borrador()).length){
+      edit=JSON.parse(JSON.stringify(inicial));all=tipoSede(inicial);
+    }
     pintar();
   }
   function input(ev){
@@ -383,12 +394,44 @@ var Usuarios26=(()=>{
     return JSON.stringify([u.rol||'',A.permisos(u).slice().sort(),A.asignadas(u).slice().sort(),a.version,a.dashboard,a.operaciones,
       Object.entries(a.acciones||{}).sort(),Object.entries(a.especiales||{}).sort(),!!u.suspendido,!!u.eliminado]);
   }
-  async function guardar(){
+  // Compara lo que ve el administrador. La transacción usa comparar() para
+  // detectar cambios concurrentes, incluidos los campos internos.
+  function diferencias(u){
+    const lista=[];
+    const cambio=(campo,a,b)=>{if(a!==b)lista.push([campo,a,b]);};
+    cambio('Perfil',rol(inicial),rol(u));
+    cambio('Asignación de sedes',tipoSede(inicial)?'Actuales y futuras':'Manual',all?'Actuales y futuras':'Manual');
+    const antes=A.asignadas(inicial),ahora=A.asignadas(u);
+    for(const id of new Set([...antes,...ahora,...todas().map(s=>s.id)])){
+      cambio(sedeNombre(id),tipoSede(inicial)||antes.includes(id),all||ahora.includes(id));
+    }
+    cambio('Créditos y contratos',A.alcances[A.operaciones(inicial)],A.alcances[A.operaciones(u)]);
+    cambio('Dashboard',A.tableros[A.tablero(inicial)],A.tableros[A.tablero(u)]);
+    for(const m of [...principales,...otros(),'recursos']){
+      cambio(etiqueta(m),A.ver(inicial,m),A.ver(u,m));
+      if(principales.includes(m)&&m!=='contratos'&&A.ver(inicial,m)&&A.ver(u,m))
+        for(const k of ['crear','editar','eliminar'])cambio(etiqueta(m)+' · '+k,A.accion(inicial,m,k),A.accion(u,m,k));
+    }
+    for(const [k,n] of Object.entries(A.extras))cambio(n,A.especial(inicial,k),A.especial(u,k));
+    for(const [k,n] of [['perm_delete','Eliminación general'],['perm_condiciones','Cambiar condiciones']])
+      cambio(n,A.permisos(inicial).includes(k),A.permisos(u).includes(k));
+    return lista;
+  }
+  function revision(u,cambios){
+    const texto=v=>E(typeof v==='boolean'?(v?'Sí':'No'):v);
+    return '<section class="au-card au-pad au-review"><h2>Revisar cambios</h2><p>'+E([rol(u),alcance(u),'Dashboard · '+A.tableros[A.tablero(u)]].join(' · '))+'</p>'+
+      '<div class="au-diff"><b>Acceso</b><b>Antes</b><b>Ahora</b></div>'+
+      cambios.map(([t,a,b])=>'<div class="au-diff"><span>'+E(t)+'</span><span>'+texto(a)+'</span><b>'+texto(b)+'</b></div>').join('')+
+      (A.admin(u)||u.permisos.includes('users')?'<p>Incluye acceso al módulo Usuarios.</p>':'')+
+      (u.permisos.includes('perm_delete')?'<p>Incluye eliminación general, sujeta a las excepciones marcadas.</p>':'')+
+      (!A.admin(u)&&A.operaciones(u)!=='global'?'<p>El alcance limita créditos, contratos y sus pagos en el panel. Los demás módulos conservan sus propios permisos.</p>':'')+'</section>';
+  }
+  async function guardar(confirmado=false){
     if(ocupado||!edit||!seguro()||soloLectura(edit))return;
     const d=borrador(),ant=find(d.uid);
-    if(!ant||!db||!seguro())return;
-    if(sub||comparar(d)===inicial)return;
-    if(!all&&!d.concesionarios.length){fallo('Selecciona una sede o marca Todas las sedes.');return;}
+    if(!ant||!db||!seguro()){fallo('No se pudo comprobar la sesión. Vuelve a abrir Usuarios.');return;}
+    if(sub!==(confirmado?'confirmar':'')||!diferencias(d).length)return;
+    if(!all&&!d.concesionarios.length){fallo('Selecciona al menos una sede.');return;}
     if((A.sede(d)&&all)||d.concesionarios.length>30){fallo('Selecciona entre 1 y 30 sedes.');return;}
     if(d.concesionarios.some(id=>!todas().some(x=>x.id===id))){fallo('Revisa las sedes que ya no están disponibles.');return;}
     if(d.permisos.includes('perm_seriales_sede')&&!A.ver(d,'motos')&&!d.concesionarios.length){fallo('Para corregir seriales sin acceso a Motocicletas debes elegir las sedes.');return;}
@@ -396,17 +439,8 @@ var Usuarios26=(()=>{
     d.accesoPanel.operaciones=A.operaciones(d);
     d.accesoPanel.dashboard=A.tablero(d);
     const delta={rol:d.rol,permisos:d.permisos,concesionarios:d.concesionarios,accesoPanel:d.accesoPanel};
-    const resumen=[nombre(d),rol(d),alcance(d),'Operaciones · '+A.alcances[A.operaciones(d)],'Dashboard · '+A.tableros[A.tablero(d)]];
-    if(!all){
-      const prev=tipoSede(ant)?todas().map(s=>s.id):A.asignadas(ant);
-      const nuevas=d.concesionarios.filter(id=>!prev.includes(id)),quitadas=prev.filter(id=>!d.concesionarios.includes(id));
-      if(nuevas.length)resumen.push('Se añaden · '+nuevas.map(sedeNombre).join(', '));
-      if(quitadas.length)resumen.push('Se quitan · '+quitadas.map(sedeNombre).join(', '));
-    }else if(!tipoSede(ant))resumen.push('Incluye todas las sedes actuales y futuras.');
-    if(A.admin(d)||d.permisos.includes('users'))resumen.push('Incluye administración de usuarios.');
-    if(d.permisos.includes('perm_delete'))resumen.push('Incluye permiso general de eliminación, sujeto a las excepciones marcadas.');
-    if(!A.admin(d)&&A.operaciones(d)!=='global')resumen.push('El alcance limita créditos, contratos y sus pagos en el panel. Los demás módulos conservan sus propios permisos.');
-    if(!confirm('¿Guardar este acceso?\n\n'+resumen.join('\n')))return;
+    if(!confirmado){sub='confirmar';aviso='';pintar();return;}
+    aviso='';
     ocupado=true;pintar();
     try{
       const sesion=owner,ref=db.collection('usuarios').doc(d.uid),log=db.collection('logs').doc();
@@ -421,7 +455,11 @@ var Usuarios26=(()=>{
       if(!seguro()||owner!==sesion)return;
       Object.assign(ant,delta);seleccion=d.uid;cancelar();
       toast('Acceso actualizado y registrado en el historial.','success');
-    }catch(e){aviso=e.message==='cambio'?'La ficha cambió en otra sesión. Cancela y actualiza antes de editar.':'No se confirmó el cambio. Revisa la conexión y vuelve a intentar.';}
+    }catch(e){
+      aviso=e.message==='cambio'?'La ficha cambió en otra sesión. Cancela y actualiza antes de editar.':
+        e.code==='permission-denied'?'Firebase rechazó el cambio. Revisa que tu cuenta siga siendo administradora.':
+        'No se confirmó el cambio. Revisa la conexión y vuelve a intentar.';
+    }
     finally{ocupado=false;pintar();}
   }
   function modal(titulo,u,html){
@@ -476,14 +514,27 @@ var Usuarios26=(()=>{
     }
     if(k==='edit'){iniciar(u);return;}
     if(k==='reset'){reset(edit.rol);return;}
-    if(k==='save'){guardar();return;}
+    if(k==='save'||k==='confirmSave'){guardar(k==='confirmSave');return;}
+    if(['allSites','noSites','manual'].includes(k)){
+      if(!edit||sub||A.admin(edit)||soloLectura(edit))return;
+      const ids=todas().map(s=>s.id);
+      if(k==='allSites'&&ids.length>30){fallo('La selección manual admite hasta 30 sedes.');return;}
+      if(k==='manual'){
+        if(!all)return;
+        all=false;
+        if(edit.accesoPanel.operaciones!=='propio')edit.accesoPanel.operaciones='sedes';
+        if(edit.accesoPanel.dashboard==='global')edit.accesoPanel.dashboard='sedes';
+      }
+      edit.concesionarios=k==='noSites'?[]:ids;
+      aviso='';pintar();return;
+    }
     if(k==='cancel')cancelar();
     if(k==='preview'&&edit&&!all&&!edit.concesionarios.length){fallo('Elige al menos una sede para ver la simulación.');return;}
     if(k==='preview'){
       const d=edit?borrador():u;
       if(!d||!find(d.uid))return;
       if(control?.sinCuenta?.includes(d.uid)||control?.inhabilitadas?.includes(d.uid)){fallo('Esta cuenta no tiene acceso activo.');return;}
-      const pendiente=edit&&comparar(d)!==inicial;
+      const pendiente=edit&&diferencias(d).length>0;
       VistaEquipo.abrir(pendiente?d:find(d.uid),personas,pendiente,fallo);return;
     }
     if(k==='select'){aviso='';detalle=v;devolver=b;}
